@@ -230,6 +230,8 @@ const timeframe15m=document.getElementById("timeframe15m");
 const timeframe1h=document.getElementById("timeframe1h");
 const selectedTimeframes=new Set();
 let refreshRequestPending=false;
+let scanActive=false;
+let successfulRefreshTimes={};
 const filterTimeframes=new Set();
 const vwapConditions={Min5:null,Min15:null,Min60:null,Min240:null};
 function vwapConditionMatches(item){
@@ -325,6 +327,10 @@ upToDateBackdrop.addEventListener("click",event=>{if(event.target===upToDateBack
 document.addEventListener("keydown",event=>{if(event.key==="Escape")closeUpToDate();});
 function toggleTimeframe(value){
   const removing=selectedTimeframes.has(value);
+  // During a multi-timeframe refresh, only the dedicated cancel button may
+  // stop the operation. During a single-timeframe refresh, only its selected
+  // button may be used to cancel; adding another timeframe is locked.
+  if(scanActive&&(selectedTimeframes.size>=2||!removing)) return;
   if(!removing&&isTimeframeUpToDate(value)){
     showUpToDate(value);
     return;
@@ -333,16 +339,15 @@ function toggleTimeframe(value){
   else selectedTimeframes.add(value);
   updateTimeframeButtons();
   renderRows();
-  // Deselecting a timeframe during a manual refresh cancels the entire active
-  // operation, so no worker continues for a timeframe the user just removed.
-  if(removing&&refreshRequestPending) void cancelActiveScan();
+  if(removing&&scanActive) void cancelActiveScan();
 }
 function updateTimeframeButtons(){
+  const multiTimeframeScan=scanActive&&selectedTimeframes.size>=2;
   for(const [element,value,label] of [[timeframe5m,"Min5","۵ دقیقه"],[timeframe15m,"Min15","۱۵ دقیقه"],[timeframe1h,"Min60","۱ ساعت"]]){
     const active=selectedTimeframes.has(value);
     element.classList.toggle("active",active);
     element.setAttribute("aria-pressed",String(active));
-    element.textContent=label+(active?" ✓":"");
+    element.disabled=multiTimeframeScan||(scanActive&&!active);
   }
  }
 function updateFilterTimeframeButtons(){
@@ -558,21 +563,12 @@ function updateResultsColumns(){
     sortBy=show5m?"Min5":show15m?"Min15":show1h?"Min60":"Min5";
   }
 }
-function updateResultsUpdateTimes(results){
-  const latestByTimeframe={Min5:null,Min15:null,Min60:null};
-  for(const item of results){
-    for(const timeframe of Object.keys(latestByTimeframe)){
-      const timestamp=item["time"+timeframe];
-      if(Number.isFinite(timestamp)&&(latestByTimeframe[timeframe]===null||timestamp>latestByTimeframe[timeframe])){
-        latestByTimeframe[timeframe]=timestamp;
-      }
-    }
-  }
+function updateResultsUpdateTimes(){
   const now=new Date();
   for(const [timeframe,label] of Object.entries(updateTimeLabels)){
-    const timestamp=latestByTimeframe[timeframe];
-    if(timestamp===null){label.textContent="زمان: —";continue;}
-    const date=new Date(timestamp);
+    const timestamp=successfulRefreshTimes[timeframe];
+    const date=timestamp?new Date(timestamp):null;
+    if(!date||!Number.isFinite(date.getTime())){label.textContent="زمان: —";continue;}
     const time=date.toLocaleTimeString("en-GB",{hour:"2-digit",minute:"2-digit",hour12:false});
     const sameDay=date.getFullYear()===now.getFullYear()&&date.getMonth()===now.getMonth()&&date.getDate()===now.getDate();
     const day=sameDay?"":date.toLocaleDateString("en-GB",{day:"2-digit",month:"2-digit"})+" ";
@@ -762,6 +758,10 @@ function normalizeNumericInput(value){
 }
 function render(job){
   const summary=job.summary;
+  scanActive=["starting","running","cancelling"].includes(job.status);
+  if(job.timeframeRefreshTimes) successfulRefreshTimes={...job.timeframeRefreshTimes};
+  updateTimeframeButtons();
+  updateResultsUpdateTimes();
   const cancelling=job.status==="cancelling";
   const starting=job.status==="starting";
   button.disabled=cancelling;
