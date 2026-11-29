@@ -336,40 +336,27 @@ export function createLocalSqliteStore(sqliteConnection) {
     async getTimeframeRefreshTimes() {
       await initialize();
       const result = await sqliteConnection.query(
-        "SELECT timeframe, candle_open_time FROM mexc_timeframe_refresh_state"
+        `SELECT timeframe,
+                strftime('%Y-%m-%dT%H:%M:%fZ', updated_at) AS refreshed_at
+         FROM mexc_timeframe_refresh_state`
       );
-      return Object.fromEntries((result.values || []).map((row) => [row.timeframe, row.candle_open_time]));
+      return Object.fromEntries((result.values || []).map((row) => [row.timeframe, row.refreshed_at]));
     },
-    async getLatestCompleteTimeframeCandleOpenTime(timeframe) {
-      await initialize();
-      const tables = tablesFor(timeframe);
-      const result = await sqliteConnection.query(
-        `WITH latest_per_symbol AS (
-          SELECT symbol, open_time,
-                 ROW_NUMBER() OVER (PARTITION BY symbol ORDER BY open_time DESC) AS position
-          FROM ${tables.candles}
-        )
-        SELECT MIN(open_time) AS candle_open_time
-        FROM latest_per_symbol
-        WHERE position = 1`
-      );
-      return result.values?.[0]?.candle_open_time || null;
-    },
-    async setTimeframeRefreshTime(timeframe, candleOpenTime) {
+    async setTimeframeRefreshTime(timeframe, refreshedAt = new Date().toISOString()) {
       if (!["Min5", "Min15", "Min60"].includes(timeframe)) {
         throw new TypeError("Unsupported timeframe refresh state.");
       }
-      if (typeof candleOpenTime !== "string" || !Number.isFinite(Date.parse(candleOpenTime))) {
-        throw new TypeError("A valid candle open time is required.");
+      if (typeof refreshedAt !== "string" || !Number.isFinite(Date.parse(refreshedAt))) {
+        throw new TypeError("A valid successful refresh time is required.");
       }
       await initialize();
       await serializeWrite(() => sqliteConnection.executeSet([{
-        statement: `INSERT INTO mexc_timeframe_refresh_state (timeframe, candle_open_time)
-          VALUES (?, ?)
+        statement: `INSERT INTO mexc_timeframe_refresh_state (timeframe, candle_open_time, updated_at)
+          VALUES (?, ?, ?)
           ON CONFLICT(timeframe) DO UPDATE SET
             candle_open_time = excluded.candle_open_time,
-            updated_at = CURRENT_TIMESTAMP`,
-        values: [timeframe, candleOpenTime]
+            updated_at = excluded.updated_at`,
+        values: [timeframe, refreshedAt, refreshedAt]
       }], true));
     },
     async pruneCandleHistory(timeframe = "Min15") {
