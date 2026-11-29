@@ -72,6 +72,18 @@ test("separate timeframe clients share one aggregate MEXC request limiter", asyn
 });
 
 
+
+
+test("MEXC request limiter stops waiting immediately when the scan is aborted", async () => {
+  const { createMexcRequestLimiter } = await import("../src/mexc-client.js");
+  const limiter = createMexcRequestLimiter();
+  const controller = new AbortController();
+  limiter.deferFor(10_000);
+  const pending = limiter(controller.signal);
+  setTimeout(() => controller.abort(), 20);
+  await assert.rejects(pending, (error) => error?.name === "AbortError");
+});
+
 test("MEXC client accepts Min60 and converts hourly candle close times", async () => {
   const originalFetch = globalThis.fetch;
   globalThis.fetch = async (url) => {
