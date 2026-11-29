@@ -122,9 +122,9 @@
     </div>
     <div class="progress-details" aria-live="polite">
       <p id="message">پردازش: — از —</p>
-      <span id="errorCount">خطا: —</span>
+      <span id="errorCount" hidden>خطا: —</span>
     </div>
-    <p id="error" class="error"></p>
+    <p id="error" class="error" hidden></p>
     <details id="newCoinsDetails" class="new-coins-details" hidden>
       <summary id="newCoinsSummary">ارزهای جدید: ۰</summary>
       <div id="newCoinsList" class="scan-error-list"></div>
@@ -218,7 +218,7 @@
       </div>
     </div>
     <div class="table-wrap">
-      <table id="resultsTable"><colgroup><col id="coinCol" style="width:25%"><col id="col5m" style="width:25%"><col id="col15m" style="width:25%"><col id="col1h" style="width:25%"></colgroup><thead><tr><th>نام ارز</th><th id="heading5m"><div class="results-heading"><span>۵ دقیقه</span><small id="time5m" class="results-update-time">زمان: —</small></div></th><th id="heading15m"><div class="results-heading"><span>۱۵ دقیقه</span><small id="time15m" class="results-update-time">زمان: —</small></div></th><th id="heading1h"><div class="results-heading"><span>۱ ساعت</span><small id="time1h" class="results-update-time">زمان: —</small></div></th></tr><tr class="results-sort-row"><th><input id="coinSearch" class="coin-search" type="search" inputmode="text" autocomplete="off" spellcheck="false" placeholder="جستجوی ارز" aria-label="جستجوی نام ارز"></th><th id="sortCell5m"><button id="sort5m" class="ha-sort-toggle" type="button" aria-label="مرتب‌سازی نزولی 5m" title="مرتب‌سازی نزولی 5m">↓</button></th><th id="sortCell15m"><button id="sort15m" class="ha-sort-toggle" type="button" aria-label="مرتب‌سازی نزولی 15m" title="مرتب‌سازی نزولی 15m">↓</button></th><th id="sortCell1h"><button id="sort1h" class="ha-sort-toggle" type="button" aria-label="مرتب‌سازی نزولی 1h" title="مرتب‌سازی نزولی 1h">↓</button></th></tr></thead>
+      <table id="resultsTable"><colgroup><col id="coinCol" style="width:25%"><col id="col5m" style="width:25%"><col id="col15m" style="width:25%"><col id="col1h" style="width:25%"></colgroup><thead><tr><th>نام ارز</th><th id="heading5m"><div class="results-heading"><span>5m</span><small id="time5m" class="results-update-time">—</small></div></th><th id="heading15m"><div class="results-heading"><span>15m</span><small id="time15m" class="results-update-time">—</small></div></th><th id="heading1h"><div class="results-heading"><span>1h</span><small id="time1h" class="results-update-time">—</small></div></th></tr><tr class="results-sort-row"><th><input id="coinSearch" class="coin-search" type="search" inputmode="text" autocomplete="off" spellcheck="false" placeholder="جستجوی ارز" aria-label="جستجوی نام ارز"></th><th id="sortCell5m"><button id="sort5m" class="ha-sort-toggle" type="button" aria-label="مرتب‌سازی نزولی 5m" title="مرتب‌سازی نزولی 5m">↓</button></th><th id="sortCell15m"><button id="sort15m" class="ha-sort-toggle" type="button" aria-label="مرتب‌سازی نزولی 15m" title="مرتب‌سازی نزولی 15m">↓</button></th><th id="sortCell1h"><button id="sort1h" class="ha-sort-toggle" type="button" aria-label="مرتب‌سازی نزولی 1h" title="مرتب‌سازی نزولی 1h">↓</button></th></tr></thead>
       <tbody id="rows"><tr><td colspan="4" class="muted">هنوز داده‌ای دریافت نشده است.</td></tr></tbody></table>
     </div>
   </section>
@@ -388,6 +388,15 @@ const scanErrorSummary=document.getElementById("scanErrorSummary");
 const scanErrorCategories=document.getElementById("scanErrorCategories");
 const scanErrorList=document.getElementById("scanErrorList");
 let selectedErrorCategory="all";
+let localDisplayErrors=[];
+function addDisplayError(message){
+  const text=String(message||"").trim();
+  if(!text)return;
+  localDisplayErrors=[{category:"other",symbol:"برنامه",timeframe:"",message:text}];
+  renderScanErrors([...lastScanErrors,...localDisplayErrors],{...lastErrorCounts,other:(Number(lastErrorCounts?.other)||0)+localDisplayErrors.length});
+}
+let lastScanErrors=[];
+let lastErrorCounts={};
 const errorCategoryLabels={mexc_limit:"محدودیت درخواست MEXC",timeout:"پایان مهلت (Timeout)",network:"خطای شبکه",invalid_data:"داده یا پاسخ نامعتبر",storage:"خطای ذخیره‌سازی",mexc_api:"خطای API مکسی",other:"سایر خطاها"};
 function renderNewCoins(errors){
   const symbols=[...new Set((Array.isArray(errors)?errors:[])
@@ -404,6 +413,8 @@ function renderNewCoins(errors){
   }
 }
 function renderScanErrors(errors,errorCounts){
+  lastScanErrors=(Array.isArray(errors)?errors:[]).filter(item=>!localDisplayErrors.includes(item));
+  lastErrorCounts=errorCounts&&typeof errorCounts==="object"?{...errorCounts}:{};
   const entries=(Array.isArray(errors)?errors:[]).filter(item=>item.category!=="insufficient_history");
   const counts=Object.fromEntries(Object.entries(errorCounts&&typeof errorCounts==="object"?errorCounts:{})
     .filter(([key])=>key!=="insufficient_history"));
@@ -560,11 +571,11 @@ function updateResultsUpdateTimes(){
   for(const [timeframe,label] of Object.entries(updateTimeLabels)){
     const timestamp=successfulRefreshTimes[timeframe];
     const date=timestamp?new Date(timestamp):null;
-    if(!date||!Number.isFinite(date.getTime())){label.textContent="زمان: —";continue;}
+    if(!date||!Number.isFinite(date.getTime())){label.textContent="—";continue;}
     const time=date.toLocaleTimeString("en-GB",{hour:"2-digit",minute:"2-digit",hour12:false});
     const sameDay=date.getFullYear()===now.getFullYear()&&date.getMonth()===now.getMonth()&&date.getDate()===now.getDate();
     const day=sameDay?"":date.toLocaleDateString("en-GB",{day:"2-digit",month:"2-digit"})+" ";
-    label.textContent="زمان: "+day+time;
+    label.textContent=day+time;
   }
 }
 function renderRows(){
@@ -653,7 +664,7 @@ async function exportResults(filteredOnly, chosenName){
     filterMessage.textContent="نتیجه‌ای برای خروجی گرفتن وجود ندارد.";
     return;
   }
-  const headings=["ارز",...visibleTimeframes.map(tf=>tf==="Min5"?"۵ دقیقه":tf==="Min15"?"۱۵ دقیقه":"۱ ساعت"),"VWAP"];
+  const headings=["ارز",...visibleTimeframes.map(tf=>tf==="Min5"?"5m":tf==="Min15"?"15m":"1h"),"VWAP"];
   const lines=[headings.join("\t"),...results.map(item=>[
     item.symbol,...visibleTimeframes.map(tf=>item[tf]===null?"—":Number(item[tf]).toFixed(1)),item.vwapDaily===null?"—":fmt(item.vwapDaily)
   ].join("\t"))];
@@ -793,11 +804,12 @@ function render(job){
   message.textContent=cancelling?"در حال توقف کامل پردازش...":preparing?"دریافت اطلاعات بازار از MEXC...":"پردازش: "+Number(processed).toLocaleString("en-US")+" از "+Number(total).toLocaleString("en-US");
   errorCount.textContent="خطا: "+Number(failed).toLocaleString("en-US");
   renderNewCoins(scanErrors);
-  renderScanErrors(scanErrors,scanErrorCounts);
+  renderScanErrors([...scanErrors,...localDisplayErrors],{...scanErrorCounts,...(localDisplayErrors.length?{other:(Number(scanErrorCounts?.other)||0)+localDisplayErrors.length}:{})});
   const percent=total>0?Math.max(0,Math.min(100,processed/total*100)):0;
   progressFill.style.width=percent+"%";
   progressTrack.setAttribute("aria-valuenow",String(Math.round(percent)));
-  errorEl.textContent=toEnglishDigits(job.error||"");
+  if(job.error)addDisplayError(toEnglishDigits(job.error));
+  errorEl.textContent="";
 }
 window.localHarsiRender=render;
 function isNativeApp(){return Boolean(window.localHarsiReady||window.localHarsiNative||window.Capacitor?.isNativePlatform?.());}
@@ -815,7 +827,7 @@ async function cancelActiveScan(){
       if(["starting","running","cancelling"].includes(status.status)) await bridge.cancelNow();
     }
   }catch(error){
-    errorEl.textContent=toEnglishDigits(error?.message||String(error));
+    addDisplayError(toEnglishDigits(error?.message||String(error)));
   }
   await refreshStatus();
 }
@@ -830,11 +842,12 @@ async function refreshStatus(){
     return;
   }
   try{const response=await fetch("/api/status",{cache:"no-store"});render(await response.json());}
-  catch{message.textContent="ارتباط با سرور برقرار نشد. صفحه را دوباره بارگذاری کنید.";}
+  catch{addDisplayError("ارتباط با سرور برقرار نشد. صفحه را دوباره بارگذاری کنید.");}
 }
 
 button.addEventListener("click",async()=>{
   let startedRefresh=false;
+  localDisplayErrors=[];
   errorEl.textContent="";
   // The timeframe was already checked when selected. Do not re-check here:
   // saved rows can contain a newer candle for only one symbol, which must not
@@ -871,7 +884,7 @@ button.addEventListener("click",async()=>{
     const data=await response.json();
     if(!response.ok) throw new Error(data.error||"شروع بروزرسانی ناموفق بود.");
     render(data.job);
-  }catch(error){errorEl.textContent=toEnglishDigits(error.message);button.disabled=false;}finally{
+  }catch(error){addDisplayError(toEnglishDigits(error.message));button.disabled=false;}finally{
     if(startedRefresh) refreshRequestPending=false;
     // Re-read the authoritative native/desktop status after every scan or cancel.
     // This prevents a missed final status event from leaving the button in cancel mode.
