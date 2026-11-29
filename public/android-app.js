@@ -218,6 +218,11 @@ async function startAndroidLocalAppOnce({ onStatus } = {}) {
           }
         });
       }));
+      // Every timeframe has now finished its workers and awaited its final SQLite batch.
+      // Keep the UI cancellable during scanning/storage, and expose the short
+      // non-cancellable finalization phase only after all selected scans resolve.
+      currentProgress = currentProgress ? { ...currentProgress, stage: "finalizing" } : null;
+      publish();
       // Record each timeframe only after its own scan has fully completed and
       // every eligible contract was updated without failures or skips. A
       // cancelled/partial timeframe therefore leaves its previous timestamp intact.
