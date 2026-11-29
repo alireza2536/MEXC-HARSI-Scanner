@@ -113,20 +113,32 @@ export async function getLocalHistoricalCandles(store, mexc, symbol, currentOpen
   );
   const downloaded = [];
 
+  // The proxy permits at most seven days per kline request. Split each
+  // missing interval on candle boundaries so the full local history can
+  // still be backfilled without exceeding that limit.
+  const maxCandlesPerRequest = Math.max(1, Math.floor((7 * 24 * 60 * 60) / candleSeconds));
   for (const range of missingRanges) {
-    if (signal?.aborted) throw new DOMException("Scan was stopped.", "AbortError");
-    const startSeconds = Math.floor(range.startOpenTime / 1000);
-    const endSeconds = Math.floor((range.endOpenTime + intervalMs - 1000) / 1000);
-    const response = await mexc.getCandles(symbol, timeframe, startSeconds, endSeconds);
-    if (signal?.aborted) throw new DOMException("Scan was stopped.", "AbortError");
-    downloaded.push(...response.filter((candle) => {
-      const openTime = Date.parse(candle.open_time);
-      return openTime >= range.startOpenTime && openTime <= range.endOpenTime;
-    }));
+    let chunkStartOpen = range.startOpenTime;
+    while (chunkStartOpen <= range.endOpenTime) {
+      if (signal?.aborted) throw new DOMException("Scan was stopped.", "AbortError");
+      const chunkEndOpen = Math.min(
+        range.endOpenTime,
+        chunkStartOpen + (maxCandlesPerRequest - 1) * intervalMs
+      );
+      const startSeconds = Math.floor(chunkStartOpen / 1000);
+      const endSeconds = Math.floor((chunkEndOpen + intervalMs - 1000) / 1000);
+      const response = await mexc.getCandles(symbol, timeframe, startSeconds, endSeconds);
+      if (signal?.aborted) throw new DOMException("Scan was stopped.", "AbortError");
+      downloaded.push(...response.filter((candle) => {
+        const openTime = Date.parse(candle.open_time);
+        return openTime >= chunkStartOpen && openTime <= chunkEndOpen;
+      }));
+      chunkStartOpen = chunkEndOpen + intervalMs;
+    }
   }
 
   const merged = mergeCandleHistory(cached, downloaded, HISTORY_CANDLES);
-  // A full 2,000-candle warmup is preferred, but HARSI RSI(200) only
+  // A full 500-candle warmup is preferred, but HARSI RSI(200) only
   // requires 200 consecutive prior candles. Use the latest uninterrupted run.
   const consecutiveHistory = getConsecutiveCandleTail(merged, expectedLastOpen, intervalMs);
   if (consecutiveHistory.length < MIN_HARSI_HISTORY_CANDLES) {
