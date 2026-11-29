@@ -241,7 +241,7 @@ async function startAndroidLocalAppOnce({ onStatus } = {}) {
         }
       }
       // Schedule historical cleanup only after refresh timestamps have been
-      // been committed. It stays in the SQLite write queue, but is not awaited
+      // committed. It stays in the SQLite write queue, but is not awaited
       // by the user-facing scan lifecycle and cannot hold the button in finalizing.
       for (const timeframe of timeframes) {
         void store.pruneCandleHistory(timeframe).catch((error) => {
