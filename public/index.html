@@ -784,7 +784,7 @@ function render(job){
   const progressTotal=Number(job.progress?.total)||0;
   const progressRemaining=Number(job.progress?.remaining);
   const finishing=(job.status==="running"||starting)
-    && job.progress?.stage==="scanning"
+    && job.progress?.stage==="finalizing"
     && progressTotal>0
     && progressProcessed>=progressTotal
     && (Number.isFinite(progressRemaining)?progressRemaining<=0:true);
