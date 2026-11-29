@@ -542,26 +542,18 @@ function groupedResults(){
   return [...bySymbol.values()];
 }
 function updateResultsColumns(){
-  const displayTimeframes=new Set([...selectedTimeframes,...filterTimeframes]);
-  const show5m=displayTimeframes.has("Min5");
-  const show15m=displayTimeframes.has("Min15");
-  const show1h=displayTimeframes.has("Min60");
-  heading5m.hidden=!show5m; col5m.hidden=!show5m;
-  heading15m.hidden=!show15m; col15m.hidden=!show15m;
-  heading1h.hidden=!show1h; col1h.hidden=!show1h;
-  sortCell5m.hidden=!show5m;
-  sortCell15m.hidden=!show15m;
-  sortCell1h.hidden=!show1h;
-  const columnCount=1+Number(show5m)+Number(show15m)+Number(show1h);
-  // Keep the currency column anchored in its original slot and width.
-  const width=(100/columnCount).toFixed(3)+"%";
+  // Results always show all three timeframes, independent of refresh selection.
+  heading5m.hidden=false; col5m.hidden=false;
+  heading15m.hidden=false; col15m.hidden=false;
+  heading1h.hidden=false; col1h.hidden=false;
+  sortCell5m.hidden=false;
+  sortCell15m.hidden=false;
+  sortCell1h.hidden=false;
+  const width="25%";
   coinCol.style.width=width;
   col5m.style.width=width;
   col15m.style.width=width;
   col1h.style.width=width;
-  if(!displayTimeframes.has(sortBy)){
-    sortBy=show5m?"Min5":show15m?"Min15":show1h?"Min60":"Min5";
-  }
 }
 function updateResultsUpdateTimes(){
   const now=new Date();
@@ -578,13 +570,11 @@ function updateResultsUpdateTimes(){
 function renderRows(){
   updateResultsColumns();
   rows.replaceChildren();
-  const visibleTimeframes=activeRanges
-    ? Object.keys(activeRanges)
-    : ["Min5","Min15","Min60"].filter(timeframe=>selectedTimeframes.has(timeframe)||filterTimeframes.has(timeframe));
+  const filterRangeTimeframes=activeRanges?Object.keys(activeRanges):[];
   const all=groupedResults();
   updateResultsUpdateTimes(all);
   let results=activeRanges
-    ? all.filter(item=>visibleTimeframes.every(timeframe=>{
+    ? all.filter(item=>filterRangeTimeframes.every(timeframe=>{
         const range=activeRanges[timeframe],value=item[timeframe];
         return range&&value!==null&&(range.min===null||value>=range.min)&&(range.max===null||value<=range.max);
       }))
@@ -607,8 +597,8 @@ function renderRows(){
     td.className="coin-card-cell";
     const card=document.createElement("div");
     card.className="coin-card"+(index%2===0?" alt":"");
-    const visibleTimeframes=["Min5","Min15","Min60"].filter(timeframe=>selectedTimeframes.has(timeframe)||filterTimeframes.has(timeframe));
-    card.style.gridTemplateColumns="repeat("+(visibleTimeframes.length+1)+",minmax(0,1fr))";
+    const visibleTimeframes=["Min5","Min15","Min60"];
+    card.style.gridTemplateColumns="repeat(4,minmax(0,1fr))";
     const coinCell=document.createElement("span");
     coinCell.textContent=item.symbol;
     card.append(coinCell);
