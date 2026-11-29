@@ -80,6 +80,7 @@ async function startAndroidLocalAppOnce({ onStatus } = {}) {
   // Keep the latest live progress in the authoritative status snapshot. Without
   // this, the 3-second UI poll replaces fresh progress with the previous summary.
   let currentProgress = null;
+  let cancelRequested = false;
 
   async function loadSavedRows() {
     const savedRows = (await Promise.all(["Min5", "Min15", "Min60"].map(async (timeframe) =>
@@ -290,8 +291,12 @@ async function startAndroidLocalAppOnce({ onStatus } = {}) {
     let releaseRefresh;
     const thisRefresh = new Promise((resolve) => { releaseRefresh = resolve; });
     refreshInFlight = thisRefresh;
+    cancelRequested = false;
     const selected = [...new Set(timeframes)].filter((value) => ["Min5", "Min15", "Min60"].includes(value));
     let serviceStarted = false;
+    activeJob = "starting";
+    lastError = null;
+    publish();
     try {
       if (!selected.length) throw new Error("حداقل یک تایم‌فریم را انتخاب کنید.");
       // Notification permission is optional: Android can still run a foreground
@@ -301,10 +306,35 @@ async function startAndroidLocalAppOnce({ onStatus } = {}) {
       } catch (permissionError) {
         console.warn("Harsi notification permission was not granted; continuing scan.", permissionError);
       }
+      if (cancelRequested) {
+        activeJob = "paused";
+        currentProgress = null;
+        publish();
+        return getStatus();
+      }
       await BackgroundScan.start();
       serviceStarted = true;
+      if (cancelRequested) {
+        activeJob = "paused";
+        currentProgress = null;
+        publish();
+        return getStatus();
+      }
       await runScan(selected);
       return getStatus();
+    } catch (error) {
+      if (cancelRequested || error?.name === "AbortError") {
+        activeJob = "paused";
+        lastError = null;
+        currentProgress = null;
+        publish();
+        return getStatus();
+      }
+      activeJob = "failed";
+      lastError = error?.message || String(error);
+      currentProgress = null;
+      publish();
+      throw error;
     } finally {
       // Always close the foreground service, including scan failures and
       // unexpected exceptions. Keep refreshInFlight set until this completes,
@@ -322,9 +352,15 @@ async function startAndroidLocalAppOnce({ onStatus } = {}) {
   return {
     getStatus,
     async cancelNow() {
-      if (!running || !controller) return getStatus();
-      controller.abort();
-      await BackgroundScan.stop().catch(() => {});
+      if (!refreshInFlight) return getStatus();
+      cancelRequested = true;
+      activeJob = "cancelling";
+      publish();
+      if (running && controller && !controller.signal.aborted) controller.abort();
+      // Wait for all workers, in-flight SQLite writes, and the single native
+      // foreground-service shutdown. Do not report cancellation before work ends.
+      const activeRefresh = refreshInFlight;
+      await activeRefresh;
       return getStatus();
     },
     refreshNow
