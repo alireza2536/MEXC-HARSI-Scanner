@@ -280,13 +280,12 @@ async function startAndroidLocalAppOnce({ onStatus } = {}) {
   let refreshInFlight = null;
 
   async function refreshNow(timeframes = ["Min15"]) {
-    if (running) return getStatus();
     if (refreshInFlight) {
-      // A new timeframe requested during service shutdown should run next,
-      // rather than being silently discarded or racing the previous service.
+      // Queue a new timeframe until the previous foreground service has stopped.
       await refreshInFlight;
       return refreshNow(timeframes);
     }
+    if (running) return getStatus();
 
     let releaseRefresh;
     const thisRefresh = new Promise((resolve) => { releaseRefresh = resolve; });
