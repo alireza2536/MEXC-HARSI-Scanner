@@ -384,6 +384,12 @@ export function createLocalSqliteStore(sqliteConnection) {
       await serializeWrite(() => sqliteConnection.executeSet(operations, true), signal);
     },
     async setTimeframeRefreshTime(timeframe, candleCloseTime, signal) {
+      if (!["Min5", "Min15", "Min60"].includes(timeframe)) {
+        throw new TypeError("Unsupported timeframe refresh state.");
+      }
+      if (typeof candleCloseTime !== "string" || !Number.isFinite(Date.parse(candleCloseTime))) {
+        throw new TypeError("A valid candle close time is required.");
+      }
       return this.setTimeframeRefreshTimes([{ timeframe, candleCloseTime }], signal);
     },
     async pruneCandleHistory(timeframe = "Min15") {
