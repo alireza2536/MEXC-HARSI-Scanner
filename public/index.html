@@ -298,9 +298,17 @@ function latestCandleOpenMs(timeframe){
 }
 function isTimeframeUpToDate(timeframe){
   const interval=timeframeIntervalsMs[timeframe];
-  const lastOpen=latestCandleOpenMs(timeframe);
-  if(!interval||lastOpen===null)return false;
-  return Math.floor(lastOpen/interval)===Math.floor(Date.now()/interval);
+  if(!interval)return false;
+  const timeframeRows=latestResults.filter(item=>item.timeframe===timeframe);
+  if(!timeframeRows.length)return false;
+  const currentBucket=Math.floor(Date.now()/interval);
+  // A timeframe is up to date only when every saved symbol has reached
+  // the current candle bucket. One fresh symbol must not hide stale history
+  // for the other symbols in the same timeframe.
+  return timeframeRows.every(item=>{
+    const timestamp=Date.parse(item.candleOpenTime||item.open_time);
+    return Number.isFinite(timestamp)&&Math.floor(timestamp/interval)===currentBucket;
+  });
 }
 function showUpToDate(timeframes){
   const timeframe=Array.isArray(timeframes)?timeframes[0]:timeframes;
