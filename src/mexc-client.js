@@ -220,6 +220,9 @@ export class MexcClient {
           if (ticker && !Array.isArray(ticker)) tickers.push(ticker);
           else if (Array.isArray(ticker)) tickers.push(...ticker);
         } catch (error) {
+          if (this.signal?.aborted || error?.name === "AbortError") {
+            throw new DOMException("Scan was stopped.", "AbortError");
+          }
           console.warn(JSON.stringify({ event: "ticker_fetch_failed", symbol: contract.symbol, error: error.message }));
         }
       }
