@@ -341,12 +341,12 @@ export function createLocalSqliteStore(sqliteConnection) {
       );
       return Object.fromEntries((result.values || []).map((row) => [row.timeframe, row.refreshed_at]));
     },
-    async setTimeframeRefreshTime(timeframe, refreshedAt = new Date().toISOString()) {
+    async setTimeframeRefreshTime(timeframe, candleCloseTime) {
       if (!["Min5", "Min15", "Min60"].includes(timeframe)) {
         throw new TypeError("Unsupported timeframe refresh state.");
       }
-      if (typeof refreshedAt !== "string" || !Number.isFinite(Date.parse(refreshedAt))) {
-        throw new TypeError("A valid successful refresh time is required.");
+      if (typeof candleCloseTime !== "string" || !Number.isFinite(Date.parse(candleCloseTime))) {
+        throw new TypeError("A valid candle close time is required.");
       }
       await initialize();
       await serializeWrite(() => sqliteConnection.executeSet([{
@@ -355,7 +355,7 @@ export function createLocalSqliteStore(sqliteConnection) {
           ON CONFLICT(timeframe) DO UPDATE SET
             candle_open_time = excluded.candle_open_time,
             updated_at = excluded.updated_at`,
-        values: [timeframe, refreshedAt, refreshedAt]
+        values: [timeframe, candleCloseTime, candleCloseTime]
       }], true));
     },
     async pruneCandleHistory(timeframe = "Min15") {
