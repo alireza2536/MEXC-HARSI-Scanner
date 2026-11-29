@@ -235,15 +235,15 @@ async function startAndroidLocalAppOnce({ onStatus } = {}) {
         const outcome = outcomes[index];
         if (outcome.status !== "fulfilled") continue;
         const completed = outcome.value;
-        const fullyUpdated = Number(completed.eligibleContracts) > 0
-          && Number(completed.updatedContracts) === Number(completed.eligibleContracts)
-          && Number(completed.failedContracts) === 0
-          && Number(completed.skippedContracts) === 0;
-        if (fullyUpdated) {
-          const candleCloseTime = completed.candleCloseTime;
-          if (typeof candleCloseTime !== "string" || !Number.isFinite(Date.parse(candleCloseTime))) {
-            throw new Error(`The completed ${timeframes[index]} scan has no valid candle close time.`);
-          }
+        // A fulfilled timeframe scan with a valid candle close time is a
+        // completed refresh even when individual symbols failed or were skipped.
+        // Those symbols keep their own incomplete/missing HARSI state; they must
+        // not prevent the timeframe-level refresh timestamp from being saved.
+        const hasEligibleContracts = Number(completed.eligibleContracts) > 0;
+        const candleCloseTime = completed.candleCloseTime;
+        if (hasEligibleContracts
+            && typeof candleCloseTime === "string"
+            && Number.isFinite(Date.parse(candleCloseTime))) {
           completedRefreshTimes.push({ timeframe: timeframes[index], candleCloseTime });
         }
       }
