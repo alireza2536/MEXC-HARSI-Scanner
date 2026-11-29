@@ -240,6 +240,14 @@ async function startAndroidLocalAppOnce({ onStatus } = {}) {
           publish();
         }
       }
+      // Schedule historical cleanup only after refresh timestamps have been
+      // been committed. It stays in the SQLite write queue, but is not awaited
+      // by the user-facing scan lifecycle and cannot hold the button in finalizing.
+      for (const timeframe of timeframes) {
+        void store.pruneCandleHistory(timeframe).catch((error) => {
+          console.warn("Harsi background candle cleanup failed.", { timeframe, error: error?.message || String(error) });
+        });
+      }
       if (controller.signal.aborted) throw new DOMException("Scan was stopped.", "AbortError");
       const failedScan = outcomes.find((outcome) => outcome.status === "rejected");
       if (failedScan) throw failedScan.reason;
