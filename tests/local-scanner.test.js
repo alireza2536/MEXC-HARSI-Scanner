@@ -22,10 +22,10 @@ function candle(symbol, openSeconds, index) {
   };
 }
 
-test("local scanner reuses complete 2,000-candle cache and persists current HA", async () => {
+test("local scanner reuses complete 500-candle cache and persists current HA", async () => {
   const symbol = "TEST_USDT";
-  const history = Array.from({ length: 2000 }, (_, index) =>
-    candle(symbol, CURRENT_OPEN - (2000 - index) * INTERVAL_SECONDS, index)
+  const history = Array.from({ length: 500 }, (_, index) =>
+    candle(symbol, CURRENT_OPEN - (500 - index) * INTERVAL_SECONDS, index)
   );
   const current = candle(symbol, CURRENT_OPEN, 2000);
   const calls = { maxPrice: null, persist: [], pruneHistory: 0, pruneResults: 0 };
@@ -93,8 +93,8 @@ test("local scanner supports the 1-hour timeframe with hourly candle spacing", a
       close_price: base + 0.25, volume: 10, amount: 1000
     };
   };
-  const history = Array.from({ length: 2000 }, (_, index) =>
-    hourlyCandle(currentOpen - (2000 - index) * intervalSeconds, index)
+  const history = Array.from({ length: 500 }, (_, index) =>
+    hourlyCandle(currentOpen - (500 - index) * intervalSeconds, index)
   );
   const current = hourlyCandle(currentOpen, 2000);
   let persistedTimeframe = null;
@@ -160,8 +160,8 @@ test("hourly scanner invalidates 4h rows when the current 1h OHLC data is invali
     low_price: 99 + index, close_price: 101 + index,
     volume: 10, amount: 100
   });
-  const history = Array.from({ length: 2000 }, (_, index) =>
-    hourly(currentOpen - (2000 - index) * 3600, index)
+  const history = Array.from({ length: 500 }, (_, index) =>
+    hourly(currentOpen - (500 - index) * 3600, index)
   );
   const current = { ...hourly(currentOpen, 2000), close_price: null };
   const invalidated = [];
@@ -336,8 +336,8 @@ test("local scanner supports the 5-minute timeframe and retains daily VWAP calcu
       close_price: base + 0.25, volume: 10, amount: 1000
     };
   };
-  const history5m = Array.from({ length: 2000 }, (_, index) =>
-    makeCandle(currentOpen - (2000 - index) * 300, index, 300)
+  const history5m = Array.from({ length: 500 }, (_, index) =>
+    makeCandle(currentOpen - (500 - index) * 300, index, 300)
   );
   const current5m = makeCandle(currentOpen, 2000, 300);
   const store = {
