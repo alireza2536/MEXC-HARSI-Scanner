@@ -211,7 +211,9 @@ export async function runLocalHarsiScan({ mexc, store, maxPrice, nowMs, eligible
   let skippedContracts = 0;
   let updatedContracts = 0;
   let processedContracts = 0;
+  let candleCloseTime = null;
   const errors = [];
+
   const errorCounts = Object.create(null);
   function recordError(symbol, error, stage = "scan") {
     const message = String(error?.message || error || "Unknown error");
@@ -306,6 +308,12 @@ export async function runLocalHarsiScan({ mexc, store, maxPrice, nowMs, eligible
         throwIfAborted();
         const current = currentCandleFrom(currentResponse, currentOpen);
         if (!current) throw new Error(`MEXC did not return the currently forming ${timeframe} candle.`);
+        const currentCloseMs = Date.parse(current.close_time);
+        if (!Number.isFinite(currentCloseMs)) throw new Error(`MEXC returned an invalid ${timeframe} candle close time.`);
+        if (candleCloseTime !== null && Date.parse(candleCloseTime) !== currentCloseMs) {
+          throw new Error(`MEXC returned inconsistent ${timeframe} candle close times across contracts.`);
+        }
+        candleCloseTime = current.close_time;
         if (timeframe === "Min60" && !hasValidOhlc(current)) {
           const error = new Error("The current 1-hour candle has incomplete OHLC values.");
           error.code = "INVALID_ROLLING_4H_WINDOW";
@@ -390,6 +398,7 @@ export async function runLocalHarsiScan({ mexc, store, maxPrice, nowMs, eligible
     historyCacheHits,
     historyBackfills,
     candleOpenTime: new Date(currentOpen * 1000).toISOString(),
+    candleCloseTime,
     completedAt: new Date().toISOString(),
     results
   };
@@ -400,7 +409,8 @@ export async function runLocalHarsiScan({ mexc, store, maxPrice, nowMs, eligible
     failedContracts: summary.failedContracts,
     historyCacheHits: summary.historyCacheHits,
     historyBackfills: summary.historyBackfills,
-    candleOpenTime: summary.candleOpenTime
+    candleOpenTime: summary.candleOpenTime,
+    candleCloseTime: summary.candleCloseTime
   });
   return summary;
 }
