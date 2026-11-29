@@ -1,6 +1,21 @@
 import { config } from "./config.js";
 
-const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+const sleep = (ms, signal) => new Promise((resolve, reject) => {
+  if (signal?.aborted) {
+    reject(new DOMException("Scan was stopped.", "AbortError"));
+    return;
+  }
+  const timer = setTimeout(() => {
+    signal?.removeEventListener("abort", onAbort);
+    resolve();
+  }, ms);
+  const onAbort = () => {
+    clearTimeout(timer);
+    signal?.removeEventListener("abort", onAbort);
+    reject(new DOMException("Scan was stopped.", "AbortError"));
+  };
+  signal?.addEventListener("abort", onAbort, { once: true });
+});
 
 // Base-asset codes for fiat-pegged and other stable-value tokens.
 export const STABLECOIN_BASE_ASSETS = new Set([
@@ -82,7 +97,7 @@ export function createMexcRequestLimiter() {
       const scheduledAt = Math.max(Date.now(), nextRequestAt, cooldownUntil);
       nextRequestAt = scheduledAt + Math.max(0, config.requestSpacingMs);
       const wait = scheduledAt - Date.now();
-      if (wait > 0) await sleep(wait);
+      if (wait > 0) await sleep(wait, signal);
       if (signal?.aborted) throw new DOMException("Scan was stopped.", "AbortError");
       if (Date.now() >= cooldownUntil) return;
     }
@@ -131,7 +146,7 @@ export class MexcClient {
             // HTTP rate limits pause every client using this shared limiter.
             this.waitForRequestSlot.deferFor?.(2000 * (2 ** attempt));
           } else {
-            await sleep(500 * (2 ** attempt));
+            await sleep(500 * (2 ** attempt), this.signal);
           }
           continue;
         }
@@ -156,7 +171,7 @@ export class MexcClient {
           if (attempt < maxAttempts - 1) {
             // MEXC endpoints can occasionally stall even when connectivity is
             // available. Retry timed-out requests with a short bounded backoff.
-            await sleep(750 * (2 ** attempt));
+            await sleep(750 * (2 ** attempt), this.signal);
             continue;
           }
           throw new Error(`MEXC request timed out after ${timeoutMs} ms for ${path} (${maxAttempts} attempts)`);
