@@ -225,9 +225,12 @@ async function startAndroidLocalAppOnce({ onStatus } = {}) {
       // non-cancellable finalization phase only after all selected scans resolve.
       currentProgress = currentProgress ? { ...currentProgress, stage: "finalizing" } : null;
       publish();
-      // Record each timeframe only after its own scan has fully completed and
-      // every eligible contract was updated without failures or skips. A
-      // cancelled/partial timeframe therefore leaves its previous timestamp intact.
+      // Cancellation wins over finalization: do not write any successful
+      // timeframe timestamp when the shared multi-timeframe operation was cancelled.
+      if (controller.signal.aborted || cancelRequested) {
+        throw new DOMException("Scan was stopped.", "AbortError");
+      }
+      const completedRefreshTimes = [];
       for (let index = 0; index < outcomes.length; index += 1) {
         const outcome = outcomes[index];
         if (outcome.status !== "fulfilled") continue;
@@ -241,10 +244,23 @@ async function startAndroidLocalAppOnce({ onStatus } = {}) {
           if (typeof candleCloseTime !== "string" || !Number.isFinite(Date.parse(candleCloseTime))) {
             throw new Error(`The completed ${timeframes[index]} scan has no valid candle close time.`);
           }
-          await store.setTimeframeRefreshTime(timeframes[index], candleCloseTime);
-          timeframeRefreshTimes[timeframes[index]] = candleCloseTime;
-          publish();
+          completedRefreshTimes.push({ timeframe: timeframes[index], candleCloseTime });
         }
+      }
+      if (controller.signal.aborted || cancelRequested) {
+        throw new DOMException("Scan was stopped.", "AbortError");
+      }
+      // Commit all successful timeframe timestamps in one SQLite transaction,
+      // so a user cancellation cannot leave only part of a parallel refresh marked successful.
+      if (completedRefreshTimes.length) {
+        await store.setTimeframeRefreshTimes(completedRefreshTimes, controller.signal);
+        if (controller.signal.aborted || cancelRequested) {
+          throw new DOMException("Scan was stopped.", "AbortError");
+        }
+        for (const item of completedRefreshTimes) {
+          timeframeRefreshTimes[item.timeframe] = item.candleCloseTime;
+        }
+        publish();
       }
       // Schedule historical cleanup only after refresh timestamps have been
       // committed. It stays in the SQLite write queue, but is not awaited
@@ -379,25 +395,9 @@ async function startAndroidLocalAppOnce({ onStatus } = {}) {
       // unexpected exceptions. Keep refreshInFlight set until this completes,
       // so a subsequent timeframe cannot overlap the previous service shutdown.
       if (serviceStarted) {
-        // The native plugin requests stopService before waiting for Android's
-        // lifecycle broadcast. Bound the JS wait as a final safeguard so a
-        // lost bridge response cannot permanently block the next timeframe.
-        let stopTimeout;
-        try {
-          await Promise.race([
-            BackgroundScan.stop().catch((error) => {
-              console.warn("Harsi foreground service stop failed.", error);
-            }),
-            new Promise((resolve) => {
-              stopTimeout = setTimeout(() => {
-                console.warn("Harsi foreground service stop response timed out.");
-                resolve();
-              }, 7000);
-            })
-          ]);
-        } finally {
-          if (stopTimeout) clearTimeout(stopTimeout);
-        }
+        // Keep the refresh lock until Android confirms onDestroy through the
+        // native ACTION_STOPPED broadcast. Never release it on a guessed timeout.
+        await BackgroundScan.stop();
       }
       if (refreshInFlight === thisRefresh) refreshInFlight = null;
       releaseRefresh();

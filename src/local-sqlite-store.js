@@ -155,8 +155,16 @@ export function createLocalSqliteStore(sqliteConnection) {
   let initializationPromise = null;
   let writeQueue = Promise.resolve();
 
-  function serializeWrite(operation) {
-    const result = writeQueue.then(operation, operation);
+  function throwIfAborted(signal) {
+    if (signal?.aborted) throw new DOMException("Scan was stopped.", "AbortError");
+  }
+
+  function serializeWrite(operation, signal) {
+    const run = async () => {
+      throwIfAborted(signal);
+      return operation();
+    };
+    const result = writeQueue.then(run, run);
     writeQueue = result.catch(() => {});
     return result;
   }
@@ -201,8 +209,9 @@ export function createLocalSqliteStore(sqliteConnection) {
     await initializationPromise;
   }
 
-  async function upsertMany(statement, rows, columns, batchSize = 500) {
+  async function upsertMany(statement, rows, columns, batchSize = 500, signal) {
     for (let offset = 0; offset < rows.length; offset += batchSize) {
+      throwIfAborted(signal);
       const batch = rows.slice(offset, offset + batchSize);
       // One native bridge call per bounded batch; SQLite binds every value.
       const operations = batch.map((row) => ({
@@ -231,24 +240,32 @@ export function createLocalSqliteStore(sqliteConnection) {
       );
       return (result.values || []).reverse();
     },
-    async upsertCandles(rows, timeframe = "Min15") {
+    async upsertCandles(rows, timeframe = "Min15", signal) {
+      throwIfAborted(signal);
       await initialize();
       await serializeWrite(() => upsertMany(
         upsertStatement(tablesFor(timeframe).candles, CANDLE_COLUMNS),
         rows,
-        CANDLE_COLUMNS
-      ));
+        CANDLE_COLUMNS,
+        500,
+        signal
+      ), signal);
     },
-    async upsertHarsi(rows, timeframe = "Min15") {
+    async upsertHarsi(rows, timeframe = "Min15", signal) {
+      throwIfAborted(signal);
       await initialize();
       await serializeWrite(() => upsertMany(
         upsertStatement(tablesFor(timeframe).harsi, HARSI_COLUMNS),
         rows,
-        HARSI_COLUMNS
-      ));
+        HARSI_COLUMNS,
+        500,
+        signal
+      ), signal);
     },
-    async persistCurrentBatch(items, timeframe = "Min15") {
+    async persistCurrentBatch(items, timeframe = "Min15", signal) {
+      throwIfAborted(signal);
       await initialize();
+      throwIfAborted(signal);
       const tables = tablesFor(timeframe);
       const candleStatement = upsertStatement(tables.candles, CANDLE_COLUMNS);
       const harsiStatement = upsertStatement(tables.harsi, HARSI_COLUMNS);
@@ -269,11 +286,13 @@ export function createLocalSqliteStore(sqliteConnection) {
         });
       }
       if (operations.length) {
-        await serializeWrite(() => sqliteConnection.executeSet(operations, true));
+        await serializeWrite(() => sqliteConnection.executeSet(operations, true), signal);
       }
+      throwIfAborted(signal);
       if (timeframe !== "Min60") return [];
       const rollingRows = [];
       for (const item of items) {
+        throwIfAborted(signal);
         const result = await sqliteConnection.query(
           `SELECT ${CANDLE_COLUMNS.join(", ")}
            FROM mexc_futures_ohlcv_1h
@@ -300,11 +319,12 @@ export function createLocalSqliteStore(sqliteConnection) {
             row.high_price, row.low_price, row.close_price, row.volume, row.amount,
             row.vwap_daily, row.daily_candle_count]
         }))];
-        await serializeWrite(() => sqliteConnection.executeSet(rollingOperations, true));
+        await serializeWrite(() => sqliteConnection.executeSet(rollingOperations, true), signal);
       }
       return rollingRows;
     },
-    async invalidateRollingFourHour(symbol) {
+    async invalidateRollingFourHour(symbol, signal) {
+      throwIfAborted(signal);
       if (typeof symbol !== "string" || !symbol.trim()) {
         throw new TypeError("A symbol is required to invalidate rolling 4-hour candles.");
       }
@@ -312,7 +332,7 @@ export function createLocalSqliteStore(sqliteConnection) {
       await serializeWrite(() => sqliteConnection.executeSet([{
         statement: "DELETE FROM mexc_futures_ohlcv_4h WHERE symbol = ?",
         values: [symbol]
-      }], true));
+      }], true), signal);
     },
     async getLatestVwap4hResults(limit = 2000) {
       await initialize();
@@ -341,22 +361,36 @@ export function createLocalSqliteStore(sqliteConnection) {
       );
       return Object.fromEntries((result.values || []).map((row) => [row.timeframe, row.refreshed_at]));
     },
-    async setTimeframeRefreshTime(timeframe, candleCloseTime) {
-      if (!["Min5", "Min15", "Min60"].includes(timeframe)) {
-        throw new TypeError("Unsupported timeframe refresh state.");
+    async setTimeframeRefreshTimes(entries, signal) {
+      throwIfAborted(signal);
+      if (!Array.isArray(entries) || entries.some(({ timeframe, candleCloseTime }) =>
+        !["Min5", "Min15", "Min60"].includes(timeframe)
+        || typeof candleCloseTime !== "string"
+        || !Number.isFinite(Date.parse(candleCloseTime))
+      )) {
+        throw new TypeError("Valid timeframe refresh entries are required.");
       }
-      if (typeof candleCloseTime !== "string" || !Number.isFinite(Date.parse(candleCloseTime))) {
-        throw new TypeError("A valid candle close time is required.");
-      }
+      if (!entries.length) return;
       await initialize();
-      await serializeWrite(() => sqliteConnection.executeSet([{
+      throwIfAborted(signal);
+      const operations = entries.map(({ timeframe, candleCloseTime }) => ({
         statement: `INSERT INTO mexc_timeframe_refresh_state (timeframe, candle_open_time, updated_at)
           VALUES (?, ?, ?)
           ON CONFLICT(timeframe) DO UPDATE SET
             candle_open_time = excluded.candle_open_time,
             updated_at = excluded.updated_at`,
         values: [timeframe, candleCloseTime, candleCloseTime]
-      }], true));
+      }));
+      await serializeWrite(() => sqliteConnection.executeSet(operations, true), signal);
+    },
+    async setTimeframeRefreshTime(timeframe, candleCloseTime, signal) {
+      if (!["Min5", "Min15", "Min60"].includes(timeframe)) {
+        throw new TypeError("Unsupported timeframe refresh state.");
+      }
+      if (typeof candleCloseTime !== "string" || !Number.isFinite(Date.parse(candleCloseTime))) {
+        throw new TypeError("A valid candle close time is required.");
+      }
+      return this.setTimeframeRefreshTimes([{ timeframe, candleCloseTime }], signal);
     },
     async pruneCandleHistory(timeframe = "Min15") {
       await initialize();
@@ -372,14 +406,15 @@ export function createLocalSqliteStore(sqliteConnection) {
          )`
       ));
     },
-    async pruneExpiredHarsi(now = new Date(), timeframe = "Min15") {
+    async pruneExpiredHarsi(now = new Date(), timeframe = "Min15", signal) {
+      throwIfAborted(signal);
       await initialize();
       const cutoff = new Date(now.getTime() - RESULT_RETENTION_DAYS * 86400000).toISOString();
       const tables = tablesFor(timeframe);
       await serializeWrite(() => sqliteConnection.run(
         `DELETE FROM ${tables.harsi} WHERE close_time < ?`,
         [cutoff]
-      ));
+      ), signal);
     },
     async getLatestHarsiResults(limit = 1000, timeframe = "Min15") {
       await initialize();

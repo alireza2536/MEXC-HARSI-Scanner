@@ -285,3 +285,48 @@ test("local SQLite store persists successful timeframe refresh timestamps", asyn
     /Unsupported timeframe/
   );
 });
+
+
+test("queued candle writes are skipped when cancellation arrives before their turn", async () => {
+  const db = fakeConnection();
+  let releaseFirst;
+  db.executeSet = async (set, transaction) => {
+    db.sets.push({ set, transaction });
+    if (db.sets.length === 1) {
+      await new Promise((resolve) => { releaseFirst = resolve; });
+    }
+    return { changes: { changes: set.length } };
+  };
+  const store = createLocalSqliteStore(db);
+  const candle = {
+    symbol: "BTC_USDT", open_time: "2026-11-29T12:00:00.000Z",
+    close_time: "2026-11-29T12:15:00.000Z",
+    open_price: 1, high_price: 2, low_price: 0.5, close_price: 1.5,
+    volume: 3, amount: 4
+  };
+  const first = store.upsertCandles([candle], "Min15");
+  await new Promise((resolve) => setImmediate(resolve));
+  const controller = new AbortController();
+  const second = store.upsertCandles([candle], "Min15", controller.signal);
+  controller.abort();
+  releaseFirst();
+  await first;
+  await assert.rejects(second, { name: "AbortError" });
+  assert.equal(db.sets.length, 1);
+});
+
+test("successful refresh timestamps for parallel timeframes are committed in one transaction", async () => {
+  const db = fakeConnection();
+  const store = createLocalSqliteStore(db);
+  await store.setTimeframeRefreshTimes([
+    { timeframe: "Min5", candleCloseTime: "2026-11-29T12:05:00.000Z" },
+    { timeframe: "Min15", candleCloseTime: "2026-11-29T12:15:00.000Z" }
+  ]);
+  const saved = db.sets.at(-1);
+  assert.equal(saved.transaction, true);
+  assert.equal(saved.set.length, 2);
+  assert.deepEqual(saved.set.map((item) => item.values), [
+    ["Min5", "2026-11-29T12:05:00.000Z", "2026-11-29T12:05:00.000Z"],
+    ["Min15", "2026-11-29T12:15:00.000Z", "2026-11-29T12:15:00.000Z"]
+  ]);
+});
