@@ -82,6 +82,17 @@ async function startAndroidLocalAppOnce({ onStatus } = {}) {
   let currentProgress = null;
   let cancelRequested = false;
   let timeframeRefreshTimes = await store.getTimeframeRefreshTimes();
+  // Older app versions may already have saved candle history without having
+  // populated the dedicated refresh-state table. Restore each timeframe's
+  // last common completed candle independently, without changing existing
+  // timestamps or replacing them while a refresh is in progress.
+  for (const timeframe of ["Min5", "Min15", "Min60"]) {
+    if (timeframeRefreshTimes[timeframe]) continue;
+    const candleOpenTime = await store.getLatestCompleteTimeframeCandleOpenTime(timeframe);
+    if (!candleOpenTime) continue;
+    await store.setTimeframeRefreshTime(timeframe, candleOpenTime);
+    timeframeRefreshTimes[timeframe] = candleOpenTime;
+  }
 
   async function loadSavedRows() {
     const savedRows = (await Promise.all(["Min5", "Min15", "Min60"].map(async (timeframe) =>
