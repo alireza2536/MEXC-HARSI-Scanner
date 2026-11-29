@@ -792,7 +792,7 @@ function render(job){
   }
   const showUpdateStats=job.status==="running"||starting||processed>0||total>0||failed>0||skipped>0;
   document.querySelector(".progress-details").style.display=showUpdateStats?"flex":"none";
-  message.textContent=preparing?"دریافت اطلاعات بازار از MEXC...":"پردازش: "+Number(processed).toLocaleString("en-US")+" از "+Number(total).toLocaleString("en-US");
+  message.textContent=cancelling?"در حال توقف کامل پردازش...":preparing?"دریافت اطلاعات بازار از MEXC...":"پردازش: "+Number(processed).toLocaleString("en-US")+" از "+Number(total).toLocaleString("en-US");
   errorCount.textContent="خطا: "+Number(failed).toLocaleString("en-US");
   renderNewCoins(scanErrors);
   renderScanErrors(scanErrors,scanErrorCounts);
