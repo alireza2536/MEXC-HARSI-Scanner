@@ -90,12 +90,14 @@ function classifyScanError(error) {
 }
 
 export async function getLocalHistoricalCandles(store, mexc, symbol, currentOpen, signal, timeframe, candleSeconds) {
+  if (signal?.aborted) throw new DOMException("Scan was stopped.", "AbortError");
   const cached = await store.getHistoricalCandles(
     symbol,
     new Date(currentOpen * 1000).toISOString(),
     HISTORY_CANDLES,
     timeframe
   );
+  if (signal?.aborted) throw new DOMException("Scan was stopped.", "AbortError");
   const intervalMs = candleSeconds * 1000;
   const expectedStartOpen = (currentOpen - HISTORY_CANDLES * candleSeconds) * 1000;
   const expectedLastOpen = (currentOpen - candleSeconds) * 1000;
@@ -156,7 +158,9 @@ export async function getLocalHistoricalCandles(store, mexc, symbol, currentOpen
 
   const cachedOpenTimes = new Set(cached.map((candle) => candle.open_time));
   const newCandles = merged.filter((candle) => !cachedOpenTimes.has(candle.open_time));
-  if (newCandles.length > 0) await store.upsertCandles(newCandles, timeframe);
+  if (signal?.aborted) throw new DOMException("Scan was stopped.", "AbortError");
+  if (newCandles.length > 0) await store.upsertCandles(newCandles, timeframe, signal);
+  if (signal?.aborted) throw new DOMException("Scan was stopped.", "AbortError");
 
   return { candles: consecutiveHistory, cacheHit: downloaded.length === 0 };
 }
@@ -184,7 +188,7 @@ export async function runLocalHarsiScan({ mexc, store, maxPrice, nowMs, eligible
   };
   throwIfAborted();
   await store.initialize();
-  await store.pruneExpiredHarsi(new Date(), timeframe);
+  await store.pruneExpiredHarsi(new Date(), timeframe, signal);
   throwIfAborted();
 
   const serverNowMs = Number.isFinite(nowMs) ? nowMs : await mexc.getServerTimeMs();
@@ -243,8 +247,10 @@ export async function runLocalHarsiScan({ mexc, store, maxPrice, nowMs, eligible
 
   function queuePersistence(batch) {
     persistQueue = persistQueue.then(async () => {
+      if (signal?.aborted) throw new DOMException("Scan was stopped.", "AbortError");
       try {
-        const rollingFourHourRows = await store.persistCurrentBatch(batch, timeframe);
+        const rollingFourHourRows = await store.persistCurrentBatch(batch, timeframe, signal);
+        if (signal?.aborted) throw new DOMException("Scan was stopped.", "AbortError");
         updatedContracts += batch.length;
         for (const item of batch) {
           results.push({
@@ -272,6 +278,9 @@ export async function runLocalHarsiScan({ mexc, store, maxPrice, nowMs, eligible
           }
         }
       } catch (error) {
+        if (signal?.aborted || error?.name === "AbortError") {
+          throw new DOMException("Scan was stopped.", "AbortError");
+        }
         failedContracts += batch.length;
         for (const item of batch) {
           recordError(item.contract.symbol, error, "storage");
@@ -330,6 +339,7 @@ export async function runLocalHarsiScan({ mexc, store, maxPrice, nowMs, eligible
           mexc, symbol: contract.symbol, timeframe, candles: candlesForIndicators,
           serverNowMs, nowSeconds, cache: dailyVwapCache
         });
+        throwIfAborted();
 
         const previous = history.candles.at(-1);
         if (!previous) throw new Error(`Previous ${timeframe} candle is unavailable for VWAP cross detection.`);
@@ -347,7 +357,7 @@ export async function runLocalHarsiScan({ mexc, store, maxPrice, nowMs, eligible
             )
             && typeof store.invalidateRollingFourHour === "function") {
           try {
-            await store.invalidateRollingFourHour(contract.symbol);
+            await store.invalidateRollingFourHour(contract.symbol, signal);
             log("rolling_4h_invalidated_incomplete_history", { symbol: contract.symbol });
           } catch (invalidationError) {
             log("rolling_4h_invalidation_failed", {
