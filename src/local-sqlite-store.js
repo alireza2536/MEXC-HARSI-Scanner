@@ -340,6 +340,21 @@ export function createLocalSqliteStore(sqliteConnection) {
       );
       return Object.fromEntries((result.values || []).map((row) => [row.timeframe, row.candle_open_time]));
     },
+    async getLatestCompleteTimeframeCandleOpenTime(timeframe) {
+      await initialize();
+      const tables = tablesFor(timeframe);
+      const result = await sqliteConnection.query(
+        `WITH latest_per_symbol AS (
+          SELECT symbol, open_time,
+                 ROW_NUMBER() OVER (PARTITION BY symbol ORDER BY open_time DESC) AS position
+          FROM ${tables.candles}
+        )
+        SELECT MIN(open_time) AS candle_open_time
+        FROM latest_per_symbol
+        WHERE position = 1`
+      );
+      return result.values?.[0]?.candle_open_time || null;
+    },
     async setTimeframeRefreshTime(timeframe, candleOpenTime) {
       if (!["Min5", "Min15", "Min60"].includes(timeframe)) {
         throw new TypeError("Unsupported timeframe refresh state.");
