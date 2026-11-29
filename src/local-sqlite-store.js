@@ -104,7 +104,12 @@ const SCHEMA = [
     PRIMARY KEY (symbol, timeframe, open_time)
   )`,
   `CREATE INDEX IF NOT EXISTS idx_local_vwap_latest
-    ON mexc_vwap_values(symbol, timeframe, open_time DESC)`
+    ON mexc_vwap_values(symbol, timeframe, open_time DESC)`,
+  `CREATE TABLE IF NOT EXISTS mexc_timeframe_refresh_state (
+    timeframe TEXT PRIMARY KEY,
+    candle_open_time TEXT NOT NULL,
+    updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+  )`
 ];
 
 const CANDLE_COLUMNS = [
@@ -327,6 +332,30 @@ export function createLocalSqliteStore(sqliteConnection) {
         [limit]
       );
       return result.values || [];
+    },
+    async getTimeframeRefreshTimes() {
+      await initialize();
+      const result = await sqliteConnection.query(
+        "SELECT timeframe, candle_open_time FROM mexc_timeframe_refresh_state"
+      );
+      return Object.fromEntries((result.values || []).map((row) => [row.timeframe, row.candle_open_time]));
+    },
+    async setTimeframeRefreshTime(timeframe, candleOpenTime) {
+      if (!["Min5", "Min15", "Min60"].includes(timeframe)) {
+        throw new TypeError("Unsupported timeframe refresh state.");
+      }
+      if (typeof candleOpenTime !== "string" || !Number.isFinite(Date.parse(candleOpenTime))) {
+        throw new TypeError("A valid candle open time is required.");
+      }
+      await initialize();
+      await serializeWrite(() => sqliteConnection.executeSet([{
+        statement: `INSERT INTO mexc_timeframe_refresh_state (timeframe, candle_open_time)
+          VALUES (?, ?)
+          ON CONFLICT(timeframe) DO UPDATE SET
+            candle_open_time = excluded.candle_open_time,
+            updated_at = CURRENT_TIMESTAMP`,
+        values: [timeframe, candleOpenTime]
+      }], true));
     },
     async pruneCandleHistory(timeframe = "Min15") {
       await initialize();
