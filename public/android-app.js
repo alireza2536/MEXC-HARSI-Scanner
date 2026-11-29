@@ -81,6 +81,7 @@ async function startAndroidLocalAppOnce({ onStatus } = {}) {
   // this, the 3-second UI poll replaces fresh progress with the previous summary.
   let currentProgress = null;
   let cancelRequested = false;
+  let timeframeRefreshTimes = await store.getTimeframeRefreshTimes();
 
   async function loadSavedRows() {
     const savedRows = (await Promise.all(["Min5", "Min15", "Min60"].map(async (timeframe) =>
@@ -134,7 +135,8 @@ async function startAndroidLocalAppOnce({ onStatus } = {}) {
       finishedAt: completedAt,
       error: lastError,
       summary: lastSummary,
-      progress: currentProgress
+      progress: currentProgress,
+      timeframeRefreshTimes: { ...timeframeRefreshTimes }
     };
   }
 
@@ -216,6 +218,23 @@ async function startAndroidLocalAppOnce({ onStatus } = {}) {
           }
         });
       }));
+      // Record each timeframe only after its own scan has fully completed and
+      // every eligible contract was updated without failures or skips. A
+      // cancelled/partial timeframe therefore leaves its previous timestamp intact.
+      for (let index = 0; index < outcomes.length; index += 1) {
+        const outcome = outcomes[index];
+        if (outcome.status !== "fulfilled") continue;
+        const completed = outcome.value;
+        const fullyUpdated = Number(completed.eligibleContracts) > 0
+          && Number(completed.updatedContracts) === Number(completed.eligibleContracts)
+          && Number(completed.failedContracts) === 0
+          && Number(completed.skippedContracts) === 0;
+        if (fullyUpdated && completed.candleOpenTime) {
+          await store.setTimeframeRefreshTime(timeframes[index], completed.candleOpenTime);
+          timeframeRefreshTimes[timeframes[index]] = completed.candleOpenTime;
+          publish();
+        }
+      }
       if (controller.signal.aborted) throw new DOMException("Scan was stopped.", "AbortError");
       const failedScan = outcomes.find((outcome) => outcome.status === "rejected");
       if (failedScan) throw failedScan.reason;
