@@ -45,9 +45,9 @@ for (const [timeframe, intervalSeconds] of Object.entries(INTERVALS)) {
   test(`${timeframe} Android history backfills only missing candles`, async () => {
     const symbol = "TEST_USDT";
     const startSeconds = 1_800_000_000;
-    const currentOpen = startSeconds + 2000 * intervalSeconds;
-    const complete = makeCandles(symbol, startSeconds, 2000, intervalSeconds);
-    const cached = complete.filter((_, index) => index !== 100 && index !== 1500);
+    const currentOpen = startSeconds + 500 * intervalSeconds;
+    const complete = makeCandles(symbol, startSeconds, 500, intervalSeconds);
+    const cached = complete.filter((_, index) => index !== 100 && index !== 400);
     const store = createStore(cached);
     const requests = [];
     const mexc = {
@@ -65,23 +65,23 @@ for (const [timeframe, intervalSeconds] of Object.entries(INTERVALS)) {
     );
 
     assert.equal(result.cacheHit, false);
-    assert.equal(result.candles.length, 2000);
-    assert.equal(store.state.length, 2000);
+    assert.equal(result.candles.length, 500);
+    assert.equal(store.state.length, 500);
     assert.equal(store.writes.length, 1);
     assert.equal(store.writes[0].timeframe, timeframe);
     assert.equal(store.writes[0].rows.length, 2);
     assert.equal(requests.length, 2);
     assert.deepEqual(requests.map(({ start, end }) => [start, end]), [
       [startSeconds + 100 * intervalSeconds, startSeconds + 101 * intervalSeconds - 1],
-      [startSeconds + 1500 * intervalSeconds, startSeconds + 1501 * intervalSeconds - 1]
+      [startSeconds + 400 * intervalSeconds, startSeconds + 401 * intervalSeconds - 1]
     ]);
   });
 
   test(`${timeframe} Android history cache hit makes no MEXC history request`, async () => {
     const symbol = "TEST_USDT";
     const startSeconds = 1_800_000_000;
-    const currentOpen = startSeconds + 2000 * intervalSeconds;
-    const complete = makeCandles(symbol, startSeconds, 2000, intervalSeconds);
+    const currentOpen = startSeconds + 500 * intervalSeconds;
+    const complete = makeCandles(symbol, startSeconds, 500, intervalSeconds);
     const store = createStore(complete);
     let requests = 0;
     const mexc = {
@@ -96,7 +96,7 @@ for (const [timeframe, intervalSeconds] of Object.entries(INTERVALS)) {
     );
 
     assert.equal(result.cacheHit, true);
-    assert.equal(result.candles.length, 2000);
+    assert.equal(result.candles.length, 500);
     assert.equal(requests, 0);
     assert.equal(store.writes.length, 0);
   });
@@ -106,8 +106,8 @@ test("Android history requests the full window only when SQLite is empty", async
   const symbol = "EMPTY_USDT";
   const intervalSeconds = 900;
   const startSeconds = 1_800_000_000;
-  const currentOpen = startSeconds + 2000 * intervalSeconds;
-  const complete = makeCandles(symbol, startSeconds, 2000, intervalSeconds);
+  const currentOpen = startSeconds + 500 * intervalSeconds;
+  const complete = makeCandles(symbol, startSeconds, 500, intervalSeconds);
   const store = createStore([]);
   const requests = [];
   const mexc = {
@@ -121,20 +121,20 @@ test("Android history requests the full window only when SQLite is empty", async
     store, mexc, symbol, currentOpen, undefined, "Min15", intervalSeconds
   );
 
-  assert.equal(result.candles.length, 2000);
+  assert.equal(result.candles.length, 500);
   assert.equal(requests.length, 1);
   assert.deepEqual([requests[0].start, requests[0].end], [
     startSeconds,
     currentOpen - 1
   ]);
-  assert.equal(store.writes[0].rows.length, 2000);
+  assert.equal(store.writes[0].rows.length, 500);
 });
 
 test("Android history fails rather than accepting an incomplete backfill", async () => {
   const intervalSeconds = 300;
   const startSeconds = 1_800_000_000;
-  const currentOpen = startSeconds + 2000 * intervalSeconds;
-  const complete = makeCandles("GAP_USDT", startSeconds, 2000, intervalSeconds);
+  const currentOpen = startSeconds + 500 * intervalSeconds;
+  const complete = makeCandles("GAP_USDT", startSeconds, 500, intervalSeconds);
   const store = createStore([]);
   const mexc = {
     async getCandles() {
