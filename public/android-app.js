@@ -309,7 +309,9 @@ async function startAndroidLocalAppOnce({ onStatus } = {}) {
     } finally {
       running = false;
       controller = null;
-      publish();
+      // Do not publish a terminal status yet. refreshNow() publishes it only
+      // after the Android foreground service has fully stopped, so the UI
+      // remains locked during native shutdown.
     }
   }
 
@@ -319,20 +321,10 @@ async function startAndroidLocalAppOnce({ onStatus } = {}) {
   let refreshInFlight = null;
 
   async function refreshNow(timeframes = ["Min15"]) {
-    if (refreshInFlight) {
-      // Make the queued handoff visible instead of leaving the refresh button
-      // looking disabled while Android completes the previous service shutdown.
-      const pendingRefresh = refreshInFlight;
-      activeJob = "starting";
-      lastError = null;
-      currentProgress = {
-        stage: "queued", processed: 0, total: 0, remaining: 0,
-        updated: 0, failed: 0, errors: [], errorCounts: {}, results: []
-      };
-      publish();
-      await pendingRefresh;
-      return refreshNow(timeframes);
-    }
+    // Never queue a second refresh behind an operation whose native service
+    // has not stopped yet. The caller must wait for the authoritative terminal
+    // status, then reselect a timeframe if it is still stale.
+    if (refreshInFlight) return getStatus();
     if (running) return getStatus();
 
     let releaseRefresh;
