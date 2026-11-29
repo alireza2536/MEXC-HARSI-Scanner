@@ -64,7 +64,8 @@ test("local scanner reuses complete 500-candle cache and persists current HA", a
   assert.equal(progress.at(-1).processed, 1);
   assert.equal(calls.maxPrice, null);
   assert.equal(calls.pruneResults, 1);
-  assert.equal(calls.pruneHistory, 1);
+  // History cleanup is scheduled by the Android app after timeframe finalization.
+  assert.equal(calls.pruneHistory, 0);
   assert.equal(calls.persist.length, 1);
   assert.equal(summary.eligibleContracts, 1);
   assert.equal(summary.updatedContracts, 1);
