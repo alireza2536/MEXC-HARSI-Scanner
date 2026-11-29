@@ -89,6 +89,12 @@
     .save-name-actions button{padding:11px;font-size:14px}
     #confirmSaveName{background:#1E3A8A;color:#fff}
     #cancelSaveName{background:#26364d;color:#e5edf8;border:1px solid #40536d}
+    .up-to-date-backdrop{position:fixed;inset:0;z-index:60;display:flex;align-items:center;justify-content:center;padding:20px;background:#000a}
+    .up-to-date-backdrop[hidden]{display:none}
+    .up-to-date-dialog{width:min(100%,340px);padding:20px;background:#172438;border:1px solid #40536d;border-radius:16px;box-shadow:0 18px 48px #0009;text-align:center}
+    .up-to-date-dialog h2{margin:8px 0 10px;font-size:18px}
+    .up-to-date-dialog p{margin:8px 0;color:#9fb0c7;font-size:13px;line-height:1.8}
+    .up-to-date-dialog button{margin-top:10px;background:#1E3A8A;color:#fff}
     @media(max-width:540px){.ha-filter{padding:12px}}
 
     .ha-topbar{display:flex;align-items:center;justify-content:center;position:relative;min-height:42px;margin-bottom:10px}
@@ -204,6 +210,13 @@
         </div>
       </div>
     </div>
+    <div id="upToDateBackdrop" class="up-to-date-backdrop" hidden>
+      <div class="up-to-date-dialog" role="dialog" aria-modal="true" aria-labelledby="upToDateTitle">
+        <h2 id="upToDateTitle">شما به‌روز هستید</h2>
+        <p id="upToDateMessage">برای این تایم‌فریم هنوز کندل جدیدی بسته نشده است.</p>
+        <button id="closeUpToDate" type="button">متوجه شدم</button>
+      </div>
+    </div>
     <div class="table-wrap">
       <table id="resultsTable"><colgroup><col id="coinCol" style="width:25%"><col id="col5m" style="width:25%"><col id="col15m" style="width:25%"><col id="col1h" style="width:25%"></colgroup><thead><tr><th>نام ارز</th><th id="heading5m"><div class="results-heading"><span>۵ دقیقه</span><small id="time5m" class="results-update-time">زمان: —</small></div></th><th id="heading15m"><div class="results-heading"><span>۱۵ دقیقه</span><small id="time15m" class="results-update-time">زمان: —</small></div></th><th id="heading1h"><div class="results-heading"><span>۱ ساعت</span><small id="time1h" class="results-update-time">زمان: —</small></div></th></tr><tr class="results-sort-row"><th><input id="coinSearch" class="coin-search" type="search" inputmode="text" autocomplete="off" spellcheck="false" placeholder="جستجوی ارز" aria-label="جستجوی نام ارز"></th><th id="sortCell5m"><button id="sort5m" class="ha-sort-toggle" type="button" aria-label="مرتب‌سازی نزولی 5m" title="مرتب‌سازی نزولی 5m">↓</button></th><th id="sortCell15m"><button id="sort15m" class="ha-sort-toggle" type="button" aria-label="مرتب‌سازی نزولی 15m" title="مرتب‌سازی نزولی 15m">↓</button></th><th id="sortCell1h"><button id="sort1h" class="ha-sort-toggle" type="button" aria-label="مرتب‌سازی نزولی 1h" title="مرتب‌سازی نزولی 1h">↓</button></th></tr></thead>
       <tbody id="rows"><tr><td colspan="4" class="muted">هنوز داده‌ای دریافت نشده است.</td></tr></tbody></table>
@@ -273,7 +286,39 @@ function refreshActiveRanges(){
       : "همه ورودی‌های HARSI خالی‌اند؛ فیلتر HARSI غیرفعال است.";
   return true;
 }
+const timeframeIntervalsMs={Min5:5*60*1000,Min15:15*60*1000,Min60:60*60*1000};
+const upToDateBackdrop=document.getElementById("upToDateBackdrop");
+const upToDateMessage=document.getElementById("upToDateMessage");
+function latestCandleOpenMs(timeframe){
+  const values=latestResults.filter(item=>item.timeframe===timeframe)
+    .map(item=>Date.parse(item.candleOpenTime||item.open_time))
+    .filter(Number.isFinite);
+  return values.length?Math.max(...values):null;
+}
+function isTimeframeUpToDate(timeframe){
+  const interval=timeframeIntervalsMs[timeframe];
+  const lastOpen=latestCandleOpenMs(timeframe);
+  if(!interval||lastOpen===null)return false;
+  return Math.floor(lastOpen/interval)===Math.floor(Date.now()/interval);
+}
+function showUpToDate(timeframes){
+  const timeframe=Array.isArray(timeframes)?timeframes[0]:timeframes;
+  const lastOpen=latestCandleOpenMs(timeframe);
+  const interval=timeframeIntervalsMs[timeframe];
+  const nextOpen=lastOpen!==null&&interval?lastOpen+interval:null;
+  const nextText=nextOpen===null?"":new Date(nextOpen).toLocaleTimeString("en-GB",{hour:"2-digit",minute:"2-digit"});
+  upToDateMessage.textContent="برای این تایم‌فریم هنوز کندل جدیدی بسته نشده است."+(nextText?" زمان کندل بعدی: "+nextText:"");
+  upToDateBackdrop.hidden=false;
+}
+function closeUpToDate(){upToDateBackdrop.hidden=true;}
+document.getElementById("closeUpToDate").addEventListener("click",closeUpToDate);
+upToDateBackdrop.addEventListener("click",event=>{if(event.target===upToDateBackdrop)closeUpToDate();});
+document.addEventListener("keydown",event=>{if(event.key==="Escape")closeUpToDate();});
 function toggleTimeframe(value){
+  if(!selectedTimeframes.has(value)&&isTimeframeUpToDate(value)){
+    showUpToDate(value);
+    return;
+  }
   if(selectedTimeframes.has(value)){
     selectedTimeframes.delete(value);
   }else{
@@ -772,6 +817,11 @@ async function refreshStatus(){
 
 button.addEventListener("click",async()=>{
   errorEl.textContent="";
+  const blockedTimeframes=[...selectedTimeframes].filter(isTimeframeUpToDate);
+  if(blockedTimeframes.length){
+    showUpToDate(blockedTimeframes);
+    return;
+  }
   try{
     if(desktopApp){
       const bridge=window.harsiDesktop;
