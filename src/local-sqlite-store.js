@@ -336,8 +336,7 @@ export function createLocalSqliteStore(sqliteConnection) {
     async getTimeframeRefreshTimes() {
       await initialize();
       const result = await sqliteConnection.query(
-        `SELECT timeframe,
-                strftime('%Y-%m-%dT%H:%M:%fZ', updated_at) AS refreshed_at
+        `SELECT timeframe, updated_at AS refreshed_at
          FROM mexc_timeframe_refresh_state`
       );
       return Object.fromEntries((result.values || []).map((row) => [row.timeframe, row.refreshed_at]));

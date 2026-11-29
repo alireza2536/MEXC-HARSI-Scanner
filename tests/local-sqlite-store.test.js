@@ -272,6 +272,8 @@ test("local SQLite store persists successful timeframe refresh timestamps", asyn
 
   db.query = async (statement) => {
     if (statement.includes("mexc_timeframe_refresh_state")) {
+      assert.match(statement, /updated_at AS refreshed_at/);
+      assert.doesNotMatch(statement, /strftime/);
       return { values: [{ timeframe: "Min15", refreshed_at: refreshedAt }] };
     }
     return { values: [] };
