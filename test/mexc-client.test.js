@@ -166,6 +166,35 @@ test("server-time ping still reports non-timeout errors", async () => {
 });
 
 
+
+
+test("contract discovery propagates AbortError instead of swallowing it", async () => {
+  const originalFetch = globalThis.fetch;
+  const controller = new AbortController();
+  globalThis.fetch = async (url) => {
+    const parsed = new URL(url);
+    if (parsed.pathname.endsWith("/detail")) {
+      return new Response(JSON.stringify({ success: true, data: [
+        { symbol: "A_USDT", baseCoin: "A", quoteCoin: "USDT", settleCoin: "USDT", state: 0 },
+        { symbol: "B_USDT", baseCoin: "B", quoteCoin: "USDT", settleCoin: "USDT", state: 0 }
+      ]}), { status: 200, headers: { "content-type": "application/json" } });
+    }
+    if (parsed.pathname.endsWith("/ticker") && !parsed.searchParams.has("symbol")) {
+      return new Response(JSON.stringify({ success: true, data: { symbol: "A_USDT", lastPrice: 1 } }), {
+        status: 200, headers: { "content-type": "application/json" }
+      });
+    }
+    controller.abort();
+    throw new DOMException("Scan was stopped.", "AbortError");
+  };
+  try {
+    const client = new MexcClient({ signal: controller.signal });
+    await assert.rejects(client.getEligibleUsdtContracts(10), (error) => error?.name === "AbortError");
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
 test("MEXC API-level rate-limit responses trigger a shared cooldown and retry", async () => {
   const originalFetch = globalThis.fetch;
   const starts = [];
