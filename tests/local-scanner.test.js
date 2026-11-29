@@ -72,6 +72,7 @@ test("local scanner reuses complete 500-candle cache and persists current HA", a
   assert.equal(summary.failedContracts, 0);
   assert.equal(summary.historyCacheHits, 1);
   assert.equal(summary.historyBackfills, 0);
+  assert.equal(summary.candleCloseTime, current.close_time);
   assert.equal(summary.results[0].symbol, symbol);
   assert.equal(typeof summary.results[0].haClose, "number");
   assert.equal(typeof summary.results[0].vwapDaily, "number");
