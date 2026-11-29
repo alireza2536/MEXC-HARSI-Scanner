@@ -294,33 +294,30 @@ function refreshActiveRanges(){
 const timeframeIntervalsMs={Min5:5*60*1000,Min15:15*60*1000,Min60:60*60*1000};
 const upToDateBackdrop=document.getElementById("upToDateBackdrop");
 const upToDateMessage=document.getElementById("upToDateMessage");
-function latestCandleOpenMs(timeframe){
-  const values=latestResults.filter(item=>item.timeframe===timeframe)
-    .map(item=>Date.parse(item.candleOpenTime||item.open_time))
-    .filter(Number.isFinite);
-  return values.length?Math.max(...values):null;
+function getSuccessfulRefreshTimeMs(timeframe){
+  const value=successfulRefreshTimes[timeframe];
+  if(value===null||value===undefined||value==="")return null;
+  const timestamp=typeof value==="number"?value:Date.parse(value);
+  return Number.isFinite(timestamp)?timestamp:null;
 }
 function isTimeframeUpToDate(timeframe){
   const interval=timeframeIntervalsMs[timeframe];
-  if(!interval)return false;
-  const timeframeRows=latestResults.filter(item=>item.timeframe===timeframe);
-  if(!timeframeRows.length)return false;
+  const refreshedAt=getSuccessfulRefreshTimeMs(timeframe);
+  if(!interval||refreshedAt===null)return false;
+  // The successful refresh timestamp shown in this timeframe's table header
+  // is the sole source of truth for deciding whether another refresh is due.
   const currentBucket=Math.floor(Date.now()/interval);
-  // A timeframe is up to date only when every saved symbol has reached
-  // the current candle bucket. One fresh symbol must not hide stale history
-  // for the other symbols in the same timeframe.
-  return timeframeRows.every(item=>{
-    const timestamp=Date.parse(item.candleOpenTime||item.open_time);
-    return Number.isFinite(timestamp)&&Math.floor(timestamp/interval)===currentBucket;
-  });
+  const refreshedBucket=Math.floor(refreshedAt/interval);
+  return refreshedBucket>=currentBucket;
 }
 function showUpToDate(timeframes){
   const timeframe=Array.isArray(timeframes)?timeframes[0]:timeframes;
-  const lastOpen=latestCandleOpenMs(timeframe);
   const interval=timeframeIntervalsMs[timeframe];
-  const nextOpen=lastOpen!==null&&interval?lastOpen+interval:null;
-  const nextText=nextOpen===null?"":new Date(nextOpen).toLocaleTimeString("en-GB",{hour:"2-digit",minute:"2-digit"});
-  upToDateMessage.textContent="برای این تایم‌فریم هنوز کندل جدیدی بسته نشده است."+(nextText?" زمان کندل بعدی: "+nextText:"");
+  const refreshedAt=getSuccessfulRefreshTimeMs(timeframe);
+  const nextUpdateAt=refreshedAt!==null&&interval
+    ?(Math.floor(refreshedAt/interval)+1)*interval:null;
+  const nextText=nextUpdateAt===null?"":new Date(nextUpdateAt).toLocaleTimeString("en-GB",{hour:"2-digit",minute:"2-digit"});
+  upToDateMessage.textContent="آخرین بروزرسانی موفق این تایم‌فریم در جدول ثبت شده است."+(nextText?" انتخاب مجدد از ساعت "+nextText+" امکان‌پذیر می‌شود.":"");
   upToDateBackdrop.hidden=false;
 }
 function closeUpToDate(){upToDateBackdrop.hidden=true;}
