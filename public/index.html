@@ -863,6 +863,8 @@ button.addEventListener("click",async()=>{
       }
       if(selectedTimeframes.size===0) throw new Error("حداقل یک تایم‌فریم را انتخاب کنید.");
       button.disabled=true;
+      refreshRequestPending=true;
+      startedRefresh=true;
       render(await bridge.refreshNow([...selectedTimeframes]));
       return;
     }
