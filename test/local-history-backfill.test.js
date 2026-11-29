@@ -130,6 +130,39 @@ test("Android history requests the full window only when SQLite is empty", async
   assert.equal(store.writes[0].rows.length, 500);
 });
 
+test("Min60 history splits a 500-candle backfill into requests no longer than seven days", async () => {
+  const symbol = "HOURLY_USDT";
+  const intervalSeconds = 3600;
+  const startSeconds = 1_800_000_000;
+  const currentOpen = startSeconds + 500 * intervalSeconds;
+  const complete = makeCandles(symbol, startSeconds, 500, intervalSeconds);
+  const store = createStore([]);
+  const requests = [];
+  const mexc = {
+    async getCandles(requestSymbol, timeframe, start, end) {
+      requests.push({ requestSymbol, timeframe, start, end });
+      return complete.filter((row) => {
+        const open = Date.parse(row.open_time) / 1000;
+        return open >= start && open <= end;
+      });
+    }
+  };
+
+  const result = await getLocalHistoricalCandles(
+    store, mexc, symbol, currentOpen, undefined, "Min60", intervalSeconds
+  );
+
+  assert.equal(result.candles.length, 500);
+  assert.equal(store.state.length, 500);
+  assert.equal(requests.length, 3);
+  assert.ok(requests.every(({ end, start }) => end - start <= 7 * 24 * 60 * 60));
+  assert.deepEqual(requests.map(({ start, end }) => [start, end]), [
+    [startSeconds, startSeconds + 168 * intervalSeconds - 1],
+    [startSeconds + 168 * intervalSeconds, startSeconds + 336 * intervalSeconds - 1],
+    [startSeconds + 336 * intervalSeconds, currentOpen - 1]
+  ]);
+});
+
 test("Android history fails rather than accepting an incomplete backfill", async () => {
   const intervalSeconds = 300;
   const startSeconds = 1_800_000_000;
