@@ -30,7 +30,7 @@ const TIMEFRAME_SECONDS = Object.freeze({ Min5: 300, Min15: 900, Min60: 3600 });
 const HISTORY_CANDLES = 500;
 // RSI(200) needs 200 consecutive prior candles plus the current candle.
 const MIN_HARSI_HISTORY_CANDLES = HARSI_LENGTH;
-const PERSISTENCE_BATCH_SIZE = 50;
+const PERSISTENCE_BATCH_SIZE = 100;
 
 class IncompleteCandleHistoryError extends Error {
   constructor(expected, received, rollingWindowInvalid = false) {
