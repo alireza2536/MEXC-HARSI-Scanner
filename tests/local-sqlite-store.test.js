@@ -28,7 +28,7 @@ test("local SQLite store initializes schema and commits candle/HA rows atomicall
   const db = fakeConnection();
   const store = createLocalSqliteStore(db);
   await store.initialize();
-  assert.equal(db.executed.length, 16);
+  assert.equal(db.executed.length, 17);
   assert.match(db.queries[0].statement, /foreign_keys = ON/i);
   assert.ok(db.executed.some((sql) => sql.includes("mexc_futures_ohlcv_5m")));
   assert.ok(db.executed.some((sql) => sql.includes("mexc_harsi_results_5m")));
@@ -183,7 +183,7 @@ test("concurrent timeframe writes are serialized and initialization runs once", 
 
   const store = createLocalSqliteStore(db);
   await Promise.all([store.initialize(), store.initialize(), store.initialize()]);
-  assert.equal(db.executed.length, 16);
+  assert.equal(db.executed.length, 17);
 
   const item = {
     current: {
@@ -255,4 +255,30 @@ test("local SQLite store persists exactly two rolling 4-hour rows after hourly u
   await store.getLatestVwap4hResults();
   assert.match(db.queries.at(-1).statement, /ROW_NUMBER\(\) OVER/);
   assert.match(db.queries.at(-1).statement, /previous\.position = 2/);
+});
+
+
+test("local SQLite store persists successful timeframe refresh timestamps", async () => {
+  const db = fakeConnection();
+  const store = createLocalSqliteStore(db);
+  const candleOpenTime = "2026-11-29T12:15:00.000Z";
+
+  await store.setTimeframeRefreshTime("Min15", candleOpenTime);
+  const saved = db.sets.at(-1);
+  assert.equal(saved.transaction, true);
+  assert.equal(saved.set.length, 1);
+  assert.deepEqual(saved.set[0].values, ["Min15", candleOpenTime]);
+  assert.match(saved.set[0].statement, /ON CONFLICT\(timeframe\) DO UPDATE/);
+
+  db.query = async (statement) => {
+    if (statement.includes("mexc_timeframe_refresh_state")) {
+      return { values: [{ timeframe: "Min15", candle_open_time: candleOpenTime }] };
+    }
+    return { values: [] };
+  };
+  assert.deepEqual(await store.getTimeframeRefreshTimes(), { Min15: candleOpenTime });
+  await assert.rejects(
+    store.setTimeframeRefreshTime("Min240", candleOpenTime),
+    /Unsupported timeframe/
+  );
 });
