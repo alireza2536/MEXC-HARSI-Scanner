@@ -261,26 +261,27 @@ test("local SQLite store persists exactly two rolling 4-hour rows after hourly u
 test("local SQLite store persists successful timeframe refresh timestamps", async () => {
   const db = fakeConnection();
   const store = createLocalSqliteStore(db);
-  const refreshedAt = "2026-11-29T12:15:00.000Z";
+  const candleCloseTime = "2026-11-29T12:30:00.000Z";
 
-  await store.setTimeframeRefreshTime("Min15", refreshedAt);
+  await store.setTimeframeRefreshTime("Min15", candleCloseTime);
   const saved = db.sets.at(-1);
   assert.equal(saved.transaction, true);
   assert.equal(saved.set.length, 1);
-  assert.deepEqual(saved.set[0].values, ["Min15", refreshedAt, refreshedAt]);
+  assert.deepEqual(saved.set[0].values, ["Min15", candleCloseTime, candleCloseTime]);
   assert.match(saved.set[0].statement, /updated_at = excluded\.updated_at/);
 
   db.query = async (statement) => {
     if (statement.includes("mexc_timeframe_refresh_state")) {
       assert.match(statement, /updated_at AS refreshed_at/);
       assert.doesNotMatch(statement, /strftime/);
-      return { values: [{ timeframe: "Min15", refreshed_at: refreshedAt }] };
+      return { values: [{ timeframe: "Min15", refreshed_at: candleCloseTime }] };
     }
     return { values: [] };
   };
-  assert.deepEqual(await store.getTimeframeRefreshTimes(), { Min15: refreshedAt });
+  assert.deepEqual(await store.getTimeframeRefreshTimes(), { Min15: candleCloseTime });
+  await assert.rejects(store.setTimeframeRefreshTime("Min15"), /valid candle close time/);
   await assert.rejects(
-    store.setTimeframeRefreshTime("Min240", refreshedAt),
+    store.setTimeframeRefreshTime("Min240", candleCloseTime),
     /Unsupported timeframe/
   );
 });
