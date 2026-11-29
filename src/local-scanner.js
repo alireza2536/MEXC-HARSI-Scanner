@@ -30,7 +30,7 @@ const TIMEFRAME_SECONDS = Object.freeze({ Min5: 300, Min15: 900, Min60: 3600 });
 const HISTORY_CANDLES = 500;
 // RSI(200) needs 200 consecutive prior candles plus the current candle.
 const MIN_HARSI_HISTORY_CANDLES = HARSI_LENGTH;
-const PERSISTENCE_BATCH_SIZE = 25;
+const PERSISTENCE_BATCH_SIZE = 50;
 
 class IncompleteCandleHistoryError extends Error {
   constructor(expected, received, rollingWindowInvalid = false) {
@@ -363,7 +363,7 @@ export async function runLocalHarsiScan({ mexc, store, maxPrice, nowMs, eligible
     }
   }
 
-  const concurrency = Math.max(1, Math.min(25, Math.floor(Number(workerCount) || 1)));
+  const concurrency = Math.max(1, Math.min(50, Math.floor(Number(workerCount) || 1)));
   await Promise.all(
     Array.from({ length: Math.min(concurrency, contracts.length) }, () => worker())
   );
