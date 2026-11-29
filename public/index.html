@@ -34,7 +34,7 @@
     .ha-positive{color:#22c55e;font-weight:700}
     .ha-negative{color:#f87171;font-weight:700}
     .ha-zero{color:#94a3b8;font-weight:700}
-    .results-heading{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;min-height:54px}.results-update-time{color:#94a3b8;font-size:10px;line-height:1.4;direction:ltr;white-space:nowrap;font-weight:400}.ha-sort-toggle{width:28px;height:24px;padding:0;margin:0;border-radius:7px;background:#26364d;color:#e5edf8;font-size:19px;line-height:1}
+    .results-heading{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;min-height:42px}.results-update-time{color:#94a3b8;font-size:10px;line-height:1.4;direction:ltr;white-space:nowrap;font-weight:400}.results-sort-row th{padding-top:8px;padding-bottom:8px;vertical-align:middle}.coin-search{display:block;width:100%;min-width:0;margin-top:6px;padding:7px 3px;border:1px solid #40536d;border-radius:7px;background:#172438;color:#e5edf8;text-align:center;font:inherit;font-size:11px;direction:ltr;outline:none}.coin-search::placeholder{color:#9fb0c7;opacity:1}.coin-search:focus{border-color:#60a5fa}.ha-sort-toggle{width:28px;height:24px;padding:0;margin:0;border-radius:7px;background:#26364d;color:#e5edf8;font-size:19px;line-height:1}
     .ha-sort-toggle:hover{background:#354862}
     .error{color:#ff9999;white-space:pre-wrap;overflow-wrap:anywhere;text-align:center;font-size:15px}
 .scan-error-details{margin-top:12px;border:1px solid #354862;border-radius:12px;background:#0b1422;overflow:hidden}
@@ -205,7 +205,7 @@
       </div>
     </div>
     <div class="table-wrap">
-      <table id="resultsTable"><colgroup><col id="coinCol" style="width:25%"><col id="col5m" style="width:25%"><col id="col15m" style="width:25%"><col id="col1h" style="width:25%"></colgroup><thead><tr><th>نام ارز</th><th id="heading5m"><div class="results-heading"><span>۵ دقیقه</span><small id="time5m" class="results-update-time">زمان: —</small><button id="sort5m" class="ha-sort-toggle" type="button" aria-label="مرتب‌سازی نزولی 5m" title="مرتب‌سازی نزولی 5m">↓</button></div></th><th id="heading15m"><div class="results-heading"><span>۱۵ دقیقه</span><small id="time15m" class="results-update-time">زمان: —</small><button id="sort15m" class="ha-sort-toggle" type="button" aria-label="مرتب‌سازی نزولی 15m" title="مرتب‌سازی نزولی 15m">↓</button></div></th><th id="heading1h"><div class="results-heading"><span>۱ ساعت</span><small id="time1h" class="results-update-time">زمان: —</small><button id="sort1h" class="ha-sort-toggle" type="button" aria-label="مرتب‌سازی نزولی 1h" title="مرتب‌سازی نزولی 1h">↓</button></div></th></tr></thead>
+      <table id="resultsTable"><colgroup><col id="coinCol" style="width:25%"><col id="col5m" style="width:25%"><col id="col15m" style="width:25%"><col id="col1h" style="width:25%"></colgroup><thead><tr><th>نام ارز</th><th id="heading5m"><div class="results-heading"><span>۵ دقیقه</span><small id="time5m" class="results-update-time">زمان: —</small></div></th><th id="heading15m"><div class="results-heading"><span>۱۵ دقیقه</span><small id="time15m" class="results-update-time">زمان: —</small></div></th><th id="heading1h"><div class="results-heading"><span>۱ ساعت</span><small id="time1h" class="results-update-time">زمان: —</small></div></th></tr><tr class="results-sort-row"><th><input id="coinSearch" class="coin-search" type="search" inputmode="text" autocomplete="off" spellcheck="false" placeholder="جستجوی ارز" aria-label="جستجوی نام ارز"></th><th id="sortCell5m"><button id="sort5m" class="ha-sort-toggle" type="button" aria-label="مرتب‌سازی نزولی 5m" title="مرتب‌سازی نزولی 5m">↓</button></th><th id="sortCell15m"><button id="sort15m" class="ha-sort-toggle" type="button" aria-label="مرتب‌سازی نزولی 15m" title="مرتب‌سازی نزولی 15m">↓</button></th><th id="sortCell1h"><button id="sort1h" class="ha-sort-toggle" type="button" aria-label="مرتب‌سازی نزولی 1h" title="مرتب‌سازی نزولی 1h">↓</button></th></tr></thead>
       <tbody id="rows"><tr><td colspan="4" class="muted">هنوز داده‌ای دریافت نشده است.</td></tr></tbody></table>
     </div>
   </section>
@@ -394,6 +394,12 @@ const filterMessage=document.getElementById("filterMessage");
 const sort5m=document.getElementById("sort5m");
 const sort15m=document.getElementById("sort15m");
 const sort1h=document.getElementById("sort1h");
+const sortCell5m=document.getElementById("sortCell5m");
+const sortCell15m=document.getElementById("sortCell15m");
+const sortCell1h=document.getElementById("sortCell1h");
+const coinSearch=document.getElementById("coinSearch");
+let coinSearchTerm="";
+coinSearch.addEventListener("input",()=>{coinSearchTerm=String(coinSearch.value||"").trim().toUpperCase().replace(/[_-]?USDT$/,"").replace(/[_-]/g,"");renderRows();});
 function toEnglishDigits(value){
   return String(value??"")
     .replace(/[۰-۹]/g,digit=>String("۰۱۲۳۴۵۶۷۸۹".indexOf(digit)))
@@ -483,6 +489,9 @@ function updateResultsColumns(){
   heading5m.hidden=!show5m; col5m.hidden=!show5m;
   heading15m.hidden=!show15m; col15m.hidden=!show15m;
   heading1h.hidden=!show1h; col1h.hidden=!show1h;
+  sortCell5m.hidden=!show5m;
+  sortCell15m.hidden=!show15m;
+  sortCell1h.hidden=!show1h;
   const columnCount=1+Number(show5m)+Number(show15m)+Number(show1h);
   // Keep the currency column anchored in its original slot and width.
   const width=(100/columnCount).toFixed(3)+"%";
@@ -530,6 +539,7 @@ function renderRows(){
       }))
     : all;
   results=results.filter(vwapConditionMatches);
+  if(coinSearchTerm) results=results.filter(item=>item.symbol.includes(coinSearchTerm));
   const direction=sortDirections[sortBy];
   results=[...results].sort((a,b)=>{
     const av=a[sortBy],bv=b[sortBy];
@@ -565,7 +575,7 @@ function renderRows(){
   if(!results.length){
     const tr=document.createElement("tr");
     const td=document.createElement("td");td.colSpan=4;td.className="muted";
-    td.textContent=all.length?"مقداری در این بازه پیدا نشد.":"مقداری برای نمایش وجود ندارد.";
+    td.textContent=coinSearchTerm?"ارزی با این نام پیدا نشد.":all.length?"مقداری در این بازه پیدا نشد.":"مقداری برای نمایش وجود ندارد.";
     tr.append(td);rows.append(tr);
   }
   const numberFormat=new Intl.NumberFormat("fa-IR");
