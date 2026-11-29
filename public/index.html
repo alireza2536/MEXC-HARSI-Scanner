@@ -776,9 +776,22 @@ function render(job){
   updateResultsUpdateTimes();
   const cancelling=job.status==="cancelling";
   const starting=job.status==="starting";
-  button.disabled=cancelling;
-  button.textContent=cancelling?"در حال لغو...":(job.status==="running"||starting)?"لغو بروزرسانی":"بروزرسانی";
-  button.classList.toggle("is-cancel",job.status==="running"||starting||cancelling);
+  // Once every eligible contract has been processed, the scan is no longer
+  // cancellable from the UI. Keep the action locked while final summaries and
+  // timeframe timestamps are persisted, instead of leaving a misleading
+  // "لغو بروزرسانی" button visible at 100%.
+  const progressProcessed=Number(job.progress?.processed)||0;
+  const progressTotal=Number(job.progress?.total)||0;
+  const progressRemaining=Number(job.progress?.remaining);
+  const finishing=(job.status==="running"||starting)
+    && job.progress?.stage==="scanning"
+    && progressTotal>0
+    && progressProcessed>=progressTotal
+    && (Number.isFinite(progressRemaining)?progressRemaining<=0:true);
+  const activeRefresh=(job.status==="running"||starting)&&!finishing;
+  button.disabled=cancelling||finishing;
+  button.textContent=cancelling?"در حال لغو...":finishing?"در حال تکمیل...":activeRefresh?"لغو بروزرسانی":"بروزرسانی";
+  button.classList.toggle("is-cancel",activeRefresh||cancelling);
   button.setAttribute("aria-label",button.textContent);
   let processed=0,total=0,failed=0,skipped=0;
   let scanErrors=[],scanErrorCounts={};
