@@ -320,8 +320,17 @@ async function startAndroidLocalAppOnce({ onStatus } = {}) {
 
   async function refreshNow(timeframes = ["Min15"]) {
     if (refreshInFlight) {
-      // Queue a new timeframe until the previous foreground service has stopped.
-      await refreshInFlight;
+      // Make the queued handoff visible instead of leaving the refresh button
+      // looking disabled while Android completes the previous service shutdown.
+      const pendingRefresh = refreshInFlight;
+      activeJob = "starting";
+      lastError = null;
+      currentProgress = {
+        stage: "queued", processed: 0, total: 0, remaining: 0,
+        updated: 0, failed: 0, errors: [], errorCounts: {}, results: []
+      };
+      publish();
+      await pendingRefresh;
       return refreshNow(timeframes);
     }
     if (running) return getStatus();
@@ -377,7 +386,27 @@ async function startAndroidLocalAppOnce({ onStatus } = {}) {
       // Always close the foreground service, including scan failures and
       // unexpected exceptions. Keep refreshInFlight set until this completes,
       // so a subsequent timeframe cannot overlap the previous service shutdown.
-      if (serviceStarted) await BackgroundScan.stop().catch(() => {});
+      if (serviceStarted) {
+        // The native plugin requests stopService before waiting for Android's
+        // lifecycle broadcast. Bound the JS wait as a final safeguard so a
+        // lost bridge response cannot permanently block the next timeframe.
+        let stopTimeout;
+        try {
+          await Promise.race([
+            BackgroundScan.stop().catch((error) => {
+              console.warn("Harsi foreground service stop failed.", error);
+            }),
+            new Promise((resolve) => {
+              stopTimeout = setTimeout(() => {
+                console.warn("Harsi foreground service stop response timed out.");
+                resolve();
+              }, 7000);
+            })
+          ]);
+        } finally {
+          if (stopTimeout) clearTimeout(stopTimeout);
+        }
+      }
       if (refreshInFlight === thisRefresh) refreshInFlight = null;
       releaseRefresh();
       // Publish once more after the native foreground service has stopped.
