@@ -237,9 +237,12 @@ async function startAndroidLocalAppOnce({ onStatus } = {}) {
           && Number(completed.failedContracts) === 0
           && Number(completed.skippedContracts) === 0;
         if (fullyUpdated) {
-          const refreshedAt = new Date().toISOString();
-          await store.setTimeframeRefreshTime(timeframes[index], refreshedAt);
-          timeframeRefreshTimes[timeframes[index]] = refreshedAt;
+          const candleCloseTime = completed.candleCloseTime;
+          if (typeof candleCloseTime !== "string" || !Number.isFinite(Date.parse(candleCloseTime))) {
+            throw new Error(`The completed ${timeframes[index]} scan has no valid candle close time.`);
+          }
+          await store.setTimeframeRefreshTime(timeframes[index], candleCloseTime);
+          timeframeRefreshTimes[timeframes[index]] = candleCloseTime;
           publish();
         }
       }
