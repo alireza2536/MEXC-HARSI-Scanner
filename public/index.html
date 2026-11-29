@@ -817,11 +817,9 @@ async function refreshStatus(){
 
 button.addEventListener("click",async()=>{
   errorEl.textContent="";
-  const blockedTimeframes=[...selectedTimeframes].filter(isTimeframeUpToDate);
-  if(blockedTimeframes.length){
-    showUpToDate(blockedTimeframes);
-    return;
-  }
+  // The timeframe was already checked when selected. Do not re-check here:
+  // saved rows can contain a newer candle for only one symbol, which must not
+  // prevent a manual refresh of the selected timeframe's older rows.
   try{
     if(desktopApp){
       const bridge=window.harsiDesktop;
