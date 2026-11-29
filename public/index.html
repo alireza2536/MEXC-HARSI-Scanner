@@ -229,6 +229,7 @@ const timeframe5m=document.getElementById("timeframe5m");
 const timeframe15m=document.getElementById("timeframe15m");
 const timeframe1h=document.getElementById("timeframe1h");
 const selectedTimeframes=new Set();
+let refreshRequestPending=false;
 const filterTimeframes=new Set();
 const vwapConditions={Min5:null,Min15:null,Min60:null,Min240:null};
 function vwapConditionMatches(item){
@@ -315,17 +316,18 @@ document.getElementById("closeUpToDate").addEventListener("click",closeUpToDate)
 upToDateBackdrop.addEventListener("click",event=>{if(event.target===upToDateBackdrop)closeUpToDate();});
 document.addEventListener("keydown",event=>{if(event.key==="Escape")closeUpToDate();});
 function toggleTimeframe(value){
-  if(!selectedTimeframes.has(value)&&isTimeframeUpToDate(value)){
+  const removing=selectedTimeframes.has(value);
+  if(!removing&&isTimeframeUpToDate(value)){
     showUpToDate(value);
     return;
   }
-  if(selectedTimeframes.has(value)){
-    selectedTimeframes.delete(value);
-  }else{
-    selectedTimeframes.add(value);
-  }
+  if(removing) selectedTimeframes.delete(value);
+  else selectedTimeframes.add(value);
   updateTimeframeButtons();
   renderRows();
+  // Deselecting a timeframe during a manual refresh cancels the entire active
+  // operation, so no worker continues for a timeframe the user just removed.
+  if(removing&&refreshRequestPending) void cancelActiveScan();
 }
 function updateTimeframeButtons(){
   for(const [element,value,label] of [[timeframe5m,"Min5","۵ دقیقه"],[timeframe15m,"Min15","۱۵ دقیقه"],[timeframe1h,"Min60","۱ ساعت"]]){
@@ -752,13 +754,15 @@ function normalizeNumericInput(value){
 }
 function render(job){
   const summary=job.summary;
-  button.disabled=false;
-  button.textContent=job.status==="running"?"لغو بروزرسانی":"بروزرسانی";
-  button.classList.toggle("is-cancel",job.status==="running");
+  const cancelling=job.status==="cancelling";
+  const starting=job.status==="starting";
+  button.disabled=cancelling;
+  button.textContent=cancelling?"در حال لغو...":(job.status==="running"||starting)?"لغو بروزرسانی":"بروزرسانی";
+  button.classList.toggle("is-cancel",job.status==="running"||starting||cancelling);
   button.setAttribute("aria-label",button.textContent);
   let processed=0,total=0,failed=0,skipped=0;
   let scanErrors=[],scanErrorCounts={};
-  const preparing=job.status==="running" && (!job.progress || job.progress.stage==="preparing");
+  const preparing=(job.status==="running"||starting) && (!job.progress || job.progress.stage==="preparing");
   progressTrack.classList.toggle("is-indeterminate",preparing);
   if(job.progress){
     latestProgress=job.progress;
@@ -786,7 +790,7 @@ function render(job){
     latestProgress=null;
     renderRows();
   }
-  const showUpdateStats=job.status==="running"||processed>0||total>0||failed>0||skipped>0;
+  const showUpdateStats=job.status==="running"||starting||processed>0||total>0||failed>0||skipped>0;
   document.querySelector(".progress-details").style.display=showUpdateStats?"flex":"none";
   message.textContent=preparing?"دریافت اطلاعات بازار از MEXC...":"پردازش: "+Number(processed).toLocaleString("en-US")+" از "+Number(total).toLocaleString("en-US");
   errorCount.textContent="خطا: "+Number(failed).toLocaleString("en-US");
@@ -801,6 +805,22 @@ window.localHarsiRender=render;
 function isNativeApp(){return Boolean(window.localHarsiReady||window.localHarsiNative||window.Capacitor?.isNativePlatform?.());}
 const desktopApp=Boolean(window.harsiDesktop);
 if(desktopApp) window.harsiDesktop.onStatus(render);
+async function cancelActiveScan(){
+  try{
+    if(desktopApp){
+      const bridge=window.harsiDesktop;
+      const status=await bridge.getStatus();
+      if(["starting","running","cancelling"].includes(status.status)) await bridge.cancelNow();
+    }else if(isNativeApp()){
+      const bridge=await window.localHarsiReady;
+      const status=bridge.getStatus();
+      if(["starting","running","cancelling"].includes(status.status)) await bridge.cancelNow();
+    }
+  }catch(error){
+    errorEl.textContent=toEnglishDigits(error?.message||String(error));
+  }
+  await refreshStatus();
+}
 async function refreshStatus(){
   if(desktopApp){
     try{render(await window.harsiDesktop.getStatus());}
@@ -816,6 +836,7 @@ async function refreshStatus(){
 }
 
 button.addEventListener("click",async()=>{
+  let startedRefresh=false;
   errorEl.textContent="";
   // The timeframe was already checked when selected. Do not re-check here:
   // saved rows can contain a newer candle for only one symbol, which must not
@@ -823,18 +844,20 @@ button.addEventListener("click",async()=>{
   try{
     if(desktopApp){
       const bridge=window.harsiDesktop;
-      if((await bridge.getStatus()).status==="running"){
+      if(["starting","running","cancelling"].includes((await bridge.getStatus()).status)){
         await bridge.cancelNow();
         return;
       }
       if(selectedTimeframes.size===0) throw new Error("حداقل یک تایم‌فریم را انتخاب کنید.");
       button.disabled=true;
+      refreshRequestPending=true;
+      startedRefresh=true;
       render(await bridge.refreshNow([...selectedTimeframes]));
       return;
     }
     if(isNativeApp()){
       const bridge=await window.localHarsiReady;
-      if(bridge.getStatus().status==="running"){
+      if(["starting","running","cancelling"].includes(bridge.getStatus().status)){
         await bridge.cancelNow();
         return;
       }
@@ -849,6 +872,7 @@ button.addEventListener("click",async()=>{
     if(!response.ok) throw new Error(data.error||"شروع بروزرسانی ناموفق بود.");
     render(data.job);
   }catch(error){errorEl.textContent=toEnglishDigits(error.message);button.disabled=false;}finally{
+    if(startedRefresh) refreshRequestPending=false;
     // Re-read the authoritative native/desktop status after every scan or cancel.
     // This prevents a missed final status event from leaving the button in cancel mode.
     button.disabled=false;
