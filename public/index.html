@@ -773,6 +773,7 @@ function render(job){
   updateResultsUpdateTimes();
   const cancelling=job.status==="cancelling";
   const starting=job.status==="starting";
+  const queued=starting&&job.progress?.stage==="queued";
   // Once every eligible contract has been processed, the scan is no longer
   // cancellable from the UI. Keep the action locked while final summaries and
   // timeframe timestamps are persisted, instead of leaving a misleading
@@ -787,12 +788,12 @@ function render(job){
     && (Number.isFinite(progressRemaining)?progressRemaining<=0:true);
   const activeRefresh=(job.status==="running"||starting)&&!finishing;
   button.disabled=cancelling||finishing;
-  button.textContent=cancelling?"در حال لغو...":finishing?"در حال تکمیل...":activeRefresh?"لغو بروزرسانی":"بروزرسانی";
+  button.textContent=cancelling?"در حال لغو...":finishing?"در حال تکمیل...":queued?"در حال شروع...":activeRefresh?"لغو بروزرسانی":"بروزرسانی";
   button.classList.toggle("is-cancel",activeRefresh||cancelling);
   button.setAttribute("aria-label",button.textContent);
   let processed=0,total=0,failed=0,skipped=0;
   let scanErrors=[],scanErrorCounts={};
-  const preparing=(job.status==="running"||starting) && (!job.progress || job.progress.stage==="preparing");
+  const preparing=(job.status==="running"||starting) && (!job.progress || job.progress.stage==="preparing"||queued);
   progressTrack.classList.toggle("is-indeterminate",preparing);
   if(job.progress){
     latestProgress=job.progress;
@@ -822,7 +823,7 @@ function render(job){
   }
   const showUpdateStats=job.status==="running"||starting||processed>0||total>0||failed>0||skipped>0;
   document.querySelector(".progress-details").style.display=showUpdateStats?"flex":"none";
-  message.textContent=cancelling?"در حال توقف کامل پردازش...":preparing?"دریافت اطلاعات بازار از MEXC...":"پردازش: "+Number(processed).toLocaleString("en-US")+" از "+Number(total).toLocaleString("en-US");
+  message.textContent=cancelling?"در حال توقف کامل پردازش...":queued?"در حال آماده‌سازی تایم‌فریم بعدی...":preparing?"دریافت اطلاعات بازار از MEXC...":"پردازش: "+Number(processed).toLocaleString("en-US")+" از "+Number(total).toLocaleString("en-US");
   errorCount.textContent="خطا: "+Number(failed).toLocaleString("en-US");
   renderNewCoins(scanErrors);
   renderScanErrors([...scanErrors,...localDisplayErrors],{...scanErrorCounts,...(localDisplayErrors.length?{other:(Number(scanErrorCounts?.other)||0)+localDisplayErrors.length}:{})});
