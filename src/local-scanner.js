@@ -378,12 +378,8 @@ export async function runLocalHarsiScan({ mexc, store, maxPrice, nowMs, eligible
   throwIfAborted();
   publishProgress(null);
 
-  // Do not keep the user-facing scan state locked while SQLite performs
-  // the potentially expensive historical-candle cleanup. All writes remain
-  // serialized by the store; cleanup failures are logged for diagnosis.
-  void store.pruneCandleHistory(timeframe).catch((error) => {
-    log("local_candle_prune_failed", { timeframe, error: error?.message || String(error) });
-  });
+  // Historical cleanup is scheduled by the Android lifecycle only after
+  // refresh timestamps have been persisted, so it cannot delay finalization.
   const summary = {
     eligibleContracts: contracts.length,
     updatedContracts,
