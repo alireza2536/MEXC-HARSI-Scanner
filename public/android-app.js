@@ -81,18 +81,9 @@ async function startAndroidLocalAppOnce({ onStatus } = {}) {
   // this, the 3-second UI poll replaces fresh progress with the previous summary.
   let currentProgress = null;
   let cancelRequested = false;
+  // Only the persisted successful-refresh state is authoritative at startup.
+  // Candle history must never be used to infer or recreate a refresh timestamp.
   let timeframeRefreshTimes = await store.getTimeframeRefreshTimes();
-  // Older app versions may already have saved candle history without having
-  // populated the dedicated refresh-state table. Restore each timeframe's
-  // last common completed candle independently, without changing existing
-  // timestamps or replacing them while a refresh is in progress.
-  for (const timeframe of ["Min5", "Min15", "Min60"]) {
-    if (timeframeRefreshTimes[timeframe]) continue;
-    const candleOpenTime = await store.getLatestCompleteTimeframeCandleOpenTime(timeframe);
-    if (!candleOpenTime) continue;
-    await store.setTimeframeRefreshTime(timeframe, candleOpenTime);
-    timeframeRefreshTimes[timeframe] = candleOpenTime;
-  }
 
   async function loadSavedRows() {
     const savedRows = (await Promise.all(["Min5", "Min15", "Min60"].map(async (timeframe) =>
@@ -245,9 +236,10 @@ async function startAndroidLocalAppOnce({ onStatus } = {}) {
           && Number(completed.updatedContracts) === Number(completed.eligibleContracts)
           && Number(completed.failedContracts) === 0
           && Number(completed.skippedContracts) === 0;
-        if (fullyUpdated && completed.candleOpenTime) {
-          await store.setTimeframeRefreshTime(timeframes[index], completed.candleOpenTime);
-          timeframeRefreshTimes[timeframes[index]] = completed.candleOpenTime;
+        if (fullyUpdated) {
+          const refreshedAt = new Date().toISOString();
+          await store.setTimeframeRefreshTime(timeframes[index], refreshedAt);
+          timeframeRefreshTimes[timeframes[index]] = refreshedAt;
           publish();
         }
       }
