@@ -507,8 +507,8 @@ export async function runLocalHarsiScan({ mexc, store, maxPrice, nowMs, eligible
   throwIfAborted();
   publishProgress(null);
 
-  // Historical cleanup is scheduled by the Android lifecycle only after
-  // refresh timestamps have been persisted, so it cannot delay finalization.
+  // Retention cleanup and refresh timestamps are finalized together by the
+  // Android lifecycle before committing the scan-wide SQLite transaction.
   const summary = {
     eligibleContracts: contracts.length,
     updatedContracts,
