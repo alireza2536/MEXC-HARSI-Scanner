@@ -241,9 +241,11 @@ async function startAndroidLocalAppOnce({ onStatus } = {}) {
         // not prevent the timeframe-level refresh timestamp from being saved.
         const hasEligibleContracts = Number(completed.eligibleContracts) > 0;
         const hasValidCurrentCandle = Number(completed.validCurrentCandles) > 0;
+        const hasPersistedCurrentResult = Number(completed.updatedContracts) > 0;
         const candleCloseTime = completed.candleCloseTime;
         if (hasEligibleContracts
             && hasValidCurrentCandle
+            && hasPersistedCurrentResult
             && typeof candleCloseTime === "string"
             && Number.isFinite(Date.parse(candleCloseTime))) {
           completedRefreshTimes.push({ timeframe: timeframes[index], candleCloseTime });
