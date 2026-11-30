@@ -1,4 +1,5 @@
 import { calculateHarsi, HARSI_LENGTH } from "./harsi.js";
+import { getLiveCandleWindow } from "./live-candle-window.js";
 import {
   getMissingCandleRanges,
   hasCompleteCandleWindow,
@@ -225,8 +226,8 @@ export async function runLocalHarsiScan({ mexc, store, maxPrice, nowMs, eligible
 
   const serverNowMs = Number.isFinite(nowMs) ? nowMs : await mexc.getServerTimeMs();
   throwIfAborted();
-  const nowSeconds = Math.floor(serverNowMs / 1000);
-  const currentOpen = Math.floor(nowSeconds / candleSeconds) * candleSeconds;
+  const liveWindow = getLiveCandleWindow(serverNowMs, timeframe, HISTORY_CANDLES);
+  const { nowSeconds, currentOpen, candleCloseTime, candleCloseMs } = liveWindow;
   const contracts = Array.isArray(suppliedContracts)
     ? suppliedContracts
     : await mexc.getEligibleUsdtContracts(maxPrice);
@@ -247,8 +248,6 @@ export async function runLocalHarsiScan({ mexc, store, maxPrice, nowMs, eligible
   let skippedContracts = 0;
   let updatedContracts = 0;
   let processedContracts = 0;
-  const candleCloseTime = new Date((currentOpen + candleSeconds) * 1000).toISOString();
-  const candleCloseMs = Date.parse(candleCloseTime);
   let validCurrentCandles = 0;
   const errors = [];
 
