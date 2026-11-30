@@ -31,4 +31,4 @@ jobs:
       - name: Benchmark Min60 scan concurrency
         run: npm run benchmark:scan
       - name: Test completion of 520 hourly contracts
-        run: node scripts/test-520-hourly-scan.js
+        run: node scripts/run-520-hourly-scan.js
