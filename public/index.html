@@ -332,11 +332,10 @@ function selectedTimeframesNeedRefresh(){
   return true;
 }
 function toggleTimeframe(value){
+  // Timeframe selection is locked for the entire refresh lifecycle.
+  // The dedicated "لغو بروزرسانی" button is the only cancellation control.
+  if(scanActive) return;
   const removing=selectedTimeframes.has(value);
-  // During a multi-timeframe refresh, only the dedicated cancel button may
-  // stop the operation. During a single-timeframe refresh, only its selected
-  // button may be used to cancel; adding another timeframe is locked.
-  if(scanActive&&(selectedTimeframes.size>=2||!removing)) return;
   if(!removing&&isTimeframeUpToDate(value)){
     showUpToDate(value);
     return;
@@ -345,15 +344,13 @@ function toggleTimeframe(value){
   else selectedTimeframes.add(value);
   updateTimeframeButtons();
   renderRows();
-  if(removing&&scanActive) void cancelActiveScan();
 }
 function updateTimeframeButtons(){
-  const multiTimeframeScan=scanActive&&selectedTimeframes.size>=2;
   for(const [element,value,label] of [[timeframe5m,"Min5","۵ دقیقه"],[timeframe15m,"Min15","۱۵ دقیقه"],[timeframe1h,"Min60","۱ ساعت"]]){
     const active=selectedTimeframes.has(value);
     element.classList.toggle("active",active);
     element.setAttribute("aria-pressed",String(active));
-    element.disabled=multiTimeframeScan||(scanActive&&!active);
+    element.disabled=scanActive;
   }
  }
 function updateFilterTimeframeButtons(){
