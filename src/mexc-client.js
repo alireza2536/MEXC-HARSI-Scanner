@@ -258,24 +258,46 @@ export class MexcClient {
   }
 
   async getEligibleUsdtContracts(maxPrice) {
+    const validateContracts = (data) => {
+      if (!Array.isArray(data) || data.length === 0
+          || data.some((item) => !item || typeof item !== "object" || typeof item.symbol !== "string" || !item.symbol.trim())) {
+        const error = new Error("MEXC returned an invalid or empty contract list.");
+        error.retryableMexcResponse = true;
+        throw error;
+      }
+    };
+    const validateTickers = (data) => {
+      const items = Array.isArray(data) ? data : [data];
+      if (items.length === 0 || items.some((item) => !item || typeof item !== "object"
+          || typeof item.symbol !== "string" || !item.symbol.trim()
+          || !Number.isFinite(Number(item.lastPrice)) || Number(item.lastPrice) <= 0)) {
+        const error = new Error("MEXC returned an invalid or empty ticker response.");
+        error.retryableMexcResponse = true;
+        throw error;
+      }
+    };
     const [contractsData, tickerData] = await Promise.all([
-      this.#get("/api/v1/contract/detail"),
-      this.#get("/api/v1/contract/ticker")
+      this.#get("/api/v1/contract/detail", {}, { validateData: validateContracts }),
+      this.#get("/api/v1/contract/ticker", {}, { validateData: validateTickers })
     ]);
 
-    const contracts = Array.isArray(contractsData) ? contractsData : [];
+    const contracts = contractsData;
     let tickers = Array.isArray(tickerData) ? tickerData : [];
 
     if (!Array.isArray(tickerData) && contracts.length > 1) {
-      const first = tickerData?.symbol ? [tickerData] : [];
+      const first = [tickerData];
       const firstSymbols = new Set(first.map((item) => item.symbol));
       tickers = [...first];
       for (const contract of contracts) {
         if (firstSymbols.has(contract.symbol)) continue;
         try {
-          const ticker = await this.#get("/api/v1/contract/ticker", { symbol: contract.symbol });
-          if (ticker && !Array.isArray(ticker)) tickers.push(ticker);
-          else if (Array.isArray(ticker)) tickers.push(...ticker);
+          const ticker = await this.#get(
+            "/api/v1/contract/ticker",
+            { symbol: contract.symbol },
+            { validateData: validateTickers }
+          );
+          if (Array.isArray(ticker)) tickers.push(...ticker);
+          else tickers.push(ticker);
         } catch (error) {
           if (this.signal?.aborted || error?.name === "AbortError") {
             throw new DOMException("Scan was stopped.", "AbortError");
@@ -283,7 +305,7 @@ export class MexcClient {
           console.warn(JSON.stringify({ event: "ticker_fetch_failed", symbol: contract.symbol, error: error.message }));
         }
       }
-    } else if (!Array.isArray(tickerData) && tickerData) {
+    } else if (!Array.isArray(tickerData)) {
       tickers = [tickerData];
     }
 
