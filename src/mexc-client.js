@@ -251,7 +251,7 @@ export class MexcClient {
   async getServerTimeMs() {
     // Refresh timestamps must be aligned to the exchange clock. If the server
     // clock cannot be read, fail the scan rather than silently using device time.
-    const data = await this.#get("/api/v1/contract/ping", {}, { timeoutMs: 8000, maxAttempts: 1 });
+    const data = await this.#get("/api/v1/contract/ping", {}, { timeoutMs: 15000, maxAttempts: 3 });
     const value = Number(data);
     if (!Number.isFinite(value) || value <= 0) throw new Error("Invalid MEXC server time response.");
     return value;
