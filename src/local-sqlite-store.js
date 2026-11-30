@@ -270,7 +270,10 @@ export function createLocalSqliteStore(sqliteConnection) {
       const candleStatement = upsertStatement(tables.candles, CANDLE_COLUMNS);
       const harsiStatement = upsertStatement(tables.harsi, HARSI_COLUMNS);
       const operations = [];
+      const rollingRows = [];
+
       for (const item of items) {
+        throwIfAborted(signal);
         operations.push({ statement: candleStatement, values: valuesFor(item.current, CANDLE_COLUMNS) });
         operations.push({ statement: harsiStatement, values: valuesFor(item.currentHarsi, HARSI_COLUMNS) });
         operations.push({
@@ -284,33 +287,36 @@ export function createLocalSqliteStore(sqliteConnection) {
           values: [item.current.symbol, timeframe, item.current.open_time,
             item.currentVwap?.vwap_daily ?? null, item.currentVwap?.daily_candle_count ?? 0]
         });
-      }
-      if (operations.length) {
-        await serializeWrite(() => sqliteConnection.executeSet(operations, true), signal);
-      }
-      throwIfAborted(signal);
-      if (timeframe !== "Min60") return [];
-      const rollingRows = [];
-      for (const item of items) {
-        throwIfAborted(signal);
-        const result = await sqliteConnection.query(
+
+        if (timeframe !== "Min60") continue;
+
+        // Read the seven preceding hourly candles before writing the current
+        // candle. Build the rolling window in memory, then persist every
+        // dependent row together with the hourly candle in one transaction.
+        const previousResult = await sqliteConnection.query(
           `SELECT ${CANDLE_COLUMNS.join(", ")}
            FROM mexc_futures_ohlcv_1h
-           WHERE symbol = ?
-           ORDER BY open_time DESC LIMIT 8`,
-          [item.current.symbol]
+           WHERE symbol = ? AND open_time < ?
+           ORDER BY open_time DESC LIMIT 7`,
+          [item.current.symbol, item.current.open_time]
         );
-        const candles = (result.values || []).reverse();
-        const aggregates = aggregateRollingFourHourCandles(candles).map((candle) => ({
+        throwIfAborted(signal);
+        const previousCandles = (previousResult.values || []).reverse();
+        const aggregates = aggregateRollingFourHourCandles([...previousCandles, item.current]).map((candle) => ({
           ...candle,
           vwap_daily: item.currentVwap?.vwap_daily ?? null,
           daily_candle_count: item.currentVwap?.daily_candle_count ?? 0
         }));
         rollingRows.push(...aggregates);
-        const rollingOperations = [{
+
+        // Remove stale rolling rows and insert the newly validated pair (if
+        // the eight hourly candles are not consecutive, the delete still
+        // commits atomically with the new hourly data).
+        operations.push({
           statement: "DELETE FROM mexc_futures_ohlcv_4h WHERE symbol = ?",
           values: [item.current.symbol]
-        }, ...aggregates.map((row) => ({
+        });
+        operations.push(...aggregates.map((row) => ({
           statement: `INSERT INTO mexc_futures_ohlcv_4h
             (symbol, open_time, close_time, open_price, high_price, low_price,
              close_price, volume, amount, vwap_daily, daily_candle_count)
@@ -318,10 +324,14 @@ export function createLocalSqliteStore(sqliteConnection) {
           values: [row.symbol, row.open_time, row.close_time, row.open_price,
             row.high_price, row.low_price, row.close_price, row.volume, row.amount,
             row.vwap_daily, row.daily_candle_count]
-        }))];
-        await serializeWrite(() => sqliteConnection.executeSet(rollingOperations, true), signal);
+        })));
       }
-      return rollingRows;
+
+      if (operations.length) {
+        await serializeWrite(() => sqliteConnection.executeSet(operations, true), signal);
+      }
+      throwIfAborted(signal);
+      return timeframe === "Min60" ? rollingRows : [];
     },
     async invalidateRollingFourHour(symbol, signal) {
       throwIfAborted(signal);
