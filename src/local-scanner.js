@@ -111,6 +111,7 @@ export async function getLocalHistoricalCandles(store, mexc, symbol, currentOpen
     intervalMs
   );
   const downloaded = [];
+  let historyRequestMade = false;
 
   // The proxy permits at most seven days per kline request. Split each
   // missing interval on candle boundaries so the full local history can
@@ -139,6 +140,7 @@ export async function getLocalHistoricalCandles(store, mexc, symbol, currentOpen
           const retryStartSeconds = Math.floor(missingRange.startOpenTime / 1000);
           const retryEndSeconds = Math.floor((missingRange.endOpenTime + intervalMs - 1000) / 1000);
           try {
+            historyRequestMade = true;
             const response = await mexc.getCandles(symbol, timeframe, retryStartSeconds, retryEndSeconds);
             if (signal?.aborted) throw new DOMException("Scan was stopped.", "AbortError");
             chunkCandles = mergeCandleHistory(chunkCandles, response.filter((candle) => {
@@ -195,7 +197,7 @@ export async function getLocalHistoricalCandles(store, mexc, symbol, currentOpen
   if (newCandles.length > 0) await store.upsertCandles(newCandles, timeframe, signal);
   if (signal?.aborted) throw new DOMException("Scan was stopped.", "AbortError");
 
-  return { candles: consecutiveHistory, cacheHit: downloaded.length === 0 };
+  return { candles: consecutiveHistory, cacheHit: !historyRequestMade };
 }
 
 /**
