@@ -8,6 +8,9 @@ import { createLocalSqliteStore } from "../src/local-sqlite-store.js";
 
 const DATABASE_NAME = "harsi_local";
 const BackgroundScan = registerPlugin("BackgroundScan");
+// Preserve IP-rate-limit cooldowns across refreshes and all timeframe scans
+// for the lifetime of this WebView.
+const sharedMexcRequestLimiter = createMexcRequestLimiter();
 
 let androidStartupPromise = null;
 
@@ -157,7 +160,7 @@ async function startAndroidLocalAppOnce({ onStatus } = {}) {
     publish();
 
     try {
-      const requestLimiter = createMexcRequestLimiter();
+      const requestLimiter = sharedMexcRequestLimiter;
       const dailyVwapCache = new Map();
       const progressByTimeframe = new Map();
       const sharedMexc = new MexcClient({ signal: controller.signal, requestLimiter });

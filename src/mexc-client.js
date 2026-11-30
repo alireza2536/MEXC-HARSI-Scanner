@@ -163,6 +163,17 @@ export function createMexcRequestLimiter() {
   return waitForRequestSlot;
 }
 
+// One limiter for all clients in this WebView lifetime. Individual scans may
+// still supply their own limiter when they need isolated cancellation queues.
+let contractDetailsCache = null;
+let contractDetailsExpiresAt = 0;
+
+// Exposed for deterministic test isolation; the app does not need to call this.
+export function clearMexcContractDetailsCache() {
+  contractDetailsCache = null;
+  contractDetailsExpiresAt = 0;
+}
+
 export class MexcClient {
   constructor({ signal, requestLimiter } = {}) {
     this.signal = signal;
@@ -198,8 +209,15 @@ export class MexcClient {
             throw new Error(`MEXC HTTP ${response.status} for ${path}`);
           }
           if (response.status === 429) {
-            // HTTP rate limits pause every client using this shared limiter.
-            this.waitForRequestSlot.deferFor?.(2000 * (2 ** attempt));
+            // Honor Retry-After when supplied; otherwise use a conservative
+            // shared cooldown to avoid repeatedly hitting an IP-scoped limit.
+            const retryAfter = response.headers?.get?.("retry-after");
+            const retryAfterMs = retryAfter
+              ? (/^\d+(?:\.\d+)?$/.test(retryAfter.trim())
+                ? Number(retryAfter) * 1000
+                : Math.max(0, Date.parse(retryAfter) - Date.now()))
+              : 0;
+            this.waitForRequestSlot.deferFor?.(Math.max(config.rateLimitCooldownMs, retryAfterMs));
           } else {
             await sleep(500 * (2 ** attempt), this.signal);
           }
@@ -218,10 +236,12 @@ export class MexcClient {
         if (body?.success === false || (body?.code !== undefined && Number(body.code) !== 0)) {
           const apiMessage = String(body.message || body.code || "unknown");
           if (/requests? are too frequent|too frequent|rate.?limit|too many requests/i.test(apiMessage)) {
-            // MEXC sometimes reports rate limiting in a successful HTTP 200
-            // response. Back off globally so all queued timeframe workers pause.
-            this.waitForRequestSlot.deferFor?.(2000 * (2 ** attempt));
-            if (attempt < maxAttempts - 1) continue;
+            // MEXC can return an IP-scoped rate limit inside HTTP 200. Pause
+            // every client and allow one cautious retry; repeated IP blocks
+            // are surfaced instead of generating a long retry storm.
+            this.waitForRequestSlot.deferFor?.(config.rateLimitCooldownMs);
+            const ipScopedLimit = /scope\s*:\s*IP/i.test(apiMessage);
+            if (attempt < maxAttempts - 1 && !(ipScopedLimit && attempt >= 1)) continue;
           }
           throw new Error(`MEXC API error for ${path}: ${apiMessage}`);
         }
@@ -293,11 +313,16 @@ export class MexcClient {
         throw error;
       }
     };
-    const [contractsData, tickerData] = await Promise.all([
-      this.#get("/api/v1/contract/detail", {}, { validateData: validateContracts }),
-      // Bulk ticker data may be empty or partial; recover missing symbols below.
-      this.#get("/api/v1/contract/ticker")
-    ]);
+    // Contract metadata changes infrequently. Cache the validated contract
+    // universe for ten minutes, while always refreshing live ticker prices.
+    let contractsData = contractDetailsCache && Date.now() < contractDetailsExpiresAt
+      ? contractDetailsCache
+      : null;
+    const shouldCacheContracts = !contractsData;
+    if (!contractsData) {
+      contractsData = await this.#get("/api/v1/contract/detail", {}, { validateData: validateContracts });
+    }
+    const tickerData = await this.#get("/api/v1/contract/ticker");
 
     const contracts = contractsData;
     const eligibleContracts = contracts.filter((contract) => (
@@ -341,13 +366,20 @@ export class MexcClient {
       throw new Error("MEXC returned no usable ticker data, including per-symbol fallback requests.");
     }
 
-    return eligibleContracts
+    const result = eligibleContracts
       .filter((contract) => tickerBySymbol.has(contract.symbol))
       .map((contract) => {
         const ticker = tickerBySymbol.get(contract.symbol);
         return { symbol: contract.symbol, lastPrice: Number(ticker.lastPrice) };
       })
       .filter((item) => Number.isFinite(item.lastPrice) && item.lastPrice > 0 && item.lastPrice < maxPrice);
+
+    // Commit metadata to cache only after this discovery completed successfully.
+    if (shouldCacheContracts) {
+      contractDetailsCache = contractsData;
+      contractDetailsExpiresAt = Date.now() + 10 * 60 * 1000;
+    }
+    return result;
   }
 
   async getCandles(symbol, interval, startSeconds, endSeconds) {
