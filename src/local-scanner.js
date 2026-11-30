@@ -217,8 +217,9 @@ export async function getLocalHistoricalCandles(store, mexc, symbol, currentOpen
   const newCandles = merged.filter((candle) => !cachedOpenTimes.has(candle.open_time));
   if (signal?.aborted) throw new DOMException("Scan was stopped.", "AbortError");
 
-  // Newly downloaded history stays in the scan's RAM staging area until the
-  // entire selected scan succeeds and the Android lifecycle commits it.
+  // Newly downloaded history is returned with its symbol's pending batch and
+  // written inside the scan-wide SQLite transaction. It remains uncommitted
+  // until the full scan succeeds, so cancellation or failure rolls it back.
   return { candles: consecutiveHistory, newCandles, cacheHit: !historyRequestMade };
 }
 
