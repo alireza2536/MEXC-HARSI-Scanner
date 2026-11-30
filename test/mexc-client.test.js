@@ -281,3 +281,27 @@ test("MEXC candle parsing rejects impossible OHLC and stops after three attempts
     globalThis.fetch = originalFetch;
   }
 });
+
+
+test("MEXC candle requests retry malformed JSON responses", async () => {
+  const originalFetch = globalThis.fetch;
+  let attempts = 0;
+  globalThis.fetch = async () => {
+    attempts += 1;
+    return new Response(
+      attempts < 3 ? "not-json" : JSON.stringify({ success: true, data: {
+        time: [1_800_000_000], open: [100], high: [101], low: [99],
+        close: [100.5], vol: [10], amount: [1000]
+      }}),
+      { status: 200, headers: { "content-type": "application/json" } }
+    );
+  };
+  try {
+    const client = new MexcClient();
+    const candles = await client.getCandles("TEST_USDT", "Min15", 1_800_000_000, 1_800_000_900);
+    assert.equal(attempts, 3);
+    assert.equal(candles.length, 1);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
