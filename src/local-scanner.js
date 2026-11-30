@@ -351,7 +351,8 @@ export async function runLocalHarsiScan({ mexc, store, maxPrice, nowMs, eligible
             nowSeconds
           );
           throwIfAborted();
-          current = currentCandleFrom(currentResponse, currentOpen);
+          const candidate = currentCandleFrom(currentResponse, currentOpen);
+          current = hasValidOhlc(candidate) ? candidate : null;
           if (!current && attempt < 2) {
             log("current_candle_retry", { symbol: contract.symbol, timeframe, attempt: attempt + 1 });
           }
