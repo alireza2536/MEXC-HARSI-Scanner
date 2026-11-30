@@ -165,7 +165,6 @@ export function createMexcRequestLimiter() {
 
 // One limiter for all clients in this WebView lifetime. Individual scans may
 // still supply their own limiter when they need isolated cancellation queues.
-const defaultRequestLimiter = createMexcRequestLimiter();
 let contractDetailsCache = null;
 let contractDetailsExpiresAt = 0;
 
@@ -178,7 +177,7 @@ export function clearMexcContractDetailsCache() {
 export class MexcClient {
   constructor({ signal, requestLimiter } = {}) {
     this.signal = signal;
-    this.waitForRequestSlot = requestLimiter || defaultRequestLimiter;
+    this.waitForRequestSlot = requestLimiter || createMexcRequestLimiter();
   }
 
   async #waitForRequestSlot() {
@@ -319,10 +318,9 @@ export class MexcClient {
     let contractsData = contractDetailsCache && Date.now() < contractDetailsExpiresAt
       ? contractDetailsCache
       : null;
+    const shouldCacheContracts = !contractsData;
     if (!contractsData) {
       contractsData = await this.#get("/api/v1/contract/detail", {}, { validateData: validateContracts });
-      contractDetailsCache = contractsData;
-      contractDetailsExpiresAt = Date.now() + 10 * 60 * 1000;
     }
     const tickerData = await this.#get("/api/v1/contract/ticker");
 
@@ -368,13 +366,20 @@ export class MexcClient {
       throw new Error("MEXC returned no usable ticker data, including per-symbol fallback requests.");
     }
 
-    return eligibleContracts
+    const result = eligibleContracts
       .filter((contract) => tickerBySymbol.has(contract.symbol))
       .map((contract) => {
         const ticker = tickerBySymbol.get(contract.symbol);
         return { symbol: contract.symbol, lastPrice: Number(ticker.lastPrice) };
       })
       .filter((item) => Number.isFinite(item.lastPrice) && item.lastPrice > 0 && item.lastPrice < maxPrice);
+
+    // Commit metadata to cache only after this discovery completed successfully.
+    if (shouldCacheContracts) {
+      contractDetailsCache = contractsData;
+      contractDetailsExpiresAt = Date.now() + 10 * 60 * 1000;
+    }
+    return result;
   }
 
   async getCandles(symbol, interval, startSeconds, endSeconds) {
