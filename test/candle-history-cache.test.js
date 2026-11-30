@@ -10,10 +10,10 @@ function candle(openTime, closePrice) {
   return {
     symbol: "AKE_USDT",
     open_time: new Date(openTime).toISOString(),
-    open_price: closePrice,
-    high_price: closePrice,
-    low_price: closePrice,
-    close_price: closePrice
+    open_price: Math.max(closePrice, 0.0001),
+    high_price: Math.max(closePrice, 0.0001),
+    low_price: Math.max(closePrice, 0.0001),
+    close_price: Math.max(closePrice, 0.0001)
   };
 }
 
