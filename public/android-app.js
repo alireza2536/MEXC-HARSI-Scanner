@@ -85,6 +85,7 @@ async function startAndroidLocalAppOnce({ onStatus } = {}) {
   let currentProgress = null;
   let finalizationWatchdog = null;
   let cancelRequested = false;
+  let commitStarted = false;
   // Only the persisted successful-refresh state is authoritative at startup.
   // Candle history must never be used to infer or recreate a refresh timestamp.
   let timeframeRefreshTimes = await store.getTimeframeRefreshTimes();
@@ -224,74 +225,58 @@ async function startAndroidLocalAppOnce({ onStatus } = {}) {
           }
         });
       }));
-      // Every timeframe has now finished its workers and awaited its final SQLite batch.
-      // Keep the UI cancellable during scanning/storage, and expose the short
-      // non-cancellable finalization phase only after all selected scans resolve.
+      // All selected timeframe workers have finished. Results are still only in RAM.
       currentProgress = currentProgress ? { ...currentProgress, stage: "finalizing", warning: null } : null;
       if (finalizationWatchdog) clearTimeout(finalizationWatchdog);
       finalizationWatchdog = setTimeout(() => {
         if (activeJob === "running" && currentProgress?.stage === "finalizing") {
           currentProgress = {
             ...currentProgress,
-            warning: "تکمیل ذخیره‌سازی بیش از ۴۵ ثانیه طول کشیده است؛ برنامه هنوز منتظر پایان عملیات است."
+            warning: "ذخیره نهایی بیش از ۴۵ ثانیه طول کشیده است؛ برنامه هنوز منتظر پایان عملیات است."
           };
           publish();
         }
       }, 45000);
       publish();
-      // Cancellation wins over finalization: do not write any successful
-      // timeframe timestamp when the shared multi-timeframe operation was cancelled.
+
       if (controller.signal.aborted || cancelRequested) {
         throw new DOMException("Scan was stopped.", "AbortError");
       }
+      const failedScan = outcomes.find((outcome) => outcome.status === "rejected");
+      if (failedScan) throw failedScan.reason;
+      const summaries = outcomes.map((outcome) => outcome.value);
       const completedRefreshTimes = [];
-      for (let index = 0; index < outcomes.length; index += 1) {
-        const outcome = outcomes[index];
-        if (outcome.status !== "fulfilled") continue;
-        const completed = outcome.value;
-        // A fulfilled timeframe scan with a valid candle close time is a
-        // completed refresh even when individual symbols failed or were skipped.
-        // Those symbols keep their own incomplete/missing HARSI state; they must
-        // not prevent the timeframe-level refresh timestamp from being saved.
+      for (let index = 0; index < summaries.length; index += 1) {
+        const completed = summaries[index];
         const hasEligibleContracts = Number(completed.eligibleContracts) > 0;
         const hasValidCurrentCandle = Number(completed.validCurrentCandles) > 0;
-        const hasPersistedCurrentResult = Number(completed.updatedContracts) > 0;
+        const hasValidCurrentResult = Number(completed.updatedContracts) > 0;
         const candleCloseTime = completed.candleCloseTime;
         if (hasEligibleContracts
             && hasValidCurrentCandle
-            && hasPersistedCurrentResult
+            && hasValidCurrentResult
             && typeof candleCloseTime === "string"
             && Number.isFinite(Date.parse(candleCloseTime))) {
           completedRefreshTimes.push({ timeframe: timeframes[index], candleCloseTime });
         }
       }
+
       if (controller.signal.aborted || cancelRequested) {
         throw new DOMException("Scan was stopped.", "AbortError");
       }
-      // Commit all successful timeframe timestamps in one SQLite transaction,
-      // so a user cancellation cannot leave only part of a parallel refresh marked successful.
-      if (completedRefreshTimes.length) {
-        await store.setTimeframeRefreshTimes(completedRefreshTimes, controller.signal);
-        if (controller.signal.aborted || cancelRequested) {
-          throw new DOMException("Scan was stopped.", "AbortError");
-        }
-        for (const item of completedRefreshTimes) {
-          timeframeRefreshTimes[item.timeframe] = item.candleCloseTime;
-        }
-        publish();
+
+      // From this point the UI is non-cancellable: executeSet runs one atomic
+      // SQLite transaction containing every staged row, cleanup, and refresh state.
+      commitStarted = true;
+      await store.commitScan({
+        timeframes: summaries.map((summary) => summary.stagedData),
+        refreshEntries: completedRefreshTimes
+      }, controller.signal);
+      for (const item of completedRefreshTimes) {
+        timeframeRefreshTimes[item.timeframe] = item.candleCloseTime;
       }
-      // Schedule historical cleanup only after refresh timestamps have been
-      // committed. It stays in the SQLite write queue, but is not awaited
-      // by the user-facing scan lifecycle and cannot hold the button in finalizing.
-      for (const timeframe of timeframes) {
-        void store.pruneCandleHistory(timeframe).catch((error) => {
-          console.warn("Harsi background candle cleanup failed.", { timeframe, error: error?.message || String(error) });
-        });
-      }
-      if (controller.signal.aborted) throw new DOMException("Scan was stopped.", "AbortError");
-      const failedScan = outcomes.find((outcome) => outcome.status === "rejected");
-      if (failedScan) throw failedScan.reason;
-      const summaries = outcomes.map((outcome) => outcome.value);
+      publish();
+
       // Keep the latest saved value for every symbol/timeframe pair. A scan
       // of 15m must not discard previously saved 1h or 5m values from the UI.
       const mergedResults = new Map(
@@ -347,6 +332,7 @@ async function startAndroidLocalAppOnce({ onStatus } = {}) {
       }
       running = false;
       controller = null;
+      commitStarted = false;
       // Do not publish a terminal status yet. refreshNow() publishes it only
       // after the Android foreground service has fully stopped, so the UI
       // remains locked during native shutdown.
@@ -369,6 +355,7 @@ async function startAndroidLocalAppOnce({ onStatus } = {}) {
     const thisRefresh = new Promise((resolve) => { releaseRefresh = resolve; });
     refreshInFlight = thisRefresh;
     cancelRequested = false;
+    commitStarted = false;
     const selected = [...new Set(timeframes)].filter((value) => ["Min5", "Min15", "Min60"].includes(value));
     let serviceStarted = false;
     // Clear the previous scan progress before publishing the new starting state.
@@ -441,7 +428,7 @@ async function startAndroidLocalAppOnce({ onStatus } = {}) {
   return {
     getStatus,
     async cancelNow() {
-      if (!refreshInFlight) return getStatus();
+      if (!refreshInFlight || commitStarted) return getStatus();
       cancelRequested = true;
       activeJob = "cancelling";
       publish();
