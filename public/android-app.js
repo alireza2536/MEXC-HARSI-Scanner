@@ -159,6 +159,7 @@ async function startAndroidLocalAppOnce({ onStatus } = {}) {
     lastError = null;
     currentProgress = null;
     publish();
+    let transactionOpen = false;
 
     try {
       const requestLimiter = sharedMexcRequestLimiter;
@@ -174,6 +175,8 @@ async function startAndroidLocalAppOnce({ onStatus } = {}) {
       if (controller.signal.aborted) throw new DOMException("Scan was stopped.", "AbortError");
       const serverNowMs = await sharedMexc.getServerTimeMs();
       if (controller.signal.aborted) throw new DOMException("Scan was stopped.", "AbortError");
+      await store.beginScanTransaction(controller.signal);
+      transactionOpen = true;
       currentProgress = {
         stage: "scanning", processed: 0, total: eligibleContracts.length,
         remaining: eligibleContracts.length, updated: 0, failed: 0, errors: [], errorCounts: {}, results: []
@@ -225,7 +228,8 @@ async function startAndroidLocalAppOnce({ onStatus } = {}) {
           }
         });
       }));
-      // All selected timeframe workers have finished. Results are still only in RAM.
+      // All selected timeframe workers have finished. Their completed batches are
+      // already written inside the still-uncommitted SQLite transaction.
       currentProgress = currentProgress ? { ...currentProgress, stage: "finalizing", warning: null } : null;
       if (finalizationWatchdog) clearTimeout(finalizationWatchdog);
       finalizationWatchdog = setTimeout(() => {
@@ -265,13 +269,15 @@ async function startAndroidLocalAppOnce({ onStatus } = {}) {
         throw new DOMException("Scan was stopped.", "AbortError");
       }
 
-      // From this point the UI is non-cancellable: executeSet runs one atomic
-      // SQLite transaction containing every staged row, cleanup, and refresh state.
+      // From this point the UI is non-cancellable: cleanup and refresh metadata
+      // are written inside the open transaction, followed by its single COMMIT.
       commitStarted = true;
       await store.commitScan({
-        timeframes: summaries.map((summary) => summary.stagedData),
-        refreshEntries: completedRefreshTimes
+        timeframes: summaries.map((summary) => summary.timeframe),
+        refreshEntries: completedRefreshTimes,
+        serverNowIso: new Date(serverNowMs).toISOString()
       }, controller.signal);
+      transactionOpen = false;
       for (const item of completedRefreshTimes) {
         timeframeRefreshTimes[item.timeframe] = item.candleCloseTime;
       }
@@ -311,7 +317,20 @@ async function startAndroidLocalAppOnce({ onStatus } = {}) {
       lastError = null;
       currentProgress = null;
     } catch (error) {
-      if (error.name === "AbortError" || controller.signal.aborted) {
+      let rollbackError = null;
+      if (transactionOpen) {
+        try {
+          await store.rollbackScanTransaction();
+          transactionOpen = false;
+        } catch (failure) {
+          rollbackError = failure;
+        }
+      }
+      if (rollbackError) {
+        activeJob = "failed";
+        lastError = "بازگردانی تراکنش SQLite ناموفق بود: " + (rollbackError?.message || String(rollbackError));
+        currentProgress = null;
+      } else if (error.name === "AbortError" || controller.signal.aborted) {
         activeJob = "paused";
       } else {
         const failedDuringPreparation = currentProgress?.stage === "preparing";
