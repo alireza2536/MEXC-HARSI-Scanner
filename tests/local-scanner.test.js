@@ -101,7 +101,6 @@ test("local scanner supports the 1-hour timeframe with hourly candle spacing", a
   const history = Array.from({ length: 500 }, (_, index) =>
     hourlyCandle(currentOpen - (500 - index) * intervalSeconds, index)
   );
-  const current = hourlyCandle(currentOpen, 2000);
   let persistedTimeframe = null;
   const store = {
     async initialize() {},
@@ -132,10 +131,7 @@ test("local scanner supports the 1-hour timeframe with hourly candle spacing", a
         assert.equal(end, Math.floor(nowMs / 1000));
         return [hourlyCandle(utcDayStart, 0)];
       }
-      assert.equal(start, currentOpen);
-      assert.equal(end, Math.floor(nowMs / 1000));
-      assert.equal(timeframe, "Min60");
-      return [current];
+      assert.fail("The forming 1-hour candle must not be requested.");
     }
   };
 
@@ -146,55 +142,15 @@ test("local scanner supports the 1-hour timeframe with hourly candle spacing", a
   assert.equal(summary.historyCacheHits, 1);
   assert.equal(summary.historyBackfills, 0);
   assert.equal(summary.results[0].timeframe, "Min60");
+  assert.equal(summary.results[0].candleOpenTime, history.at(-1).open_time);
+  assert.equal(summary.candleOpenTime, history.at(-1).open_time);
+  assert.equal(summary.candleCloseTime, history.at(-1).close_time);
+  assert.equal(persistedTimeframe, "Min60");
   const fourHour = summary.results.find((row) => row.timeframe === "Min240");
   assert.ok(fourHour);
   assert.equal(fourHour.previousCandleClose, 99);
   assert.equal(fourHour.candleClose, 101);
   assert.equal(fourHour.vwapDaily, 100);
-});
-
-test("hourly scanner invalidates 4h rows when the current 1h OHLC data is invalid", async () => {
-  const symbol = "BAD_OHLC_USDT";
-  const currentOpen = Math.floor(CURRENT_OPEN / 3600) * 3600;
-  const nowMs = (currentOpen + 60) * 1000;
-  const hourly = (openSeconds, index) => ({
-    symbol,
-    open_time: new Date(openSeconds * 1000).toISOString(),
-    close_time: new Date((openSeconds + 3600) * 1000).toISOString(),
-    open_price: 100 + index, high_price: 102 + index,
-    low_price: 99 + index, close_price: 101 + index,
-    volume: 10, amount: 100
-  });
-  const history = Array.from({ length: 500 }, (_, index) =>
-    hourly(currentOpen - (500 - index) * 3600, index)
-  );
-  const current = { ...hourly(currentOpen, 2000), close_price: null };
-  const invalidated = [];
-  const store = {
-    async initialize() {},
-    async pruneExpiredHarsi() {},
-    async getHistoricalCandles() { return history; },
-    async invalidateRollingFourHour(value) { invalidated.push(value); },
-    async persistCurrentBatch() { assert.fail("Invalid OHLC must not be persisted."); },
-    async pruneCandleHistory() {}
-  };
-  const mexc = {
-    async getServerTimeMs() { return nowMs; },
-    async getEligibleUsdtContracts() { return [{ symbol, lastPrice: 1 }]; },
-    async getCandles(requestedSymbol, timeframe, start) {
-      assert.equal(requestedSymbol, symbol);
-      assert.equal(timeframe, "Min60");
-      assert.equal(start, currentOpen);
-      return [current];
-    }
-  };
-
-  const summary = await runLocalHarsiScan({
-    mexc, store, maxPrice: 30, nowMs, timeframe: "Min60"
-  });
-  assert.deepEqual(invalidated, [symbol]);
-  assert.equal(summary.failedContracts, 1);
-  assert.equal(summary.validCurrentCandles, 0);
 });
 
 test("hourly scanner invalidates stale 4h rows when backfilled history is incomplete", async () => {

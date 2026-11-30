@@ -346,8 +346,8 @@ export async function runLocalHarsiScan({ mexc, store, maxPrice, nowMs, eligible
         let currentHarsi;
         let currentVwap;
 
-        if (timeframe === "Min15" || timeframe === "Min5") {
-          // These scans are based only on fully closed candles.
+        if (timeframe === "Min15" || timeframe === "Min5" || timeframe === "Min60") {
+          // All HARSI scans use only fully closed candles.
           // history.candles ends at the last closed candle; never fetch or
           // include the currently forming candle in HARSI.
           current = history.candles.at(-1);
@@ -484,8 +484,8 @@ export async function runLocalHarsiScan({ mexc, store, maxPrice, nowMs, eligible
     errorCounts: { ...errorCounts },
     historyCacheHits,
     historyBackfills,
-    candleOpenTime: new Date((timeframe === "Min15" || timeframe === "Min5" ? currentOpen - candleSeconds : currentOpen) * 1000).toISOString(),
-    candleCloseTime: timeframe === "Min15" || timeframe === "Min5"
+    candleOpenTime: new Date((timeframe === "Min15" || timeframe === "Min5" || timeframe === "Min60" ? currentOpen - candleSeconds : currentOpen) * 1000).toISOString(),
+    candleCloseTime: timeframe === "Min15" || timeframe === "Min5" || timeframe === "Min60"
       ? new Date(currentOpen * 1000).toISOString()
       : candleCloseTime,
     validCurrentCandles,
