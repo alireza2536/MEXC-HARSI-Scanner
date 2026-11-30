@@ -163,6 +163,34 @@ test("Min60 history splits a 500-candle backfill into requests no longer than se
   ]);
 });
 
+test("Android history reports a backfill attempt even when MEXC returns no missing candles", async () => {
+  const symbol = "EMPTY_BACKFILL_USDT";
+  const intervalSeconds = 900;
+  const startSeconds = 1_800_000_000;
+  const currentOpen = startSeconds + 500 * intervalSeconds;
+  const complete = makeCandles(symbol, startSeconds, 500, intervalSeconds);
+  // The latest 201 closed candles are cached, but the older part of the
+  // requested 500-candle window is missing.
+  const store = createStore(complete.slice(299));
+  let requests = 0;
+  const mexc = {
+    async getCandles() {
+      requests += 1;
+      return [];
+    }
+  };
+
+  const result = await getLocalHistoricalCandles(
+    store, mexc, symbol, currentOpen, undefined, "Min15", intervalSeconds
+  );
+
+  assert.equal(result.candles.length, 201);
+  assert.equal(result.candles.at(-1).open_time, complete.at(-1).open_time);
+  assert.equal(result.cacheHit, false);
+  assert.equal(requests, 3);
+  assert.equal(store.writes.length, 0);
+});
+
 test("Android history fails rather than accepting an incomplete backfill", async () => {
   const intervalSeconds = 300;
   const startSeconds = 1_800_000_000;
