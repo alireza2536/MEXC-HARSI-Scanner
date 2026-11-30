@@ -284,6 +284,31 @@ test("hourly scanner does not invalidate 4h rows for a temporary MEXC network er
   assert.equal(summary.failedContracts, 1);
 });
 
+test("SQLite batch persistence failure fails the scan so Android can roll back the open transaction", async () => {
+  const symbol = "STORAGE_FAIL_USDT";
+  const history = Array.from({ length: 500 }, (_, index) =>
+    candle(symbol, CURRENT_OPEN - (500 - index) * INTERVAL_SECONDS, index)
+  );
+  const store = {
+    async initialize() {},
+    async pruneExpiredHarsi() {},
+    async getHistoricalCandles() { return history; },
+    async persistCurrentBatch() { throw new Error("forced SQLite write failure"); }
+  };
+  const mexc = {
+    async getEligibleUsdtContracts() { return [{ symbol, lastPrice: 1 }]; },
+    async getCandles() { return []; }
+  };
+
+  await assert.rejects(
+    runLocalHarsiScan({
+      mexc, store, maxPrice: 30, nowMs: NOW_MS,
+      eligibleContracts: [{ symbol, lastPrice: 1 }]
+    }),
+    /SQLite batch persistence failed: forced SQLite write failure/
+  );
+});
+
 test("local scanner requires explicit maxPrice to preserve active eligibility settings", async () => {
   await assert.rejects(
     runLocalHarsiScan({ mexc: {}, store: {} }),
