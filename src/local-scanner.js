@@ -341,56 +341,85 @@ export async function runLocalHarsiScan({ mexc, store, maxPrice, nowMs, eligible
         if (history.cacheHit) historyCacheHits += 1;
         else historyBackfills += 1;
 
-        let current = null;
-        let invalidCurrentOhlc = false;
-        for (let attempt = 0; attempt < 3 && !current; attempt += 1) {
-          const currentResponse = await mexc.getCandles(
-            contract.symbol,
-            timeframe,
-            currentOpen,
-            nowSeconds
-          );
-          throwIfAborted();
-          const candidate = currentCandleFrom(currentResponse, currentOpen);
-          invalidCurrentOhlc = invalidCurrentOhlc || Boolean(candidate && !hasValidOhlc(candidate));
-          current = hasValidOhlc(candidate) ? candidate : null;
-          if (!current && attempt < 2) {
-            log("current_candle_retry", { symbol: contract.symbol, timeframe, attempt: attempt + 1 });
+        let current;
+        let previous;
+        let currentHarsi;
+        let currentVwap;
+
+        if (timeframe === "Min15") {
+          // The 15-minute scan is based only on fully closed candles.
+          // history.candles ends at the last closed candle; never fetch or
+          // include the currently forming 15-minute candle in HARSI.
+          current = history.candles.at(-1);
+          previous = history.candles.at(-2);
+          if (!current || !previous) {
+            throw new Error("The last two closed 15-minute candles are unavailable.");
           }
-        }
-        if (!current) {
-          const error = new Error(`MEXC did not return a valid currently forming ${timeframe} candle after 3 attempts.`);
-          if (timeframe === "Min60" && invalidCurrentOhlc) error.code = "INVALID_ROLLING_4H_WINDOW";
-          throw error;
-        }
-        const currentCloseMs = Date.parse(current.close_time);
-        if (!Number.isFinite(currentCloseMs)) throw new Error(`MEXC returned an invalid ${timeframe} candle close time.`);
-        if (currentCloseMs !== candleCloseMs) {
-          throw new Error(`MEXC returned a ${timeframe} candle with a close time different from the server-aligned timeframe boundary.`);
-        }
-        if (timeframe === "Min60" && !hasValidOhlc(current)) {
-          const error = new Error("The current 1-hour candle has incomplete OHLC values.");
-          error.code = "INVALID_ROLLING_4H_WINDOW";
-          throw error;
-        }
-        // Count only structurally valid current candles. This is independent
-        // of which contract finishes first and is used to gate refresh-time commits.
-        validCurrentCandles += 1;
 
-        const candlesForIndicators = [...history.candles, current];
-        const currentHarsi = calculateHarsi(candlesForIndicators)
-          .find((row) => row.open_time === current.open_time);
-        if (!currentHarsi) throw new Error("HARSI value is not ready for the current candle.");
+          currentHarsi = calculateHarsi(history.candles)
+            .find((row) => row.open_time === current.open_time);
+          if (!currentHarsi) throw new Error("HARSI value is not ready for the last closed 15-minute candle.");
 
-        // All timeframes compare their current candle close against the same 15m-based daily VWAP.
-        const currentVwap = await getSharedDailyVwap({
-          mexc, symbol: contract.symbol, timeframe, candles: candlesForIndicators,
-          serverNowMs, nowSeconds, cache: dailyVwapCache
-        });
+          validCurrentCandles += 1;
+          currentVwap = await getSharedDailyVwap({
+            mexc, symbol: contract.symbol, timeframe, candles: history.candles,
+            serverNowMs, nowSeconds, cache: dailyVwapCache
+          });
+        } else {
+          let formingCandle = null;
+          let invalidCurrentOhlc = false;
+          for (let attempt = 0; attempt < 3 && !formingCandle; attempt += 1) {
+            const currentResponse = await mexc.getCandles(
+              contract.symbol,
+              timeframe,
+              currentOpen,
+              nowSeconds
+            );
+            throwIfAborted();
+            const candidate = currentCandleFrom(currentResponse, currentOpen);
+            invalidCurrentOhlc = invalidCurrentOhlc || Boolean(candidate && !hasValidOhlc(candidate));
+            formingCandle = hasValidOhlc(candidate) ? candidate : null;
+            if (!formingCandle && attempt < 2) {
+              log("current_candle_retry", { symbol: contract.symbol, timeframe, attempt: attempt + 1 });
+            }
+          }
+          if (!formingCandle) {
+            const error = new Error(`MEXC did not return a valid currently forming ${timeframe} candle after 3 attempts.`);
+            if (timeframe === "Min60" && invalidCurrentOhlc) error.code = "INVALID_ROLLING_4H_WINDOW";
+            throw error;
+          }
+          const currentCloseMs = Date.parse(formingCandle.close_time);
+          if (!Number.isFinite(currentCloseMs)) throw new Error(`MEXC returned an invalid ${timeframe} candle close time.`);
+          if (currentCloseMs !== candleCloseMs) {
+            throw new Error(`MEXC returned a ${timeframe} candle with a close time different from the server-aligned timeframe boundary.`);
+          }
+          if (timeframe === "Min60" && !hasValidOhlc(formingCandle)) {
+            const error = new Error("The current 1-hour candle has incomplete OHLC values.");
+            error.code = "INVALID_ROLLING_4H_WINDOW";
+            throw error;
+          }
+
+          current = formingCandle;
+          previous = history.candles.at(-1);
+          if (!previous) throw new Error(`Previous ${timeframe} candle is unavailable for VWAP cross detection.`);
+
+          // Count only structurally valid scan candles. This is independent
+          // of which contract finishes first and gates refresh-time commits.
+          validCurrentCandles += 1;
+
+          const candlesForIndicators = [...history.candles, current];
+          currentHarsi = calculateHarsi(candlesForIndicators)
+            .find((row) => row.open_time === current.open_time);
+          if (!currentHarsi) throw new Error("HARSI value is not ready for the current candle.");
+
+          // Non-15m timeframes retain their existing live-candle VWAP behavior.
+          currentVwap = await getSharedDailyVwap({
+            mexc, symbol: contract.symbol, timeframe, candles: candlesForIndicators,
+            serverNowMs, nowSeconds, cache: dailyVwapCache
+          });
+        }
         throwIfAborted();
 
-        const previous = history.candles.at(-1);
-        if (!previous) throw new Error(`Previous ${timeframe} candle is unavailable for VWAP cross detection.`);
         pending.push({ contract, current, previous, currentHarsi, currentVwap });
         if (pending.length >= PERSISTENCE_BATCH_SIZE) {
           const batch = pending.splice(0, PERSISTENCE_BATCH_SIZE);
@@ -455,8 +484,10 @@ export async function runLocalHarsiScan({ mexc, store, maxPrice, nowMs, eligible
     errorCounts: { ...errorCounts },
     historyCacheHits,
     historyBackfills,
-    candleOpenTime: new Date(currentOpen * 1000).toISOString(),
-    candleCloseTime,
+    candleOpenTime: new Date((timeframe === "Min15" ? currentOpen - candleSeconds : currentOpen) * 1000).toISOString(),
+    candleCloseTime: timeframe === "Min15"
+      ? new Date(currentOpen * 1000).toISOString()
+      : candleCloseTime,
     validCurrentCandles,
     completedAt: new Date().toISOString(),
     results

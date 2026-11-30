@@ -22,13 +22,14 @@ function candle(symbol, openSeconds, index) {
   };
 }
 
-test("local scanner reuses complete 500-candle cache and persists current HA", async () => {
+test("15-minute scanner uses only the last fully closed candle for HARSI and result time", async () => {
   const symbol = "TEST_USDT";
   const history = Array.from({ length: 500 }, (_, index) =>
     candle(symbol, CURRENT_OPEN - (500 - index) * INTERVAL_SECONDS, index)
   );
-  const current = candle(symbol, CURRENT_OPEN, 2000);
-  const calls = { maxPrice: null, persist: [], pruneHistory: 0, pruneResults: 0 };
+  const lastClosed = history.at(-1);
+  const previousClosed = history.at(-2);
+  const calls = { maxPrice: null, persist: [], pruneHistory: 0, pruneResults: 0, candleRequests: 0 };
   const store = {
     async initialize() {},
     async pruneExpiredHarsi() { calls.pruneResults += 1; },
@@ -43,12 +44,9 @@ test("local scanner reuses complete 500-candle cache and persists current HA", a
       calls.maxPrice = maxPrice;
       return [{ symbol, lastPrice: 2 }];
     },
-    async getCandles(requestedSymbol, timeframe, start, end) {
-      assert.equal(timeframe, "Min15");
-      assert.equal(requestedSymbol, symbol);
-      assert.equal(start, CURRENT_OPEN);
-      assert.equal(end, Math.floor(NOW_MS / 1000));
-      return [current];
+    async getCandles() {
+      calls.candleRequests += 1;
+      assert.fail("The forming 15-minute candle must not be requested.");
     }
   };
 
@@ -64,22 +62,26 @@ test("local scanner reuses complete 500-candle cache and persists current HA", a
   assert.equal(progress.at(-1).processed, 1);
   assert.equal(calls.maxPrice, null);
   assert.equal(calls.pruneResults, 1);
-  // History cleanup is scheduled by the Android app after timeframe finalization.
   assert.equal(calls.pruneHistory, 0);
+  assert.equal(calls.candleRequests, 0);
   assert.equal(calls.persist.length, 1);
   assert.equal(summary.eligibleContracts, 1);
   assert.equal(summary.updatedContracts, 1);
   assert.equal(summary.failedContracts, 0);
   assert.equal(summary.historyCacheHits, 1);
   assert.equal(summary.historyBackfills, 0);
-  assert.equal(summary.candleCloseTime, new Date((CURRENT_OPEN + INTERVAL_SECONDS) * 1000).toISOString());
+  assert.equal(summary.candleOpenTime, lastClosed.open_time);
+  assert.equal(summary.candleCloseTime, lastClosed.close_time);
   assert.equal(summary.validCurrentCandles, 1);
   assert.equal(summary.results[0].symbol, symbol);
+  assert.equal(summary.results[0].candleOpenTime, lastClosed.open_time);
+  assert.equal(calls.persist[0].current.open_time, lastClosed.open_time);
+  assert.equal(calls.persist[0].previous.open_time, previousClosed.open_time);
+  assert.equal(calls.persist[0].currentHarsi.open_time, lastClosed.open_time);
   assert.equal(typeof summary.results[0].haClose, "number");
   assert.equal(typeof summary.results[0].vwapDaily, "number");
   assert.equal(typeof calls.persist[0].currentVwap.vwap_daily, "number");
 });
-
 
 test("local scanner supports the 1-hour timeframe with hourly candle spacing", async () => {
   const symbol = "TEST_USDT";
@@ -542,37 +544,4 @@ test("historical backfill retries a missing candle and completes the window", as
 
 
 
-test("local scanner retries invalid current OHLC for 15-minute candles", async () => {
-  const symbol = "RETRY_CURRENT_USDT";
-  const currentOpen = CURRENT_OPEN;
-  const nowMs = (currentOpen + 60) * 1000;
-  const history = Array.from({ length: 500 }, (_, index) =>
-    candle(symbol, currentOpen - (500 - index) * INTERVAL_SECONDS, index)
-  );
-  let currentAttempts = 0;
-  const store = {
-    async initialize() {}, async pruneExpiredHarsi() {},
-    async getHistoricalCandles() { return history; },
-    async persistCurrentBatch(items) { assert.equal(items.length, 1); },
-    async pruneCandleHistory() {},
-    async upsertCandles() { assert.fail("Complete history should not be backfilled."); }
-  };
-  const mexc = {
-    async getServerTimeMs() { return nowMs; },
-    async getEligibleUsdtContracts() { return [{ symbol, lastPrice: 1 }]; },
-    async getCandles(requestedSymbol, timeframe) {
-      assert.equal(requestedSymbol, symbol);
-      if (timeframe === "Min15") {
-        currentAttempts += 1;
-        const valid = currentAttempts === 3;
-        const current = candle(symbol, currentOpen, 2000);
-        return [valid ? current : { ...current, high_price: 1 }];
-      }
-      return [candle(symbol, currentOpen, 1)];
-    }
-  };
-  const summary = await runLocalHarsiScan({ mexc, store, maxPrice: 30, nowMs, timeframe: "Min15" });
-  assert.equal(currentAttempts, 3);
-  assert.equal(summary.updatedContracts, 1);
-  assert.equal(summary.failedContracts, 0);
-});
+
