@@ -1,3 +1,12 @@
+export function hasValidCandleOhlc(candle) {
+  return ["open_price", "high_price", "low_price", "close_price"].every((field) => {
+    const value = candle?.[field];
+    return value !== null && value !== undefined
+      && !(typeof value === "string" && value.trim() === "")
+      && Number.isFinite(Number(value));
+  });
+}
+
 export function mergeCandleHistory(existing, incoming, maxCandles) {
   if (!Array.isArray(existing) || !Array.isArray(incoming)) {
     throw new TypeError("Candle history inputs must be arrays.");
@@ -32,6 +41,7 @@ export function getMissingCandleRanges(candles, expectedStartOpenTime, expectedC
 
   const existingOpenTimes = new Set(
     candles
+      .filter(hasValidCandleOhlc)
       .map((candle) => Date.parse(candle.open_time))
       .filter(Number.isFinite)
   );
@@ -68,6 +78,7 @@ export function hasCompleteCandleWindow(candles, expectedCount, expectedLastOpen
     return false;
   }
 
+  if (candles.some((candle) => !hasValidCandleOhlc(candle))) return false;
   const openTimes = candles.map((candle) => Date.parse(candle.open_time));
   if (openTimes.some((value) => !Number.isFinite(value))) return false;
   if (openTimes[openTimes.length - 1] !== expectedLastOpenTime) return false;

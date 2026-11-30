@@ -2,6 +2,7 @@ import { calculateHarsi, HARSI_LENGTH } from "./harsi.js";
 import {
   getMissingCandleRanges,
   hasCompleteCandleWindow,
+  hasValidCandleOhlc,
   mergeCandleHistory
 } from "./candle-history-cache.js";
 import { aggregateRollingFourHourCandles, calculateDailyVwap } from "./vwap.js";
@@ -43,7 +44,7 @@ class IncompleteCandleHistoryError extends Error {
 
 function getConsecutiveCandleTail(candles, expectedLastOpenTime, intervalMs) {
   const ordered = [...candles]
-    .filter((candle) => Number.isFinite(Date.parse(candle.open_time)))
+    .filter((candle) => Number.isFinite(Date.parse(candle.open_time)) && hasValidCandleOhlc(candle))
     .sort((left, right) => Date.parse(left.open_time) - Date.parse(right.open_time));
   if (ordered.length === 0) return [];
 
@@ -133,7 +134,8 @@ export async function getLocalHistoricalCandles(store, mexc, symbol, currentOpen
       if (signal?.aborted) throw new DOMException("Scan was stopped.", "AbortError");
       downloaded.push(...response.filter((candle) => {
         const openTime = Date.parse(candle.open_time);
-        return openTime >= chunkStartOpen && openTime <= chunkEndOpen;
+        return openTime >= chunkStartOpen && openTime <= chunkEndOpen
+          && hasValidCandleOhlc(candle);
       }));
       chunkStartOpen = chunkEndOpen + intervalMs;
     }

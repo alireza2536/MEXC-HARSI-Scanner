@@ -10,6 +10,9 @@ function candle(openTime, closePrice) {
   return {
     symbol: "AKE_USDT",
     open_time: new Date(openTime).toISOString(),
+    open_price: closePrice,
+    high_price: closePrice,
+    low_price: closePrice,
     close_price: closePrice
   };
 }
@@ -103,4 +106,21 @@ test("missing candle detection returns no ranges for a complete window", () => {
   const cached = Array.from({ length: 3 }, (_, index) => candle(start + index * interval, index));
 
   assert.deepEqual(getMissingCandleRanges(cached, start, 3, interval), []);
+});
+
+test("invalid OHLC candles are treated as missing even when their timestamps exist", () => {
+  const start = Date.UTC(2026, 0, 1, 0, 0);
+  const interval = 15 * 60 * 1000;
+  const valid = candle(start, 1);
+  const invalid = { ...candle(start + interval, 2), high_price: null };
+  const last = candle(start + 2 * interval, 3);
+
+  assert.deepEqual(
+    getMissingCandleRanges([valid, invalid, last], start, 3, interval),
+    [{ startOpenTime: start + interval, endOpenTime: start + interval }]
+  );
+  assert.equal(
+    hasCompleteCandleWindow([valid, invalid, last], 3, start + 2 * interval, interval),
+    false
+  );
 });
