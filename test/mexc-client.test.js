@@ -200,8 +200,10 @@ test("contract discovery propagates AbortError instead of swallowing it", async 
 
 test("MEXC API-level rate-limit responses trigger a shared cooldown and retry", async () => {
   const originalFetch = globalThis.fetch;
+  const originalCooldown = config.rateLimitCooldownMs;
   const starts = [];
   let attempts = 0;
+  config.rateLimitCooldownMs = 30;
   globalThis.fetch = async () => {
     starts.push(Date.now());
     attempts += 1;
@@ -226,16 +228,12 @@ test("MEXC API-level rate-limit responses trigger a shared cooldown and retry", 
     assert.equal(result.length, 1);
     assert.equal(result[0].close_price, 100.5);
     assert.equal(attempts, 2);
-    assert.ok(
-      starts[1] - starts[0] >= 1900,
-      `retry started only ${starts[1] - starts[0]}ms after MEXC rate-limit response`
-    );
+    assert.ok(starts[1] - starts[0] >= 20, "retry did not respect shared cooldown");
 
-    // A second client uses the same limiter and therefore inherits the
-    // reserved spacing/cooldown state rather than maintaining a private queue.
     await secondClient.getCandles("TEST_USDT", "Min60", 1_800_000_000, 1_800_003_600);
     assert.equal(attempts, 3);
   } finally {
+    config.rateLimitCooldownMs = originalCooldown;
     globalThis.fetch = originalFetch;
   }
 });
@@ -428,6 +426,64 @@ test("contract discovery accepts a valid single-object ticker and fetches only m
       { symbol: "B_USDT", lastPrice: 2.5 }
     ]);
   } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test("contract metadata is cached for repeat scans while tickers are refreshed", async () => {
+  const originalFetch = globalThis.fetch;
+  const { clearMexcContractDetailsCache } = await import("../src/mexc-client.js");
+  clearMexcContractDetailsCache();
+  let detailCalls = 0;
+  let tickerCalls = 0;
+  globalThis.fetch = async (url) => {
+    const parsed = new URL(url);
+    if (parsed.pathname.endsWith("/detail")) {
+      detailCalls += 1;
+      return new Response(JSON.stringify({ success: true, data: [
+        { symbol: "CACHE_USDT", baseCoin: "CACHE", quoteCoin: "USDT", settleCoin: "USDT", state: 0 }
+      ]}), { status: 200, headers: { "content-type": "application/json" } });
+    }
+    tickerCalls += 1;
+    return new Response(JSON.stringify({ success: true, data: [
+      { symbol: "CACHE_USDT", lastPrice: tickerCalls }
+    ]}), { status: 200, headers: { "content-type": "application/json" } });
+  };
+  try {
+    const client = new MexcClient({ requestLimiter: async () => {} });
+    const first = await client.getEligibleUsdtContracts(10);
+    const second = await client.getEligibleUsdtContracts(10);
+    assert.equal(detailCalls, 1);
+    assert.equal(tickerCalls, 2);
+    assert.equal(first[0].lastPrice, 1);
+    assert.equal(second[0].lastPrice, 2);
+  } finally {
+    clearMexcContractDetailsCache();
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test("IP-scoped MEXC rate limits pause and retry only once", async () => {
+  const originalFetch = globalThis.fetch;
+  const originalCooldown = config.rateLimitCooldownMs;
+  const starts = [];
+  let attempts = 0;
+  config.rateLimitCooldownMs = 30;
+  globalThis.fetch = async () => {
+    attempts += 1;
+    starts.push(Date.now());
+    return new Response(JSON.stringify({
+      success: false, code: 500,
+      message: "Endpoint rate limit exceeded. Resource: /api/v1/contract/detail; scope: IP"
+    }), { status: 200, headers: { "content-type": "application/json" } });
+  };
+  try {
+    const client = new MexcClient({ requestLimiter: async () => {} });
+    await assert.rejects(client.getServerTimeMs(), /scope: IP/);
+    assert.equal(attempts, 2);
+    assert.ok(starts[1] - starts[0] >= 20);
+  } finally {
+    config.rateLimitCooldownMs = originalCooldown;
     globalThis.fetch = originalFetch;
   }
 });
