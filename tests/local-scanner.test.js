@@ -69,9 +69,18 @@ test("15-minute scanner uses only the last fully closed candle for HARSI and res
       calls.maxPrice = maxPrice;
       return [{ symbol, lastPrice: 2 }];
     },
-    async getCandles() {
+    async getCandles(requestedSymbol, timeframe, start, end) {
       calls.candleRequests += 1;
-      assert.fail("The forming 15-minute candle must not be requested.");
+      assert.equal(requestedSymbol, symbol);
+      assert.equal(timeframe, "Min15");
+      const utcDayStart = Math.floor(CURRENT_OPEN / 86400) * 86400;
+      const lastClosed15mOpen = Math.floor((NOW_MS / 1000) / 900) * 900 - 900;
+      assert.equal(start, utcDayStart);
+      assert.equal(end, lastClosed15mOpen);
+      return history.filter((row) => {
+        const open = Date.parse(row.open_time) / 1000;
+        return open >= start && open <= end;
+      });
     }
   };
 
@@ -88,7 +97,7 @@ test("15-minute scanner uses only the last fully closed candle for HARSI and res
   assert.equal(calls.maxPrice, null);
   assert.equal(calls.pruneResults, 1);
   assert.equal(calls.pruneHistory, 0);
-  assert.equal(calls.candleRequests, 0);
+  assert.equal(calls.candleRequests, 1);
   assert.equal(calls.persist.length, 1);
   assert.equal(summary.eligibleContracts, 1);
   assert.equal(summary.updatedContracts, 1);
@@ -153,7 +162,7 @@ test("local scanner supports the 1-hour timeframe with hourly candle spacing", a
       if (timeframe === "Min15") {
         const utcDayStart = Math.floor(currentOpen / 86400) * 86400;
         assert.equal(start, utcDayStart);
-        assert.equal(end, Math.floor(nowMs / 1000));
+        assert.equal(end, Math.floor((nowMs / 1000) / 900) * 900 - 900);
         return [hourlyCandle(utcDayStart, 0)];
       }
       assert.fail("The forming 1-hour candle must not be requested.");
@@ -352,7 +361,7 @@ test("5-minute scanner uses only the last fully closed candle for HARSI and resu
       assert.equal(timeframe, "Min15", "The scanner must not request the forming Min5 candle.");
       const utcDayStart = Math.floor(currentOpen / 86400) * 86400;
       assert.equal(start, utcDayStart);
-      assert.equal(end, Math.floor(nowMs / 1000));
+      assert.equal(end, Math.floor((nowMs / 1000) / 900) * 900 - 900);
       return [makeCandle(utcDayStart, 0, 900)];
     }
   };
