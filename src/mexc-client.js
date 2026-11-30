@@ -169,6 +169,12 @@ const defaultRequestLimiter = createMexcRequestLimiter();
 let contractDetailsCache = null;
 let contractDetailsExpiresAt = 0;
 
+// Exposed for deterministic test isolation; the app does not need to call this.
+export function clearMexcContractDetailsCache() {
+  contractDetailsCache = null;
+  contractDetailsExpiresAt = 0;
+}
+
 export class MexcClient {
   constructor({ signal, requestLimiter } = {}) {
     this.signal = signal;
