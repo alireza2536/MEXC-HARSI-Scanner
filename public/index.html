@@ -877,8 +877,7 @@ async function refreshStatus(){
     if(window.localHarsiBridge) render(window.localHarsiBridge.getStatus());
     return;
   }
-  try{const response=await fetch("/api/status",{cache:"no-store"});render(await response.json());}
-  catch{addDisplayError("ارتباط با سرور برقرار نشد. صفحه را دوباره بارگذاری کنید.");}
+  message.textContent="برای مشاهده وضعیت و بروزرسانی، برنامه اندروید را اجرا کنید.";
 }
 
 button.addEventListener("click",async()=>{
