@@ -358,25 +358,75 @@ test("contract discovery retries and rejects malformed MEXC contract records", a
   }
 });
 
-test("contract discovery retries and rejects an empty MEXC ticker response", async () => {
+test("contract discovery falls back to per-symbol tickers when the bulk ticker list is empty", async () => {
   const originalFetch = globalThis.fetch;
-  let tickerAttempts = 0;
+  const requestedSymbols = [];
+  const contracts = ["A_USDT", "B_USDT"].map((symbol) => ({
+    symbol, baseCoin: symbol.split("_")[0], quoteCoin: "USDT", settleCoin: "USDT", state: 0
+  }));
   globalThis.fetch = async (url) => {
     const parsed = new URL(url);
     if (parsed.pathname.endsWith("/detail")) {
-      return new Response(JSON.stringify({ success: true, data: [
-        { symbol: "A_USDT", baseCoin: "A", quoteCoin: "USDT", settleCoin: "USDT", state: 0 }
-      ]}), { status: 200, headers: { "content-type": "application/json" } });
+      return new Response(JSON.stringify({ success: true, data: contracts }), {
+        status: 200, headers: { "content-type": "application/json" }
+      });
     }
-    tickerAttempts += 1;
-    return new Response(JSON.stringify({ success: true, data: [] }), {
+    const symbol = parsed.searchParams.get("symbol");
+    if (!symbol) {
+      return new Response(JSON.stringify({ success: true, data: [] }), {
+        status: 200, headers: { "content-type": "application/json" }
+      });
+    }
+    requestedSymbols.push(symbol);
+    return new Response(JSON.stringify({ success: true, data: {
+      symbol, lastPrice: symbol === "A_USDT" ? 1.25 : 2.5
+    }}), { status: 200, headers: { "content-type": "application/json" } });
+  };
+  try {
+    const client = new MexcClient({ requestLimiter: async () => {} });
+    const result = await client.getEligibleUsdtContracts(10);
+    assert.deepEqual(requestedSymbols, ["A_USDT", "B_USDT"]);
+    assert.deepEqual(result, [
+      { symbol: "A_USDT", lastPrice: 1.25 },
+      { symbol: "B_USDT", lastPrice: 2.5 }
+    ]);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test("contract discovery accepts a valid single-object ticker and fetches only missing symbols", async () => {
+  const originalFetch = globalThis.fetch;
+  const requestedSymbols = [];
+  const contracts = ["A_USDT", "B_USDT"].map((symbol) => ({
+    symbol, baseCoin: symbol.split("_")[0], quoteCoin: "USDT", settleCoin: "USDT", state: 0
+  }));
+  globalThis.fetch = async (url) => {
+    const parsed = new URL(url);
+    if (parsed.pathname.endsWith("/detail")) {
+      return new Response(JSON.stringify({ success: true, data: contracts }), {
+        status: 200, headers: { "content-type": "application/json" }
+      });
+    }
+    const symbol = parsed.searchParams.get("symbol");
+    if (!symbol) {
+      return new Response(JSON.stringify({ success: true, data: {
+        symbol: "A_USDT", lastPrice: 59208.2, bid1: 59208.1, ask1: 59208.2
+      }}), { status: 200, headers: { "content-type": "application/json" } });
+    }
+    requestedSymbols.push(symbol);
+    return new Response(JSON.stringify({ success: true, data: { symbol, lastPrice: 2.5 } }), {
       status: 200, headers: { "content-type": "application/json" }
     });
   };
   try {
-    const client = new MexcClient();
-    await assert.rejects(client.getEligibleUsdtContracts(10), /invalid or empty ticker response/i);
-    assert.equal(tickerAttempts, 4);
+    const client = new MexcClient({ requestLimiter: async () => {} });
+    const result = await client.getEligibleUsdtContracts(100000);
+    assert.deepEqual(requestedSymbols, ["B_USDT"]);
+    assert.deepEqual(result, [
+      { symbol: "A_USDT", lastPrice: 59208.2 },
+      { symbol: "B_USDT", lastPrice: 2.5 }
+    ]);
   } finally {
     globalThis.fetch = originalFetch;
   }
