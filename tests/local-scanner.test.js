@@ -1,3 +1,27 @@
+test("scanner prunes expired HARSI using MEXC server time rather than the device clock", async () => {
+  const serverNowMs = Date.parse("2026-11-30T12:00:00.000Z");
+  const calls = [];
+  const store = {
+    async initialize() { calls.push("initialize"); },
+    async pruneExpiredHarsi(now, timeframe) {
+      calls.push("prune");
+      assert.equal(now.toISOString(), "2026-11-30T12:00:00.000Z");
+      assert.equal(timeframe, "Min15");
+    }
+  };
+  const mexc = {
+    async getServerTimeMs() {
+      calls.push("server-time");
+      return serverNowMs;
+    },
+    async getEligibleUsdtContracts() { return []; },
+    async getCandles() { assert.fail("No contracts means no candle requests."); }
+  };
+
+  await runLocalHarsiScan({ mexc, store, maxPrice: 30, eligibleContracts: [] });
+  assert.deepEqual(calls, ["initialize", "server-time", "prune"]);
+});
+
 import test from "node:test";
 import assert from "node:assert/strict";
 import { getLocalHistoricalCandles, runLocalHarsiScan } from "../src/local-scanner.js";
