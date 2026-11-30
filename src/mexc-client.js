@@ -213,7 +213,7 @@ export class MexcClient {
             // shared cooldown to avoid repeatedly hitting an IP-scoped limit.
             const retryAfter = response.headers?.get?.("retry-after");
             const retryAfterMs = retryAfter
-              ? (/^\\d+(?:\\.\\d+)?$/.test(retryAfter.trim())
+              ? (/^\d+(?:\.\d+)?$/.test(retryAfter.trim())
                 ? Number(retryAfter) * 1000
                 : Math.max(0, Date.parse(retryAfter) - Date.now()))
               : 0;
@@ -240,7 +240,7 @@ export class MexcClient {
             // every client and allow one cautious retry; repeated IP blocks
             // are surfaced instead of generating a long retry storm.
             this.waitForRequestSlot.deferFor?.(config.rateLimitCooldownMs);
-            const ipScopedLimit = /scope\\s*:\\s*IP/i.test(apiMessage);
+            const ipScopedLimit = /scope\s*:\s*IP/i.test(apiMessage);
             if (attempt < maxAttempts - 1 && !(ipScopedLimit && attempt >= 1)) continue;
           }
           throw new Error(`MEXC API error for ${path}: ${apiMessage}`);
