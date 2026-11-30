@@ -162,13 +162,13 @@ async function startAndroidLocalAppOnce({ onStatus } = {}) {
       const progressByTimeframe = new Map();
       const sharedMexc = new MexcClient({ signal: controller.signal, requestLimiter });
 
-      // Report the preparation stage immediately, then fetch server time and the
-      // eligible market universe once for every selected timeframe.
+      // Report preparation, load the eligible market universe, then capture
+      // server time as close as possible to the candle-window calculations.
       currentProgress = { stage: "preparing", processed: 0, total: 0, remaining: 0, updated: 0, failed: 0, errors: [], errorCounts: {}, results: [] };
       publish();
-      const serverNowMs = await sharedMexc.getServerTimeMs();
-      if (controller.signal.aborted) throw new DOMException("Scan was stopped.", "AbortError");
       const eligibleContracts = await sharedMexc.getEligibleUsdtContracts(config.maxPrice);
+      if (controller.signal.aborted) throw new DOMException("Scan was stopped.", "AbortError");
+      const serverNowMs = await sharedMexc.getServerTimeMs();
       if (controller.signal.aborted) throw new DOMException("Scan was stopped.", "AbortError");
       currentProgress = {
         stage: "scanning", processed: 0, total: eligibleContracts.length,
