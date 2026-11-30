@@ -65,12 +65,7 @@ function currentCandleFrom(candles, currentOpen) {
 }
 
 function hasValidOhlc(candle) {
-  return ["open_price", "high_price", "low_price", "close_price"].every((field) => {
-    const value = candle?.[field];
-    return value !== null && value !== undefined
-      && !(typeof value === "string" && value.trim() === "")
-      && Number.isFinite(Number(value));
-  });
+  return hasValidCandleOhlc(candle);
 }
 
 function log(event, details = {}) {
@@ -130,13 +125,48 @@ export async function getLocalHistoricalCandles(store, mexc, symbol, currentOpen
       );
       const startSeconds = Math.floor(chunkStartOpen / 1000);
       const endSeconds = Math.floor((chunkEndOpen + intervalMs - 1000) / 1000);
-      const response = await mexc.getCandles(symbol, timeframe, startSeconds, endSeconds);
-      if (signal?.aborted) throw new DOMException("Scan was stopped.", "AbortError");
-      downloaded.push(...response.filter((candle) => {
-        const openTime = Date.parse(candle.open_time);
-        return openTime >= chunkStartOpen && openTime <= chunkEndOpen
-          && hasValidCandleOhlc(candle);
-      }));
+      const expectedChunkCount = Math.floor((chunkEndOpen - chunkStartOpen) / intervalMs) + 1;
+      let chunkCandles = [];
+      for (let attempt = 0; attempt < 3; attempt += 1) {
+        if (signal?.aborted) throw new DOMException("Scan was stopped.", "AbortError");
+        const missing = getMissingCandleRanges(
+          chunkCandles, chunkStartOpen, expectedChunkCount, intervalMs
+        );
+        if (missing.length === 0) break;
+        let invalidResponse = false;
+        for (const missingRange of missing) {
+          const retryStartSeconds = Math.floor(missingRange.startOpenTime / 1000);
+          const retryEndSeconds = Math.floor((missingRange.endOpenTime + intervalMs - 1000) / 1000);
+          try {
+            const response = await mexc.getCandles(symbol, timeframe, retryStartSeconds, retryEndSeconds);
+            if (signal?.aborted) throw new DOMException("Scan was stopped.", "AbortError");
+            chunkCandles = mergeCandleHistory(chunkCandles, response.filter((candle) => {
+              const openTime = Date.parse(candle.open_time);
+              return openTime >= chunkStartOpen && openTime <= chunkEndOpen
+                && hasValidCandleOhlc(candle);
+            }), expectedChunkCount);
+          } catch (error) {
+            if (signal?.aborted || error?.name === "AbortError") throw error;
+            if (!/invalid|malformed|non-numeric|missing .*candle|OHLC/i.test(String(error?.message || ""))) throw error;
+            invalidResponse = true;
+            log("invalid_candle_history_response", {
+              symbol, timeframe, attempt: attempt + 1, error: error.message
+            });
+            break;
+          }
+        }
+        if (invalidResponse) break;
+        const stillMissing = getMissingCandleRanges(
+          chunkCandles, chunkStartOpen, expectedChunkCount, intervalMs
+        );
+        if (stillMissing.length > 0 && attempt < 2) {
+          log("candle_history_retry", {
+            symbol, timeframe, attempt: attempt + 1, missingCandles: stillMissing
+              .reduce((sum, range) => sum + Math.floor((range.endOpenTime - range.startOpenTime) / intervalMs) + 1, 0)
+          });
+        }
+      }
+      downloaded.push(...chunkCandles);
       chunkStartOpen = chunkEndOpen + intervalMs;
     }
   }
@@ -312,15 +342,21 @@ export async function runLocalHarsiScan({ mexc, store, maxPrice, nowMs, eligible
         if (history.cacheHit) historyCacheHits += 1;
         else historyBackfills += 1;
 
-        const currentResponse = await mexc.getCandles(
-          contract.symbol,
-          timeframe,
-          currentOpen,
-          nowSeconds
-        );
-        throwIfAborted();
-        const current = currentCandleFrom(currentResponse, currentOpen);
-        if (!current) throw new Error(`MEXC did not return the currently forming ${timeframe} candle.`);
+        let current = null;
+        for (let attempt = 0; attempt < 3 && !current; attempt += 1) {
+          const currentResponse = await mexc.getCandles(
+            contract.symbol,
+            timeframe,
+            currentOpen,
+            nowSeconds
+          );
+          throwIfAborted();
+          current = currentCandleFrom(currentResponse, currentOpen);
+          if (!current && attempt < 2) {
+            log("current_candle_retry", { symbol: contract.symbol, timeframe, attempt: attempt + 1 });
+          }
+        }
+        if (!current) throw new Error(`MEXC did not return a valid currently forming ${timeframe} candle after 3 attempts.`);
         const currentCloseMs = Date.parse(current.close_time);
         if (!Number.isFinite(currentCloseMs)) throw new Error(`MEXC returned an invalid ${timeframe} candle close time.`);
         if (currentCloseMs !== candleCloseMs) {
