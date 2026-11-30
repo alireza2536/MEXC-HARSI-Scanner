@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { getLocalHistoricalCandles, runLocalHarsiScan } from "../src/local-scanner.js";
 import { aggregateRollingFourHourCandles } from "../src/vwap.js";
+import { calculateHarsi } from "../src/harsi.js";
 
 const INTERVAL_SECONDS = 900;
 const CURRENT_OPEN = 1_800_000_000;
@@ -548,3 +549,41 @@ test("historical backfill retries a missing candle and completes the window", as
 
 
 
+
+
+test("HARSI calculation produces the last closed candle value with 201 candles, but not 200", () => {
+  const symbol = "HARSI_WARMUP_USDT";
+  const intervalSeconds = 3600;
+  const startSeconds = 1_800_000_000;
+
+  const makeCandles = (count) => Array.from({ length: count }, (_, index) => {
+    const openSeconds = startSeconds + index * intervalSeconds;
+    const base = 100 + index * 0.1;
+
+    return {
+      symbol,
+      open_time: new Date(openSeconds * 1000).toISOString(),
+      close_time: new Date((openSeconds + intervalSeconds) * 1000).toISOString(),
+      open_price: base,
+      high_price: base + 2,
+      low_price: base - 1,
+      close_price: base + 0.5,
+      volume: 10,
+      amount: 100
+    };
+  });
+
+  const candles200 = makeCandles(200);
+  const candles201 = makeCandles(201);
+
+  const result200 = calculateHarsi(candles200);
+  const result201 = calculateHarsi(candles201);
+
+  assert.equal(result200.length, 0);
+
+  assert.equal(result201.length, 1);
+  assert.equal(result201[0].open_time, candles201.at(-1).open_time);
+  assert.equal(typeof result201[0].ha_close, "number");
+  assert.equal(typeof result201[0].ha_open, "number");
+  assert.equal(typeof result201[0].rsi_close, "number");
+});
