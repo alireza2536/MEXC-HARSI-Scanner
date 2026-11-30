@@ -7,15 +7,13 @@
     "node": ">=22"
   },
   "scripts": {
-    "build": "node --check src/config.js && node --check src/candle-history-cache.js && node --check src/mexc-client.js && node --check src/candle-window.js && node --check src/harsi.js && node --check src/neon-store.js && node --check src/scanner.js && node --check src/local-sqlite-store.js && node --check src/vwap.js && node --check src/local-scanner.js && node --check public/android-app.js && node --check scripts/prepare-android-background.js && node --check vite.config.js && vite build --config vite.config.js",
-    "scan": "node --env-file-if-exists=.env.local --env-file-if-exists=.env src/scanner.js",
+    "build": "node --check src/config.js && node --check src/candle-history-cache.js && node --check src/mexc-client.js && node --check src/harsi.js && node --check src/local-sqlite-store.js && node --check src/vwap.js && node --check src/local-scanner.js && node --check public/android-app.js && node --check scripts/prepare-android-background.js && node --check vite.config.js && vite build --config vite.config.js",
     "test": "node --test",
     "android:add": "cap add android",
     "android:sync": "cap sync android",
     "benchmark:scan": "node scripts/benchmark-scan-concurrency.js"
   },
   "dependencies": {
-    "pg": "^8.16.3",
     "@capacitor-community/sqlite": "^8.1.1",
     "@capacitor/app": "^8.0.0",
     "@capacitor/core": "^8.0.0",
