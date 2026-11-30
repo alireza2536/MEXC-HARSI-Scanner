@@ -66,10 +66,9 @@ for (const [timeframe, intervalSeconds] of Object.entries(INTERVALS)) {
 
     assert.equal(result.cacheHit, false);
     assert.equal(result.candles.length, 500);
-    assert.equal(store.state.length, 500);
-    assert.equal(store.writes.length, 1);
-    assert.equal(store.writes[0].timeframe, timeframe);
-    assert.equal(store.writes[0].rows.length, 2);
+    assert.equal(store.state.length, 498, "SQLite cache must remain unchanged during scan");
+    assert.equal(store.writes.length, 0);
+    assert.equal(result.newCandles.length, 2, "missing candles must be staged in RAM");
     assert.equal(requests.length, 2);
     assert.deepEqual(requests.map(({ start, end }) => [start, end]), [
       [startSeconds + 100 * intervalSeconds, startSeconds + 101 * intervalSeconds - 1],
@@ -127,7 +126,8 @@ test("Android history requests the full window only when SQLite is empty", async
     startSeconds,
     currentOpen - 1
   ]);
-  assert.equal(store.writes[0].rows.length, 500);
+  assert.equal(store.state.length, 0, "SQLite must remain untouched until final commit");
+  assert.equal(result.newCandles.length, 500);
 });
 
 test("Min60 history splits a 500-candle backfill into requests no longer than seven days", async () => {
@@ -153,7 +153,9 @@ test("Min60 history splits a 500-candle backfill into requests no longer than se
   );
 
   assert.equal(result.candles.length, 500);
-  assert.equal(store.state.length, 500);
+  assert.equal(store.state.length, 0);
+  assert.equal(result.newCandles.length, 500);
+  assert.equal(store.writes.length, 0);
   assert.equal(requests.length, 3);
   assert.ok(requests.every(({ end, start }) => end - start <= 7 * 24 * 60 * 60));
   assert.deepEqual(requests.map(({ start, end }) => [start, end]), [
