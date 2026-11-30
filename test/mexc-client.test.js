@@ -308,3 +308,76 @@ test("MEXC candle requests retry malformed JSON responses", async () => {
     globalThis.fetch = originalFetch;
   }
 });
+
+
+test("contract discovery retries and rejects an empty MEXC contract list", async () => {
+  const originalFetch = globalThis.fetch;
+  let detailAttempts = 0;
+  globalThis.fetch = async (url) => {
+    const parsed = new URL(url);
+    if (parsed.pathname.endsWith("/detail")) {
+      detailAttempts += 1;
+      return new Response(JSON.stringify({ success: true, data: [] }), {
+        status: 200, headers: { "content-type": "application/json" }
+      });
+    }
+    return new Response(JSON.stringify({ success: true, data: { symbol: "A_USDT", lastPrice: 1 } }), {
+      status: 200, headers: { "content-type": "application/json" }
+    });
+  };
+  try {
+    const client = new MexcClient();
+    await assert.rejects(client.getEligibleUsdtContracts(10), /invalid or empty contract list/i);
+    assert.equal(detailAttempts, 4);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test("contract discovery retries and rejects malformed MEXC contract records", async () => {
+  const originalFetch = globalThis.fetch;
+  let detailAttempts = 0;
+  globalThis.fetch = async (url) => {
+    const parsed = new URL(url);
+    if (parsed.pathname.endsWith("/detail")) {
+      detailAttempts += 1;
+      return new Response(JSON.stringify({ success: true, data: [{ quoteCoin: "USDT" }] }), {
+        status: 200, headers: { "content-type": "application/json" }
+      });
+    }
+    return new Response(JSON.stringify({ success: true, data: [{ symbol: "A_USDT", lastPrice: 1 }] }), {
+      status: 200, headers: { "content-type": "application/json" }
+    });
+  };
+  try {
+    const client = new MexcClient();
+    await assert.rejects(client.getEligibleUsdtContracts(10), /invalid or empty contract list/i);
+    assert.equal(detailAttempts, 4);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test("contract discovery retries and rejects an empty MEXC ticker response", async () => {
+  const originalFetch = globalThis.fetch;
+  let tickerAttempts = 0;
+  globalThis.fetch = async (url) => {
+    const parsed = new URL(url);
+    if (parsed.pathname.endsWith("/detail")) {
+      return new Response(JSON.stringify({ success: true, data: [
+        { symbol: "A_USDT", baseCoin: "A", quoteCoin: "USDT", settleCoin: "USDT", state: 0 }
+      ]}), { status: 200, headers: { "content-type": "application/json" } });
+    }
+    tickerAttempts += 1;
+    return new Response(JSON.stringify({ success: true, data: [] }), {
+      status: 200, headers: { "content-type": "application/json" }
+    });
+  };
+  try {
+    const client = new MexcClient();
+    await assert.rejects(client.getEligibleUsdtContracts(10), /invalid or empty ticker response/i);
+    assert.equal(tickerAttempts, 4);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
