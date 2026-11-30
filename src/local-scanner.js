@@ -30,13 +30,13 @@ export async function getSharedDailyVwap({ mexc, symbol, timeframe, candles, ser
 
 const TIMEFRAME_SECONDS = Object.freeze({ Min5: 300, Min15: 900, Min60: 3600 });
 const HISTORY_CANDLES = 500;
-// RSI(200) needs 200 consecutive prior candles plus the current candle.
-const MIN_HARSI_HISTORY_CANDLES = HARSI_LENGTH;
+// RSI(200) needs 200 price changes, so 201 consecutive closed candles.
+const MIN_HARSI_HISTORY_CANDLES = HARSI_LENGTH + 1;
 const PERSISTENCE_BATCH_SIZE = 100;
 
 class IncompleteCandleHistoryError extends Error {
   constructor(expected, received, rollingWindowInvalid = false) {
-    super(`History is incomplete or non-consecutive: expected at least ${expected} consecutive prior candles for HARSI, received ${received} valid candles`);
+    super(`History is incomplete or non-consecutive: expected at least ${expected} consecutive closed candles for HARSI, received ${received} valid candles`);
     this.name = "IncompleteCandleHistoryError";
     this.code = "INCOMPLETE_CANDLE_HISTORY";
     this.rollingWindowInvalid = rollingWindowInvalid;
@@ -173,8 +173,8 @@ export async function getLocalHistoricalCandles(store, mexc, symbol, currentOpen
   }
 
   const merged = mergeCandleHistory(cached, downloaded, HISTORY_CANDLES);
-  // A full 500-candle warmup is preferred, but HARSI RSI(200) only
-  // requires 200 consecutive prior candles. Use the latest uninterrupted run.
+  // A full 500-candle warmup is preferred, but HARSI RSI(200) requires
+  // 201 consecutive closed candles (200 price changes). Use the latest uninterrupted run.
   const consecutiveHistory = getConsecutiveCandleTail(merged, expectedLastOpen, intervalMs);
   if (consecutiveHistory.length < MIN_HARSI_HISTORY_CANDLES) {
     const latestEight = consecutiveHistory.slice(-8);
