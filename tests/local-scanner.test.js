@@ -296,6 +296,7 @@ test("SQLite batch persistence failure fails the scan so Android can roll back t
     async persistCurrentBatch() { throw new Error("forced SQLite write failure"); }
   };
   const mexc = {
+    async getServerTimeMs() { return NOW_MS; },
     async getEligibleUsdtContracts() { return [{ symbol, lastPrice: 1 }]; },
     async getCandles() { return []; }
   };
