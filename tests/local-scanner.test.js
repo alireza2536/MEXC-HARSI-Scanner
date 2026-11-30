@@ -72,7 +72,8 @@ test("local scanner reuses complete 500-candle cache and persists current HA", a
   assert.equal(summary.failedContracts, 0);
   assert.equal(summary.historyCacheHits, 1);
   assert.equal(summary.historyBackfills, 0);
-  assert.equal(summary.candleCloseTime, current.close_time);
+  assert.equal(summary.candleCloseTime, new Date((CURRENT_OPEN + INTERVAL_SECONDS) * 1000).toISOString());
+  assert.equal(summary.validCurrentCandles, 1);
   assert.equal(summary.results[0].symbol, symbol);
   assert.equal(typeof summary.results[0].haClose, "number");
   assert.equal(typeof summary.results[0].vwapDaily, "number");
@@ -191,6 +192,7 @@ test("hourly scanner invalidates 4h rows when the current 1h OHLC data is invali
   });
   assert.deepEqual(invalidated, [symbol]);
   assert.equal(summary.failedContracts, 1);
+  assert.equal(summary.validCurrentCandles, 0);
 });
 
 test("hourly scanner invalidates stale 4h rows when backfilled history is incomplete", async () => {
