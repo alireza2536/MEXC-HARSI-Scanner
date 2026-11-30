@@ -16,5 +16,6 @@ export const config = {
   mexcBaseUrl: (runtimeEnv.MEXC_BASE_URL || runtimeEnv.VITE_MEXC_BASE_URL || "https://mexc-harsi-proxy.onrender.com").replace(/\/$/, ""),
   maxPrice: numberFromEnv("MAX_PRICE_USDT", numberFromEnv("VITE_MAX_PRICE_USDT", 10)),
   requestSpacingMs: numberFromEnv("MEXC_REQUEST_SPACING_MS", 250),
-  requestTimeoutMs: numberFromEnv("MEXC_REQUEST_TIMEOUT_MS", 60000)
+  requestTimeoutMs: numberFromEnv("MEXC_REQUEST_TIMEOUT_MS", 60000),
+  rateLimitCooldownMs: numberFromEnv("MEXC_RATE_LIMIT_COOLDOWN_MS", 60000)
 };
