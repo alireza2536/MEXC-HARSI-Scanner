@@ -86,6 +86,59 @@ export function isEligibleCryptoBaseAsset(baseCoin) {
     && !isStockInstrument(baseCoin);
 }
 
+function parseCandlePayload(data, symbol, intervalSeconds) {
+  const invalid = (message) => {
+    const error = new Error(message);
+    error.retryableMexcResponse = true;
+    throw error;
+  };
+  if (!data || !Array.isArray(data.time) || data.time.length === 0) {
+    invalid(`Invalid or empty candle response for ${symbol}`);
+  }
+  const fields = ["open", "high", "low", "close", "vol", "amount"];
+  for (const field of fields) {
+    if (!Array.isArray(data[field]) || data[field].length !== data.time.length) {
+      invalid(`Malformed ${field} candle array for ${symbol}`);
+    }
+  }
+  const numberAt = (value, field, index) => {
+    if (value === null || value === undefined || (typeof value === "string" && value.trim() === "")) {
+      invalid(`Missing ${field} candle value for ${symbol} at index ${index}`);
+    }
+    const number = Number(value);
+    if (!Number.isFinite(number)) invalid(`Non-numeric ${field} candle value for ${symbol} at index ${index}`);
+    return number;
+  };
+  return data.time.map((time, index) => {
+    const openTime = numberAt(time, "time", index);
+    const values = {
+      open_price: numberAt(data.open[index], "open", index),
+      high_price: numberAt(data.high[index], "high", index),
+      low_price: numberAt(data.low[index], "low", index),
+      close_price: numberAt(data.close[index], "close", index),
+      volume: numberAt(data.vol[index], "volume", index),
+      amount: numberAt(data.amount[index], "amount", index)
+    };
+    const { open_price: open, high_price: high, low_price: low, close_price: close, volume, amount } = values;
+    if (openTime <= 0 || open <= 0 || high <= 0 || low <= 0 || close <= 0
+        || high < Math.max(open, low, close) || low > Math.min(open, high, close)
+        || volume < 0 || amount < 0) {
+      invalid(`Invalid OHLC or volume values for ${symbol} at index ${index}`);
+    }
+    const openDate = new Date(openTime * 1000);
+    const closeDate = new Date((openTime + intervalSeconds) * 1000);
+    if (!Number.isFinite(openDate.getTime()) || !Number.isFinite(closeDate.getTime())) {
+      invalid(`Invalid candle timestamp for ${symbol} at index ${index}`);
+    }
+    return {
+      symbol,
+      open_time: openDate.toISOString(),
+      close_time: closeDate.toISOString(),
+      ...values
+    };
+  });
+}
+
 export function createMexcRequestLimiter() {
   let nextRequestAt = 0;
   let cooldownUntil = 0;
@@ -120,7 +173,7 @@ export class MexcClient {
     await this.waitForRequestSlot(this.signal);
   }
 
-  async #get(path, params = {}, { timeoutMs: requestedTimeoutMs, maxAttempts = 4 } = {}) {
+  async #get(path, params = {}, { timeoutMs: requestedTimeoutMs, maxAttempts = 4, validateData } = {}) {
     const url = new URL(`${config.mexcBaseUrl}${path}`);
     for (const [key, value] of Object.entries(params)) {
       if (value !== undefined && value !== null) url.searchParams.set(key, String(value));
@@ -151,7 +204,14 @@ export class MexcClient {
           continue;
         }
 
-        const body = await response.json();
+        let body;
+        try {
+          body = await response.json();
+        } catch {
+          const error = new Error(`Invalid JSON response from MEXC for ${path}`);
+          error.retryableMexcResponse = true;
+          throw error;
+        }
         if (body?.success === false || (body?.code !== undefined && Number(body.code) !== 0)) {
           const apiMessage = String(body.message || body.code || "unknown");
           if (/requests? are too frequent|too frequent|rate.?limit|too many requests/i.test(apiMessage)) {
@@ -162,10 +222,16 @@ export class MexcClient {
           }
           throw new Error(`MEXC API error for ${path}: ${apiMessage}`);
         }
-        return body?.data;
+        const data = body?.data;
+        if (validateData) validateData(data);
+        return data;
       } catch (error) {
         if (this.signal?.aborted) {
           throw new DOMException("Scan was stopped.", "AbortError");
+        }
+        if (error?.retryableMexcResponse && attempt < maxAttempts - 1) {
+          await sleep(500 * (2 ** attempt), this.signal);
+          continue;
         }
         if (timeoutSignal.aborted) {
           if (attempt < maxAttempts - 1) {
@@ -241,39 +307,13 @@ export class MexcClient {
     const intervalSeconds = interval === "Min5" ? 300 : interval === "Min15" ? 900 : 3600;
     const data = await this.#get(
       `/api/v1/contract/kline/${encodeURIComponent(symbol)}`,
-      { interval, start: startSeconds, end: endSeconds }
+      { interval, start: startSeconds, end: endSeconds },
+      {
+        maxAttempts: 3,
+        validateData: (payload) => { parseCandlePayload(payload, symbol, intervalSeconds); }
+      }
     );
-
-    if (!data || !Array.isArray(data.time)) {
-      throw new Error(`Invalid candle response for ${symbol}`);
-    }
-
-    const fields = ["open", "high", "low", "close", "vol", "amount"];
-    for (const field of fields) {
-      if (!Array.isArray(data[field]) || data[field].length !== data.time.length) {
-        throw new Error(`Malformed ${field} candle array for ${symbol}`);
-      }
-    }
-
-    return data.time.map((time, index) => {
-      const values = {
-        open_price: Number(data.open[index]),
-        high_price: Number(data.high[index]),
-        low_price: Number(data.low[index]),
-        close_price: Number(data.close[index]),
-        volume: Number(data.vol[index]),
-        amount: Number(data.amount[index])
-      };
-      if (!Number.isFinite(Number(time)) || !Object.values(values).every(Number.isFinite)) {
-        throw new Error(`Non-numeric candle values received for ${symbol} at index ${index}`);
-      }
-      return {
-        symbol,
-        open_time: new Date(Number(time) * 1000).toISOString(),
-        close_time: new Date((Number(time) + intervalSeconds) * 1000).toISOString(),
-        ...values
-      };
-    });
+    return parseCandlePayload(data, symbol, intervalSeconds);
   }
 
   async get5mCandles(symbol, startSeconds, endSeconds) {

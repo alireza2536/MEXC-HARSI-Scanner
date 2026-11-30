@@ -206,7 +206,10 @@ test("MEXC API-level rate-limit responses trigger a shared cooldown and retry", 
       ok: true,
       json: async () => attempts === 1
         ? { success: false, code: 500, message: "Requests are too frequent, please try again later" }
-        : { success: true, data: { time: [], open: [], high: [], low: [], close: [], vol: [], amount: [] } }
+        : { success: true, data: {
+          time: [1_800_000_000], open: [100], high: [101], low: [99],
+          close: [100.5], vol: [10], amount: [1000]
+        } }
     };
   };
 
@@ -217,7 +220,8 @@ test("MEXC API-level rate-limit responses trigger a shared cooldown and retry", 
     const secondClient = new MexcClient({ requestLimiter: sharedLimiter });
 
     const result = await firstClient.getCandles("TEST_USDT", "Min60", 1_800_000_000, 1_800_003_600);
-    assert.deepEqual(result, []);
+    assert.equal(result.length, 1);
+    assert.equal(result[0].close_price, 100.5);
     assert.equal(attempts, 2);
     assert.ok(
       starts[1] - starts[0] >= 1900,
@@ -228,6 +232,75 @@ test("MEXC API-level rate-limit responses trigger a shared cooldown and retry", 
     // reserved spacing/cooldown state rather than maintaining a private queue.
     await secondClient.getCandles("TEST_USDT", "Min60", 1_800_000_000, 1_800_003_600);
     assert.equal(attempts, 3);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+
+test("MEXC candle parsing retries null OHLC values instead of converting them to zero", async () => {
+  const originalFetch = globalThis.fetch;
+  let attempts = 0;
+  globalThis.fetch = async () => {
+    attempts += 1;
+    const invalid = attempts < 3;
+    return new Response(JSON.stringify({ success: true, data: {
+      time: [1_800_000_000],
+      open: [invalid ? null : 100], high: [101], low: [99],
+      close: [100.5], vol: [10], amount: [1000]
+    }}), { status: 200, headers: { "content-type": "application/json" } });
+  };
+  try {
+    const client = new MexcClient();
+    const candles = await client.getCandles("TEST_USDT", "Min15", 1_800_000_000, 1_800_000_900);
+    assert.equal(attempts, 3);
+    assert.equal(candles[0].open_price, 100);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test("MEXC candle parsing rejects impossible OHLC and stops after three attempts", async () => {
+  const originalFetch = globalThis.fetch;
+  let attempts = 0;
+  globalThis.fetch = async () => {
+    attempts += 1;
+    return new Response(JSON.stringify({ success: true, data: {
+      time: [1_800_000_000], open: [100], high: [98], low: [99],
+      close: [100.5], vol: [10], amount: [1000]
+    }}), { status: 200, headers: { "content-type": "application/json" } });
+  };
+  try {
+    const client = new MexcClient();
+    await assert.rejects(
+      client.getCandles("TEST_USDT", "Min15", 1_800_000_000, 1_800_000_900),
+      /Invalid OHLC/
+    );
+    assert.equal(attempts, 3);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+
+test("MEXC candle requests retry malformed JSON responses", async () => {
+  const originalFetch = globalThis.fetch;
+  let attempts = 0;
+  globalThis.fetch = async () => {
+    attempts += 1;
+    return new Response(
+      attempts < 3 ? "not-json" : JSON.stringify({ success: true, data: {
+        time: [1_800_000_000], open: [100], high: [101], low: [99],
+        close: [100.5], vol: [10], amount: [1000]
+      }}),
+      { status: 200, headers: { "content-type": "application/json" } }
+    );
+  };
+  try {
+    const client = new MexcClient();
+    const candles = await client.getCandles("TEST_USDT", "Min15", 1_800_000_000, 1_800_000_900);
+    assert.equal(attempts, 3);
+    assert.equal(candles.length, 1);
   } finally {
     globalThis.fetch = originalFetch;
   }

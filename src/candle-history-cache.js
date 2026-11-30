@@ -1,10 +1,12 @@
 export function hasValidCandleOhlc(candle) {
-  return ["open_price", "high_price", "low_price", "close_price"].every((field) => {
+  const values = ["open_price", "high_price", "low_price", "close_price"].map((field) => {
     const value = candle?.[field];
-    return value !== null && value !== undefined
-      && !(typeof value === "string" && value.trim() === "")
-      && Number.isFinite(Number(value));
+    if (value === null || value === undefined || (typeof value === "string" && value.trim() === "")) return NaN;
+    return Number(value);
   });
+  if (!values.every((value) => Number.isFinite(value) && value > 0)) return false;
+  const [open, high, low, close] = values;
+  return high >= Math.max(open, low, close) && low <= Math.min(open, high, close);
 }
 
 export function mergeCandleHistory(existing, incoming, maxCandles) {

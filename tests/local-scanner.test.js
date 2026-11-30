@@ -508,3 +508,71 @@ test("HARSI scanner still rejects a new listing with only 101 candles because RS
     /expected at least 200 consecutive prior candles for HARSI, received 101 valid candles/
   );
 });
+
+
+test("historical backfill retries a missing candle and completes the window", async () => {
+  const symbol = "RETRY_HISTORY_USDT";
+  const currentOpen = 1_800_000_000;
+  const intervalSeconds = 900;
+  const history = Array.from({ length: 500 }, (_, index) => {
+    const openSeconds = currentOpen - (500 - index) * intervalSeconds;
+    return candle(symbol, openSeconds, index);
+  }).filter((item, index) => index !== 250);
+  const missing = candle(symbol, currentOpen - (500 - 250) * intervalSeconds, 250);
+  let attempts = 0;
+  const store = {
+    async getHistoricalCandles() { return history; },
+    async upsertCandles(items) { assert.ok(items.some((item) => item.open_time === missing.open_time)); }
+  };
+  const mexc = {
+    async getCandles(_symbol, timeframe, start, end) {
+      assert.equal(timeframe, "Min15");
+      assert.equal(end, start + intervalSeconds - 1);
+      attempts += 1;
+      return attempts === 1 ? [] : [missing];
+    }
+  };
+  const result = await getLocalHistoricalCandles(
+    store, mexc, symbol, currentOpen, undefined, "Min15", intervalSeconds
+  );
+  assert.equal(attempts, 2);
+  assert.equal(result.candles.length, 500);
+  assert.equal(result.candles[250].open_time, missing.open_time);
+});
+
+
+
+test("local scanner retries invalid current OHLC for 15-minute candles", async () => {
+  const symbol = "RETRY_CURRENT_USDT";
+  const currentOpen = CURRENT_OPEN;
+  const nowMs = (currentOpen + 60) * 1000;
+  const history = Array.from({ length: 500 }, (_, index) =>
+    candle(symbol, currentOpen - (500 - index) * INTERVAL_SECONDS, index)
+  );
+  let currentAttempts = 0;
+  const store = {
+    async initialize() {}, async pruneExpiredHarsi() {},
+    async getHistoricalCandles() { return history; },
+    async persistCurrentBatch(items) { assert.equal(items.length, 1); },
+    async pruneCandleHistory() {},
+    async upsertCandles() { assert.fail("Complete history should not be backfilled."); }
+  };
+  const mexc = {
+    async getServerTimeMs() { return nowMs; },
+    async getEligibleUsdtContracts() { return [{ symbol, lastPrice: 1 }]; },
+    async getCandles(requestedSymbol, timeframe) {
+      assert.equal(requestedSymbol, symbol);
+      if (timeframe === "Min15") {
+        currentAttempts += 1;
+        const valid = currentAttempts === 3;
+        const current = candle(symbol, currentOpen, 2000);
+        return [valid ? current : { ...current, high_price: 1 }];
+      }
+      return [candle(symbol, currentOpen, 1)];
+    }
+  };
+  const summary = await runLocalHarsiScan({ mexc, store, maxPrice: 30, nowMs, timeframe: "Min15" });
+  assert.equal(currentAttempts, 3);
+  assert.equal(summary.updatedContracts, 1);
+  assert.equal(summary.failedContracts, 0);
+});

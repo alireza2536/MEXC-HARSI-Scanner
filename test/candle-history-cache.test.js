@@ -10,10 +10,10 @@ function candle(openTime, closePrice) {
   return {
     symbol: "AKE_USDT",
     open_time: new Date(openTime).toISOString(),
-    open_price: closePrice,
-    high_price: closePrice,
-    low_price: closePrice,
-    close_price: closePrice
+    open_price: Math.max(closePrice, 0.0001),
+    high_price: Math.max(closePrice, 0.0001),
+    low_price: Math.max(closePrice, 0.0001),
+    close_price: Math.max(closePrice, 0.0001)
   };
 }
 
@@ -123,4 +123,15 @@ test("invalid OHLC candles are treated as missing even when their timestamps exi
     hasCompleteCandleWindow([valid, invalid, last], 3, start + 2 * interval, interval),
     false
   );
+});
+
+
+test("OHLC validation rejects empty, zero, and impossible price ranges", async () => {
+  const { hasValidCandleOhlc } = await import("../src/candle-history-cache.js");
+  const valid = candle(Date.UTC(2026, 0, 1, 0, 0), 10);
+  assert.equal(hasValidCandleOhlc(valid), true);
+  assert.equal(hasValidCandleOhlc({ ...valid, open_price: null }), false);
+  assert.equal(hasValidCandleOhlc({ ...valid, close_price: "" }), false);
+  assert.equal(hasValidCandleOhlc({ ...valid, low_price: 0 }), false);
+  assert.equal(hasValidCandleOhlc({ ...valid, high_price: 9 }), false);
 });
