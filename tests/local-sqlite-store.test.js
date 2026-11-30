@@ -346,3 +346,158 @@ test("successful refresh timestamps for parallel timeframes are committed in one
     ["Min15", "2026-11-29T12:15:00.000Z", "2026-11-29T12:15:00.000Z"]
   ]);
 });
+
+
+// Exercise the real SQLite engine and file reopen path, rather than the fake
+// connection used by the unit tests above. Node 22 provides node:sqlite.
+test("hourly batch rolls back completely on a 4h write failure and recovers after reopen", async (t) => {
+  const { DatabaseSync } = await import("node:sqlite");
+  const fs = await import("node:fs/promises");
+  const os = await import("node:os");
+  const path = await import("node:path");
+  const directory = await fs.mkdtemp(path.join(os.tmpdir(), "harsi-sqlite-"));
+  const filename = path.join(directory, "scanner.sqlite");
+
+  function openConnection() {
+    const database = new DatabaseSync(filename);
+    return {
+      async execute(statement) {
+        database.exec(statement);
+      },
+      async query(statement, values = []) {
+        return { values: database.prepare(statement).all(...values) };
+      },
+      async run(statement, values = []) {
+        const result = database.prepare(statement).run(...values);
+        return { changes: { changes: Number(result.changes) } };
+      },
+      async executeSet(operations, transaction) {
+        if (transaction) database.exec("BEGIN");
+        try {
+          for (const operation of operations) {
+            database.prepare(operation.statement).run(...(operation.values || []));
+          }
+          if (transaction) database.exec("COMMIT");
+          return { changes: { changes: operations.length } };
+        } catch (error) {
+          if (transaction) database.exec("ROLLBACK");
+          throw error;
+        }
+      },
+      close() {
+        database.close();
+      }
+    };
+  }
+
+  let connection = openConnection();
+  t.after(async () => {
+    try { connection?.close(); } catch {}
+    await fs.rm(directory, { recursive: true, force: true });
+  });
+
+  const store = createLocalSqliteStore(connection);
+  await store.initialize();
+
+  const firstHour = Date.parse("2026-11-25T00:00:00.000Z");
+  const previousHours = Array.from({ length: 7 }, (_, index) => ({
+    symbol: "BTC_USDT",
+    open_time: new Date(firstHour + index * 3600000).toISOString(),
+    close_time: new Date(firstHour + (index + 1) * 3600000).toISOString(),
+    open_price: 100 + index,
+    high_price: 105 + index,
+    low_price: 95 + index,
+    close_price: 102 + index,
+    volume: 10,
+    amount: 1000
+  }));
+  await store.upsertCandles(previousHours, "Min60");
+
+  // A pre-existing aggregate must survive the failed transaction as well.
+  await connection.run(
+    `INSERT INTO mexc_futures_ohlcv_4h
+      (symbol, open_time, close_time, open_price, high_price, low_price,
+       close_price, volume, amount, vwap_daily, daily_candle_count)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    ["BTC_USDT", "2026-11-24T00:00:00.000Z", "2026-11-24T04:00:00.000Z",
+      90, 95, 85, 92, 40, 3600, 91, 4]
+  );
+
+  const current = {
+    symbol: "BTC_USDT",
+    open_time: new Date(firstHour + 7 * 3600000).toISOString(),
+    close_time: new Date(firstHour + 8 * 3600000).toISOString(),
+    open_price: 107,
+    high_price: 112,
+    low_price: 102,
+    close_price: 109,
+    volume: 10,
+    amount: 1090
+  };
+  const item = {
+    current,
+    currentHarsi: {
+      symbol: current.symbol,
+      open_time: current.open_time,
+      close_time: current.close_time,
+      rsi_open: 50,
+      rsi_high: 55,
+      rsi_low: 45,
+      rsi_close: 52,
+      ha_open: 50,
+      ha_high: 55,
+      ha_low: 45,
+      ha_close: 52,
+      scan_match: null,
+      calculation_version: "sqlite-integration-test"
+    },
+    currentVwap: { vwap_daily: 103.5, daily_candle_count: 8 }
+  };
+
+  await connection.execute(`CREATE TRIGGER force_4h_insert_failure
+    BEFORE INSERT ON mexc_futures_ohlcv_4h
+    BEGIN
+      SELECT RAISE(ABORT, 'forced 4h insert failure');
+    END;`);
+
+  await assert.rejects(
+    store.persistCurrentBatch([item], "Min60"),
+    /forced 4h insert failure/
+  );
+
+  // Close and reopen the file-backed database to verify durable rollback.
+  connection.close();
+  connection = openConnection();
+  const reopenedStore = createLocalSqliteStore(connection);
+  await reopenedStore.initialize();
+
+  const count = async (table, where = "", values = []) => {
+    const result = await connection.query(
+      `SELECT COUNT(*) AS count FROM ${table} ${where}`, values
+    );
+    return Number(result.values[0].count);
+  };
+
+  assert.equal(await count("mexc_futures_ohlcv_1h"), 7,
+    "the current hourly candle must not leak from the failed transaction");
+  assert.equal(await count("mexc_harsi_results_1h"), 0,
+    "the HARSI row must roll back with the candle");
+  assert.equal(await count("mexc_vwap_values"), 0,
+    "the VWAP row must roll back with the candle");
+  assert.equal(await count("mexc_futures_ohlcv_4h"), 1,
+    "the prior 4h aggregate must survive the rolled-back DELETE");
+  assert.equal(await count("mexc_futures_ohlcv_4h", "WHERE open_time = ?", [
+    "2026-11-24T00:00:00.000Z"
+  ]), 1);
+
+  await connection.execute("DROP TRIGGER force_4h_insert_failure;");
+  const rebuilt = await reopenedStore.persistCurrentBatch([item], "Min60");
+  assert.equal(rebuilt.length, 2);
+  assert.equal(await count("mexc_futures_ohlcv_1h"), 8);
+  assert.equal(await count("mexc_harsi_results_1h"), 1);
+  assert.equal(await count("mexc_vwap_values"), 1);
+  assert.equal(await count("mexc_futures_ohlcv_4h"), 2);
+  assert.equal(await count("mexc_futures_ohlcv_4h", "WHERE open_time = ?", [
+    "2026-11-24T00:00:00.000Z"
+  ]), 0, "the stale aggregate should be replaced after a successful retry");
+});
