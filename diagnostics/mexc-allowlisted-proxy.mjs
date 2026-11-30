@@ -1,7 +1,7 @@
 import http from "node:http";
 
 const PORT = Number(process.env.PORT || 10000);
-const UPSTREAM = "https://api.mexc.com";
+const UPSTREAM = "https://contract.mexc.com";
 const UPSTREAM_TIMEOUT_MS = 15_000;
 const MAX_BODY_BYTES = 12 * 1024 * 1024;
 const MAX_IN_FLIGHT = 40;
