@@ -8,22 +8,44 @@ import {
 } from "./candle-history-cache.js";
 import { aggregateRollingFourHourCandles, calculateDailyVwap } from "./vwap.js";
 
-export async function getSharedDailyVwap({ mexc, symbol, timeframe, candles, serverNowMs, nowSeconds, cache = new Map() }) {
+export async function getSharedDailyVwap({ mexc, symbol, serverNowMs, nowSeconds, cache = new Map() }) {
   const utcDayStart = new Date(serverNowMs);
   utcDayStart.setUTCHours(0, 0, 0, 0);
+  const dayStartSeconds = Math.floor(utcDayStart.getTime() / 1000);
+  const effectiveNowSeconds = Number.isFinite(nowSeconds)
+    ? nowSeconds
+    : Math.floor(serverNowMs / 1000);
+  // MEXC timestamps 15m candles by their open time. At 12:30 UTC,
+  // 12:15 is the latest fully closed candle; 12:30 is still forming.
+  const lastClosed15mOpen = Math.floor(effectiveNowSeconds / 900) * 900 - 900;
   const cacheKey = `${symbol}|${utcDayStart.toISOString().slice(0, 10)}`;
-  if (timeframe === "Min15") {
-    const value = calculateDailyVwap(candles, serverNowMs);
-    cache.set(cacheKey, Promise.resolve(value));
-    return value;
-  }
+
   if (!cache.has(cacheKey)) {
     const request = (async () => {
-      const dailyCandles = await mexc.getCandles(symbol, "Min15", Math.floor(utcDayStart.getTime() / 1000), nowSeconds);
-      return calculateDailyVwap(dailyCandles, serverNowMs);
+      // Before 00:15 UTC, no 15m candle from the current UTC day is closed.
+      if (lastClosed15mOpen < dayStartSeconds) {
+        return { vwap_daily: null, daily_candle_count: 0 };
+      }
+      const response = await mexc.getCandles(
+        symbol,
+        "Min15",
+        dayStartSeconds,
+        lastClosed15mOpen
+      );
+      // Apply the closed-candle cutoff locally too, even if the API returns
+      // a forming candle despite the requested end timestamp.
+      const closedCandles = response.filter((candle) => {
+        const openTime = Date.parse(candle?.open_time);
+        return Number.isFinite(openTime)
+          && openTime >= dayStartSeconds * 1000
+          && openTime <= lastClosed15mOpen * 1000;
+      });
+      return calculateDailyVwap(closedCandles, serverNowMs);
     })();
     cache.set(cacheKey, request);
-    request.catch(() => { if (cache.get(cacheKey) === request) cache.delete(cacheKey); });
+    request.catch(() => {
+      if (cache.get(cacheKey) === request) cache.delete(cacheKey);
+    });
   }
   return cache.get(cacheKey);
 }
