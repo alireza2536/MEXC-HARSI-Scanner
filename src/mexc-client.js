@@ -204,7 +204,14 @@ export class MexcClient {
           continue;
         }
 
-        const body = await response.json();
+        let body;
+        try {
+          body = await response.json();
+        } catch {
+          const error = new Error(`Invalid JSON response from MEXC for ${path}`);
+          error.retryableMexcResponse = true;
+          throw error;
+        }
         if (body?.success === false || (body?.code !== undefined && Number(body.code) !== 0)) {
           const apiMessage = String(body.message || body.code || "unknown");
           if (/requests? are too frequent|too frequent|rate.?limit|too many requests/i.test(apiMessage)) {
