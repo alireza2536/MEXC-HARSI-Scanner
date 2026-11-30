@@ -80,6 +80,7 @@ async function startAndroidLocalAppOnce({ onStatus } = {}) {
   // Keep the latest live progress in the authoritative status snapshot. Without
   // this, the 3-second UI poll replaces fresh progress with the previous summary.
   let currentProgress = null;
+  let finalizationWatchdog = null;
   let cancelRequested = false;
   // Only the persisted successful-refresh state is authoritative at startup.
   // Candle history must never be used to infer or recreate a refresh timestamp.
@@ -223,7 +224,17 @@ async function startAndroidLocalAppOnce({ onStatus } = {}) {
       // Every timeframe has now finished its workers and awaited its final SQLite batch.
       // Keep the UI cancellable during scanning/storage, and expose the short
       // non-cancellable finalization phase only after all selected scans resolve.
-      currentProgress = currentProgress ? { ...currentProgress, stage: "finalizing" } : null;
+      currentProgress = currentProgress ? { ...currentProgress, stage: "finalizing", warning: null } : null;
+      if (finalizationWatchdog) clearTimeout(finalizationWatchdog);
+      finalizationWatchdog = setTimeout(() => {
+        if (activeJob === "running" && currentProgress?.stage === "finalizing") {
+          currentProgress = {
+            ...currentProgress,
+            warning: "تکمیل ذخیره‌سازی بیش از ۴۵ ثانیه طول کشیده است؛ برنامه هنوز منتظر پایان عملیات است."
+          };
+          publish();
+        }
+      }, 45000);
       publish();
       // Cancellation wins over finalization: do not write any successful
       // timeframe timestamp when the shared multi-timeframe operation was cancelled.
@@ -327,6 +338,10 @@ async function startAndroidLocalAppOnce({ onStatus } = {}) {
         currentProgress = null;
       }
     } finally {
+      if (finalizationWatchdog) {
+        clearTimeout(finalizationWatchdog);
+        finalizationWatchdog = null;
+      }
       running = false;
       controller = null;
       // Do not publish a terminal status yet. refreshNow() publishes it only
@@ -395,20 +410,25 @@ async function startAndroidLocalAppOnce({ onStatus } = {}) {
       publish();
       throw error;
     } finally {
-      // Always close the foreground service, including scan failures and
-      // unexpected exceptions. Keep refreshInFlight set until this completes,
-      // so a subsequent timeframe cannot overlap the previous service shutdown.
-      if (serviceStarted) {
-        // Keep the refresh lock until Android confirms onDestroy through the
-        // native ACTION_STOPPED broadcast. Never release it on a guessed timeout.
-        await BackgroundScan.stop();
+      // Bound native shutdown and always release the JS refresh lock, even when
+      // Android fails to acknowledge ACTION_STOPPED. Surface that failure rather
+      // than leaving the UI permanently disabled.
+      let stopError = null;
+      try {
+        if (serviceStarted) await BackgroundScan.stop();
+      } catch (error) {
+        stopError = error;
+      } finally {
+        if (refreshInFlight === thisRefresh) refreshInFlight = null;
+        releaseRefresh();
+        if (stopError) {
+          activeJob = "failed";
+          lastError = "توقف سرویس اسکن تأیید نشد: " + (stopError?.message || String(stopError));
+          currentProgress = null;
+        }
+        // Publish after lock release so the UI can recover from a missed stop event.
+        if (!running) publish();
       }
-      if (refreshInFlight === thisRefresh) refreshInFlight = null;
-      releaseRefresh();
-      // Publish once more after the native foreground service has stopped.
-      // This final authoritative event prevents the UI cancel label from
-      // remaining visible if the WebView missed the scan-completion event.
-      if (!running) publish();
     }
   }
 
