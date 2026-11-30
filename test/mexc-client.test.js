@@ -129,7 +129,7 @@ test("MEXC client accepts Min5 and converts five-minute candle close times", asy
 });
 
 
-test("server-time ping uses the device clock after a single 8-second timeout", async () => {
+test("server-time ping fails instead of falling back to the device clock", async () => {
   const originalFetch = globalThis.fetch;
   const originalNow = Date.now;
   const originalTimeout = AbortSignal.timeout;
@@ -146,7 +146,7 @@ test("server-time ping uses the device clock after a single 8-second timeout", a
   };
   try {
     const client = new MexcClient();
-    assert.equal(await client.getServerTimeMs(), deviceNow);
+    await assert.rejects(client.getServerTimeMs(), /MEXC request timed out after 8000 ms/);
   } finally {
     globalThis.fetch = originalFetch;
     Date.now = originalNow;
