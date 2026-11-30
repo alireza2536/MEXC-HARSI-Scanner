@@ -240,8 +240,10 @@ async function startAndroidLocalAppOnce({ onStatus } = {}) {
         // Those symbols keep their own incomplete/missing HARSI state; they must
         // not prevent the timeframe-level refresh timestamp from being saved.
         const hasEligibleContracts = Number(completed.eligibleContracts) > 0;
+        const hasValidCurrentCandle = Number(completed.validCurrentCandles) > 0;
         const candleCloseTime = completed.candleCloseTime;
         if (hasEligibleContracts
+            && hasValidCurrentCandle
             && typeof candleCloseTime === "string"
             && Number.isFinite(Date.parse(candleCloseTime))) {
           completedRefreshTimes.push({ timeframe: timeframes[index], candleCloseTime });
