@@ -223,10 +223,11 @@ export async function runLocalHarsiScan({ mexc, store, maxPrice, nowMs, eligible
   };
   throwIfAborted();
   await store.initialize();
-  await store.pruneExpiredHarsi(new Date(), timeframe, signal);
   throwIfAborted();
 
   const serverNowMs = Number.isFinite(nowMs) ? nowMs : await mexc.getServerTimeMs();
+  throwIfAborted();
+  await store.pruneExpiredHarsi(new Date(serverNowMs), timeframe, signal);
   throwIfAborted();
   const liveWindow = getLiveCandleWindow(serverNowMs, timeframe, HISTORY_CANDLES);
   const { nowSeconds, currentOpen, candleCloseTime, candleCloseMs } = liveWindow;
