@@ -124,3 +124,14 @@ test("invalid OHLC candles are treated as missing even when their timestamps exi
     false
   );
 });
+
+
+test("OHLC validation rejects empty, zero, and impossible price ranges", async () => {
+  const { hasValidCandleOhlc } = await import("../src/candle-history-cache.js");
+  const valid = candle(Date.UTC(2026, 0, 1, 0, 0), 10);
+  assert.equal(hasValidCandleOhlc(valid), true);
+  assert.equal(hasValidCandleOhlc({ ...valid, open_price: null }), false);
+  assert.equal(hasValidCandleOhlc({ ...valid, close_price: "" }), false);
+  assert.equal(hasValidCandleOhlc({ ...valid, low_price: 0 }), false);
+  assert.equal(hasValidCandleOhlc({ ...valid, high_price: 9 }), false);
+});
