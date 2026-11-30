@@ -54,7 +54,7 @@ const TIMEFRAME_SECONDS = Object.freeze({ Min5: 300, Min15: 900, Min60: 3600 });
 const HISTORY_CANDLES = 500;
 // RSI(200) needs 200 price changes, so 201 consecutive closed candles.
 const MIN_HARSI_HISTORY_CANDLES = HARSI_LENGTH + 1;
-const PERSISTENCE_BATCH_SIZE = 100;
+const PERSISTENCE_BATCH_SIZE = 25;
 
 class IncompleteCandleHistoryError extends Error {
   constructor(expected, received, rollingWindowInvalid = false) {
