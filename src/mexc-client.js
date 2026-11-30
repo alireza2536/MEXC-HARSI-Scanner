@@ -270,53 +270,64 @@ export class MexcClient {
       const items = Array.isArray(data) ? data : [data];
       if (items.length === 0 || items.some((item) => !item || typeof item !== "object"
           || typeof item.symbol !== "string" || !item.symbol.trim()
+          || item.lastPrice === null || item.lastPrice === undefined
+          || (typeof item.lastPrice === "string" && item.lastPrice.trim() === "")
           || !Number.isFinite(Number(item.lastPrice)) || Number(item.lastPrice) <= 0)) {
-        const error = new Error("MEXC returned an invalid or empty ticker response.");
+        const error = new Error("MEXC returned an invalid ticker response for a symbol request.");
         error.retryableMexcResponse = true;
         throw error;
       }
     };
     const [contractsData, tickerData] = await Promise.all([
       this.#get("/api/v1/contract/detail", {}, { validateData: validateContracts }),
-      this.#get("/api/v1/contract/ticker", {}, { validateData: validateTickers })
+      // Bulk ticker data may be empty or partial; recover missing symbols below.
+      this.#get("/api/v1/contract/ticker")
     ]);
 
     const contracts = contractsData;
-    let tickers = Array.isArray(tickerData) ? tickerData : [];
+    const eligibleContracts = contracts.filter((contract) => (
+      contract.quoteCoin === "USDT"
+      && contract.settleCoin === "USDT"
+      && Number(contract.state) === 0
+      && !isNonCryptoInstrument(contract)
+    ));
+    const initialTickers = Array.isArray(tickerData) ? tickerData : [tickerData];
+    const isValidTicker = (item) => item && typeof item === "object"
+      && typeof item.symbol === "string" && item.symbol.trim()
+      && item.lastPrice !== null && item.lastPrice !== undefined
+      && !(typeof item.lastPrice === "string" && item.lastPrice.trim() === "")
+      && Number.isFinite(Number(item.lastPrice)) && Number(item.lastPrice) > 0;
+    const tickerBySymbol = new Map(
+      initialTickers.filter(isValidTicker).map((item) => [item.symbol, item])
+    );
 
-    if (!Array.isArray(tickerData) && contracts.length > 1) {
-      const first = [tickerData];
-      const firstSymbols = new Set(first.map((item) => item.symbol));
-      tickers = [...first];
-      for (const contract of contracts) {
-        if (firstSymbols.has(contract.symbol)) continue;
-        try {
-          const ticker = await this.#get(
-            "/api/v1/contract/ticker",
-            { symbol: contract.symbol },
-            { validateData: validateTickers }
-          );
-          if (Array.isArray(ticker)) tickers.push(...ticker);
-          else tickers.push(ticker);
-        } catch (error) {
-          if (this.signal?.aborted || error?.name === "AbortError") {
-            throw new DOMException("Scan was stopped.", "AbortError");
-          }
-          console.warn(JSON.stringify({ event: "ticker_fetch_failed", symbol: contract.symbol, error: error.message }));
+    // Keep valid bulk/single-object tickers and request only missing eligible symbols.
+    for (const contract of eligibleContracts) {
+      if (tickerBySymbol.has(contract.symbol)) continue;
+      try {
+        const ticker = await this.#get(
+          "/api/v1/contract/ticker",
+          { symbol: contract.symbol },
+          { validateData: validateTickers }
+        );
+        const items = Array.isArray(ticker) ? ticker : [ticker];
+        for (const item of items.filter(isValidTicker)) {
+          if (!tickerBySymbol.has(item.symbol)) tickerBySymbol.set(item.symbol, item);
         }
+      } catch (error) {
+        if (this.signal?.aborted || error?.name === "AbortError") {
+          throw new DOMException("Scan was stopped.", "AbortError");
+        }
+        console.warn(JSON.stringify({ event: "ticker_fetch_failed", symbol: contract.symbol, error: error.message }));
       }
-    } else if (!Array.isArray(tickerData)) {
-      tickers = [tickerData];
     }
 
-    const tickerBySymbol = new Map(tickers.map((item) => [item.symbol, item]));
+    if (tickerBySymbol.size === 0) {
+      throw new Error("MEXC returned no usable ticker data, including per-symbol fallback requests.");
+    }
 
-    return contracts
-      .filter((contract) => {
-        const isUsdt = contract.quoteCoin === "USDT" && contract.settleCoin === "USDT";
-        const isEnabled = Number(contract.state) === 0;
-        return isUsdt && isEnabled && !isNonCryptoInstrument(contract) && tickerBySymbol.has(contract.symbol);
-      })
+    return eligibleContracts
+      .filter((contract) => tickerBySymbol.has(contract.symbol))
       .map((contract) => {
         const ticker = tickerBySymbol.get(contract.symbol);
         return { symbol: contract.symbol, lastPrice: Number(ticker.lastPrice) };
