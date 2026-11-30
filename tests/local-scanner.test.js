@@ -328,24 +328,26 @@ test("local scanner aborts before opening or writing when app is backgrounded", 
 });
 
 
-test("local scanner supports the 5-minute timeframe and retains daily VWAP calculation", async () => {
+test("5-minute scanner uses only the last fully closed candle for HARSI and result time", async () => {
   const symbol = "TEST_USDT";
   const currentOpen = 1_800_000_000;
   const nowMs = (currentOpen + 60) * 1000;
-  const makeCandle = (openSeconds, index, intervalSeconds) => {
+  const intervalSeconds = 300;
+  const makeCandle = (openSeconds, index, interval = intervalSeconds) => {
     const base = 100 + index * 0.01;
     return {
       symbol,
       open_time: new Date(openSeconds * 1000).toISOString(),
-      close_time: new Date((openSeconds + intervalSeconds) * 1000).toISOString(),
+      close_time: new Date((openSeconds + interval) * 1000).toISOString(),
       open_price: base, high_price: base + 1, low_price: base - 1,
       close_price: base + 0.25, volume: 10, amount: 1000
     };
   };
   const history5m = Array.from({ length: 500 }, (_, index) =>
-    makeCandle(currentOpen - (500 - index) * 300, index, 300)
+    makeCandle(currentOpen - (500 - index) * intervalSeconds, index)
   );
-  const current5m = makeCandle(currentOpen, 2000, 300);
+  let persisted;
+  const requestedTimeframes = [];
   const store = {
     async initialize() {}, async pruneExpiredHarsi() {},
     async getHistoricalCandles(_symbol, _before, _limit, timeframe) {
@@ -355,7 +357,7 @@ test("local scanner supports the 5-minute timeframe and retains daily VWAP calcu
     async persistCurrentBatch(items, timeframe) {
       assert.equal(timeframe, "Min5");
       assert.equal(items.length, 1);
-      assert.equal(typeof items[0].currentVwap.vwap_daily, "number");
+      persisted = items[0];
     },
     async pruneCandleHistory(timeframe) { assert.equal(timeframe, "Min5"); },
     async upsertCandles() { assert.fail("Complete cache must not be backfilled."); }
@@ -365,23 +367,32 @@ test("local scanner supports the 5-minute timeframe and retains daily VWAP calcu
     async getEligibleUsdtContracts() { return [{ symbol, lastPrice: 2 }]; },
     async getCandles(requestedSymbol, timeframe, start, end) {
       assert.equal(requestedSymbol, symbol);
-      if (timeframe === "Min15") {
-        const utcDayStart = Math.floor(currentOpen / 86400) * 86400;
-        assert.equal(start, utcDayStart);
-        assert.equal(end, Math.floor(nowMs / 1000));
-        return [makeCandle(utcDayStart, 0, 900)];
-      }
-      assert.equal(start, currentOpen);
+      requestedTimeframes.push(timeframe);
+      assert.equal(timeframe, "Min15", "The scanner must not request the forming Min5 candle.");
+      const utcDayStart = Math.floor(currentOpen / 86400) * 86400;
+      assert.equal(start, utcDayStart);
       assert.equal(end, Math.floor(nowMs / 1000));
-      assert.equal(timeframe, "Min5");
-      return [current5m];
+      return [makeCandle(utcDayStart, 0, 900)];
     }
   };
-  const summary = await runLocalHarsiScan({ mexc, store, maxPrice: 30, nowMs, timeframe: "Min5" });
+
+  const summary = await runLocalHarsiScan({
+    mexc, store, maxPrice: 30, nowMs, timeframe: "Min5"
+  });
+  const lastClosed = history5m.at(-1);
+  const previousClosed = history5m.at(-2);
+  assert.deepEqual(requestedTimeframes, ["Min15"]);
   assert.equal(summary.updatedContracts, 1);
   assert.equal(summary.failedContracts, 0);
   assert.equal(summary.historyCacheHits, 1);
   assert.equal(summary.results[0].timeframe, "Min5");
+  assert.equal(summary.results[0].candleOpenTime, lastClosed.open_time);
+  assert.equal(summary.candleOpenTime, lastClosed.open_time);
+  assert.equal(summary.candleCloseTime, lastClosed.close_time);
+  assert.equal(persisted.current.open_time, lastClosed.open_time);
+  assert.equal(persisted.previous.open_time, previousClosed.open_time);
+  assert.equal(persisted.currentHarsi.open_time, lastClosed.open_time);
+  assert.equal(typeof persisted.currentVwap.vwap_daily, "number");
 });
 
 

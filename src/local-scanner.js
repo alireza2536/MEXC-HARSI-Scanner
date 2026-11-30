@@ -346,19 +346,19 @@ export async function runLocalHarsiScan({ mexc, store, maxPrice, nowMs, eligible
         let currentHarsi;
         let currentVwap;
 
-        if (timeframe === "Min15") {
-          // The 15-minute scan is based only on fully closed candles.
+        if (timeframe === "Min15" || timeframe === "Min5") {
+          // These scans are based only on fully closed candles.
           // history.candles ends at the last closed candle; never fetch or
-          // include the currently forming 15-minute candle in HARSI.
+          // include the currently forming candle in HARSI.
           current = history.candles.at(-1);
           previous = history.candles.at(-2);
           if (!current || !previous) {
-            throw new Error("The last two closed 15-minute candles are unavailable.");
+            throw new Error("The last two closed candles are unavailable.");
           }
 
           currentHarsi = calculateHarsi(history.candles)
             .find((row) => row.open_time === current.open_time);
-          if (!currentHarsi) throw new Error("HARSI value is not ready for the last closed 15-minute candle.");
+          if (!currentHarsi) throw new Error("HARSI value is not ready for the last closed candle.");
 
           validCurrentCandles += 1;
           currentVwap = await getSharedDailyVwap({
@@ -484,8 +484,8 @@ export async function runLocalHarsiScan({ mexc, store, maxPrice, nowMs, eligible
     errorCounts: { ...errorCounts },
     historyCacheHits,
     historyBackfills,
-    candleOpenTime: new Date((timeframe === "Min15" ? currentOpen - candleSeconds : currentOpen) * 1000).toISOString(),
-    candleCloseTime: timeframe === "Min15"
+    candleOpenTime: new Date((timeframe === "Min15" || timeframe === "Min5" ? currentOpen - candleSeconds : currentOpen) * 1000).toISOString(),
+    candleCloseTime: timeframe === "Min15" || timeframe === "Min5"
       ? new Date(currentOpen * 1000).toISOString()
       : candleCloseTime,
     validCurrentCandles,
