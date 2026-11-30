@@ -134,19 +134,22 @@ test("server-time ping fails instead of falling back to the device clock", async
   const originalNow = Date.now;
   const originalTimeout = AbortSignal.timeout;
   const deviceNow = 1_800_000_000_000;
+  let attempts = 0;
   Date.now = () => deviceNow;
   AbortSignal.timeout = (ms) => {
-    assert.equal(ms, 8000);
+    assert.equal(ms, 15000);
     const controller = new AbortController();
     controller.abort(new DOMException("The operation timed out", "TimeoutError"));
     return controller.signal;
   };
   globalThis.fetch = async (_url, options) => {
+    attempts += 1;
     throw options.signal.reason;
   };
   try {
     const client = new MexcClient();
-    await assert.rejects(client.getServerTimeMs(), /MEXC request timed out after 8000 ms/);
+    await assert.rejects(client.getServerTimeMs(), /MEXC request timed out after 15000 ms.*3 attempts/);
+    assert.equal(attempts, 3);
   } finally {
     globalThis.fetch = originalFetch;
     Date.now = originalNow;
