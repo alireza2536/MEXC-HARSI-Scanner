@@ -837,7 +837,7 @@ function render(job){
   }
   const showUpdateStats=job.status==="running"||starting||processed>0||total>0||failed>0||skipped>0;
   document.querySelector(".progress-details").style.display=showUpdateStats?"flex":"none";
-  message.textContent=job.progress?.warning|| (cancelling?"در حال توقف کامل پردازش...":queued?"در حال آماده‌سازی تایم‌فریم بعدی...":preparing?"دریافت اطلاعات بازار از MEXC...":job.progress?.stage==="finalizing"?"در حال ذخیره نتایج نهایی...":"پردازش: "+Number(processed).toLocaleString("en-US")+" از "+Number(total).toLocaleString("en-US");
+  message.textContent=job.progress?.warning|| (cancelling?"در حال توقف کامل پردازش...":queued?"در حال آماده‌سازی تایم‌فریم بعدی...":preparing?"دریافت اطلاعات بازار از MEXC...":job.progress?.stage==="finalizing"?"در حال ذخیره نتایج نهایی...":"پردازش: "+Number(processed).toLocaleString("en-US")+" از "+Number(total).toLocaleString("en-US"));
   errorCount.textContent="خطا: "+Number(failed).toLocaleString("en-US");
   renderNewCoins(scanErrors);
   renderScanErrors([...scanErrors,...localDisplayErrors],{...scanErrorCounts,...(localDisplayErrors.length?{other:(Number(scanErrorCounts?.other)||0)+localDisplayErrors.length}:{})});
