@@ -186,11 +186,13 @@ export class MexcClient {
       const requestSignal = this.signal
         ? AbortSignal.any([this.signal, timeoutSignal])
         : timeoutSignal;
+      let requestStage = "fetch";
       try {
         const response = await fetch(url, {
           headers: { accept: "application/json" },
           signal: requestSignal
         });
+        requestStage = "http_response";
         if (!response.ok) {
           if (![429, 500, 502, 503, 504].includes(response.status) || attempt === maxAttempts - 1) {
             throw new Error(`MEXC HTTP ${response.status} for ${path}`);
@@ -205,6 +207,7 @@ export class MexcClient {
         }
 
         let body;
+        requestStage = "response_json";
         try {
           body = await response.json();
         } catch {
@@ -223,6 +226,7 @@ export class MexcClient {
           throw new Error(`MEXC API error for ${path}: ${apiMessage}`);
         }
         const data = body?.data;
+        requestStage = "response_validation";
         if (validateData) validateData(data);
         return data;
       } catch (error) {
@@ -241,6 +245,17 @@ export class MexcClient {
             continue;
           }
           throw new Error(`MEXC request timed out after ${timeoutMs} ms for ${path} (${maxAttempts} attempts)`);
+        }
+        if (requestStage === "fetch" && (
+          error instanceof TypeError
+          || /failed to fetch|network request failed|load failed/i.test(String(error?.message || ""))
+        )) {
+          const origin = typeof location !== "undefined" ? location.origin : "unavailable";
+          const detail = `Network request failed at ${requestStage}; URL=${url.href}; origin=${origin}; ${error?.name || "Error"}: ${error?.message || String(error)}`;
+          const diagnosticError = new Error(detail);
+          diagnosticError.name = "MexcNetworkError";
+          diagnosticError.cause = error;
+          throw diagnosticError;
         }
         throw error;
       }
