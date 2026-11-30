@@ -332,6 +332,7 @@ async function startAndroidLocalAppOnce({ onStatus } = {}) {
         currentProgress = null;
       } else if (error.name === "AbortError" || controller.signal.aborted) {
         activeJob = "paused";
+        currentProgress = null;
       } else {
         const failedDuringPreparation = currentProgress?.stage === "preparing";
         activeJob = "failed";
