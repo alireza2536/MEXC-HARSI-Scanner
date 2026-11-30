@@ -74,7 +74,11 @@ test("rolling 4h rows are removed for an invalid 8-candle window and rebuilt fro
   const originalQuery = db.query.bind(db);
   db.query = async (statement, values) => {
     if (statement.includes("FROM mexc_futures_ohlcv_1h")) {
-      return { values: [...latestWindow].reverse() };
+      const before = values[1];
+      return { values: latestWindow
+        .filter((candle) => candle.open_time < before)
+        .sort((a, b) => b.open_time.localeCompare(a.open_time))
+        .slice(0, 7) };
     }
     return originalQuery(statement, values);
   };
@@ -103,9 +107,12 @@ test("rolling 4h rows are removed for an invalid 8-candle window and rebuilt fro
 
   const invalidRows = await store.persistCurrentBatch([item], "Min60");
   assert.deepEqual(invalidRows, []);
-  const invalidationSet = db.sets.at(-1).set;
-  assert.equal(invalidationSet.length, 1);
-  assert.match(invalidationSet[0].statement, /DELETE FROM mexc_futures_ohlcv_4h/);
+  const invalidationSet = db.sets.at(-1);
+  assert.equal(invalidationSet.transaction, true);
+  assert.equal(invalidationSet.set.length, 4);
+  assert.match(invalidationSet.set[0].statement, /mexc_futures_ohlcv_1h/);
+  assert.match(invalidationSet.set[3].statement, /DELETE FROM mexc_futures_ohlcv_4h/);
+  assert.equal(invalidationSet.set.filter((operation) => /INSERT INTO mexc_futures_ohlcv_4h/.test(operation.statement)).length, 0);
 
   // Simulate a two-day pause: the database query now returns the newest eight
   // hourly candles, and the rolling 4h pair is rebuilt from this later window.
@@ -227,7 +234,13 @@ test("local SQLite store persists exactly two rolling 4-hour rows after hourly u
   }));
   const originalQuery = db.query.bind(db);
   db.query = async (statement, values) => {
-    if (statement.includes("FROM mexc_futures_ohlcv_1h")) return { values: [...hourly].reverse() };
+    if (statement.includes("FROM mexc_futures_ohlcv_1h")) {
+      const before = values[1];
+      return { values: hourly
+        .filter((candle) => candle.open_time < before)
+        .sort((a, b) => b.open_time.localeCompare(a.open_time))
+        .slice(0, 7) };
+    }
     return originalQuery(statement, values);
   };
   const store = createLocalSqliteStore(db);
@@ -246,11 +259,14 @@ test("local SQLite store persists exactly two rolling 4-hour rows after hourly u
   assert.equal(rows[0].open_time, hourly[0].open_time);
   assert.equal(rows[1].open_time, hourly[4].open_time);
   assert.equal(rows[0].vwap_daily, 103.5);
-  assert.equal(db.sets.length, 2);
-  assert.equal(db.sets[1].transaction, true);
-  assert.equal(db.sets[1].set.length, 3);
-  assert.match(db.sets[1].set[0].statement, /DELETE FROM mexc_futures_ohlcv_4h/);
-  assert.equal(db.sets[1].set.filter((operation) => /INSERT INTO mexc_futures_ohlcv_4h/.test(operation.statement)).length, 2);
+  assert.equal(db.sets.length, 1);
+  assert.equal(db.sets[0].transaction, true);
+  assert.equal(db.sets[0].set.length, 6);
+  assert.match(db.sets[0].set[0].statement, /mexc_futures_ohlcv_1h/);
+  assert.match(db.sets[0].set[1].statement, /mexc_harsi_results_1h/);
+  assert.match(db.sets[0].set[2].statement, /mexc_vwap_values/);
+  assert.match(db.sets[0].set[3].statement, /DELETE FROM mexc_futures_ohlcv_4h/);
+  assert.equal(db.sets[0].set.filter((operation) => /INSERT INTO mexc_futures_ohlcv_4h/.test(operation.statement)).length, 2);
 
   await store.getLatestVwap4hResults();
   assert.match(db.queries.at(-1).statement, /ROW_NUMBER\(\) OVER/);
