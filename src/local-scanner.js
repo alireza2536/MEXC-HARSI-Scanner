@@ -215,7 +215,9 @@ export async function runLocalHarsiScan({ mexc, store, maxPrice, nowMs, eligible
   let skippedContracts = 0;
   let updatedContracts = 0;
   let processedContracts = 0;
-  let candleCloseTime = null;
+  const candleCloseTime = new Date((currentOpen + candleSeconds) * 1000).toISOString();
+  const candleCloseMs = Date.parse(candleCloseTime);
+  let validCurrentCandles = 0;
   const errors = [];
 
   const errorCounts = Object.create(null);
@@ -319,15 +321,17 @@ export async function runLocalHarsiScan({ mexc, store, maxPrice, nowMs, eligible
         if (!current) throw new Error(`MEXC did not return the currently forming ${timeframe} candle.`);
         const currentCloseMs = Date.parse(current.close_time);
         if (!Number.isFinite(currentCloseMs)) throw new Error(`MEXC returned an invalid ${timeframe} candle close time.`);
-        if (candleCloseTime !== null && Date.parse(candleCloseTime) !== currentCloseMs) {
-          throw new Error(`MEXC returned inconsistent ${timeframe} candle close times across contracts.`);
+        if (currentCloseMs !== candleCloseMs) {
+          throw new Error(`MEXC returned a ${timeframe} candle with a close time different from the server-aligned timeframe boundary.`);
         }
-        candleCloseTime = current.close_time;
         if (timeframe === "Min60" && !hasValidOhlc(current)) {
           const error = new Error("The current 1-hour candle has incomplete OHLC values.");
           error.code = "INVALID_ROLLING_4H_WINDOW";
           throw error;
         }
+        // Count only structurally valid current candles. This is independent
+        // of which contract finishes first and is used to gate refresh-time commits.
+        validCurrentCandles += 1;
 
         const candlesForIndicators = [...history.candles, current];
         const currentHarsi = calculateHarsi(candlesForIndicators)
@@ -409,6 +413,7 @@ export async function runLocalHarsiScan({ mexc, store, maxPrice, nowMs, eligible
     historyBackfills,
     candleOpenTime: new Date(currentOpen * 1000).toISOString(),
     candleCloseTime,
+    validCurrentCandles,
     completedAt: new Date().toISOString(),
     results
   };
@@ -420,7 +425,8 @@ export async function runLocalHarsiScan({ mexc, store, maxPrice, nowMs, eligible
     historyCacheHits: summary.historyCacheHits,
     historyBackfills: summary.historyBackfills,
     candleOpenTime: summary.candleOpenTime,
-    candleCloseTime: summary.candleCloseTime
+    candleCloseTime: summary.candleCloseTime,
+    validCurrentCandles: summary.validCurrentCandles
   });
   return summary;
 }
