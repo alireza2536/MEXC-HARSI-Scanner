@@ -368,6 +368,9 @@ async function startAndroidLocalAppOnce({ onStatus } = {}) {
     cancelRequested = false;
     const selected = [...new Set(timeframes)].filter((value) => ["Min5", "Min15", "Min60"].includes(value));
     let serviceStarted = false;
+    // Clear the previous scan progress before publishing the new starting state.
+    // A stale finalizing snapshot must not make the refresh button look disabled.
+    currentProgress = null;
     activeJob = "starting";
     lastError = null;
     publish();
