@@ -285,11 +285,8 @@ export async function runLocalHarsiScan({ mexc, store, maxPrice, nowMs, eligible
   }
   const pending = [];
   const results = [];
-  const stagedHistoricalCandles = [];
-  const stagedCurrentItems = [];
-  const stagedRollingRows = [];
-  const stagedInvalidRollingSymbols = [];
   let persistQueue = Promise.resolve();
+  let persistenceError = null;
 
   function publishProgress(symbol) {
     onProgress?.({
@@ -310,11 +307,10 @@ export async function runLocalHarsiScan({ mexc, store, maxPrice, nowMs, eligible
   function queuePersistence(batch) {
     persistQueue = persistQueue.then(async () => {
       if (signal?.aborted) throw new DOMException("Scan was stopped.", "AbortError");
+      if (persistenceError) throw persistenceError;
       try {
         const rollingFourHourRows = await store.persistCurrentBatch(batch, timeframe, signal);
         if (signal?.aborted) throw new DOMException("Scan was stopped.", "AbortError");
-        stagedCurrentItems.push(...batch);
-        if (Array.isArray(rollingFourHourRows)) stagedRollingRows.push(...rollingFourHourRows);
         updatedContracts += batch.length;
         for (const item of batch) {
           results.push({
@@ -342,15 +338,11 @@ export async function runLocalHarsiScan({ mexc, store, maxPrice, nowMs, eligible
           }
         }
       } catch (error) {
-        if (signal?.aborted || error?.name === "AbortError") {
-          throw new DOMException("Scan was stopped.", "AbortError");
-        }
-        failedContracts += batch.length;
-        for (const item of batch) {
-          recordError(item.contract.symbol, error, "storage");
-          log("local_persistence_failed", { symbol: item.contract.symbol, error: error.message });
-        }
-        publishProgress(null);
+        if (signal?.aborted || error?.name === "AbortError") throw error;
+        const failure = new Error("SQLite batch persistence failed: " + (error?.message || String(error)), { cause: error });
+        failure.scanPersistenceFailure = true;
+        persistenceError = failure;
+        throw failure;
       }
     });
     return persistQueue;
@@ -362,16 +354,13 @@ export async function runLocalHarsiScan({ mexc, store, maxPrice, nowMs, eligible
 
   async function worker() {
     while (true) {
-      if (signal?.aborted) return;
+      if (signal?.aborted || persistenceError) return;
       const index = nextIndex++;
       if (index >= contracts.length) return;
       const contract = contracts[index];
       try {
         const history = await getLocalHistoricalCandles(store, mexc, contract.symbol, currentOpen, signal, timeframe, candleSeconds);
         throwIfAborted();
-        if (Array.isArray(history.newCandles) && history.newCandles.length) {
-          stagedHistoricalCandles.push(...history.newCandles);
-        }
         if (history.cacheHit) historyCacheHits += 1;
         else historyBackfills += 1;
 
@@ -456,6 +445,7 @@ export async function runLocalHarsiScan({ mexc, store, maxPrice, nowMs, eligible
 
         pending.push({
           contract, current, previous, currentHarsi, currentVwap,
+          historicalCandles: history.newCandles || [],
           previousCandles: timeframe === "Min60" ? history.candles.slice(-7) : undefined
         });
         if (pending.length >= PERSISTENCE_BATCH_SIZE) {
@@ -464,6 +454,12 @@ export async function runLocalHarsiScan({ mexc, store, maxPrice, nowMs, eligible
         }
       } catch (error) {
         if (signal?.aborted || error.name === "AbortError") return;
+        if (error?.scanPersistenceFailure) {
+          persistenceError = error;
+          failedContracts += 1;
+          recordError(contract.symbol, error, "storage");
+          return;
+        }
         if (timeframe === "Min60"
             && (
               (error?.code === "INCOMPLETE_CANDLE_HISTORY" && error.rollingWindowInvalid)
@@ -472,13 +468,12 @@ export async function runLocalHarsiScan({ mexc, store, maxPrice, nowMs, eligible
             && typeof store.invalidateRollingFourHour === "function") {
           try {
             await store.invalidateRollingFourHour(contract.symbol, signal);
-            stagedInvalidRollingSymbols.push(contract.symbol);
             log("rolling_4h_invalidated_incomplete_history", { symbol: contract.symbol });
           } catch (invalidationError) {
-            log("rolling_4h_invalidation_failed", {
-              symbol: contract.symbol,
-              error: invalidationError?.message || String(invalidationError)
-            });
+            const failure = new Error("SQLite rolling 4-hour invalidation failed: " + (invalidationError?.message || String(invalidationError)), { cause: invalidationError });
+            failure.scanPersistenceFailure = true;
+            persistenceError = failure;
+            log("rolling_4h_invalidation_failed", { symbol: contract.symbol, error: failure.message });
           }
         }
         if (error?.code === "INCOMPLETE_CANDLE_HISTORY") {
@@ -508,6 +503,7 @@ export async function runLocalHarsiScan({ mexc, store, maxPrice, nowMs, eligible
     await queuePersistence(batch);
   }
   await persistQueue;
+  if (persistenceError) throw persistenceError;
   throwIfAborted();
   publishProgress(null);
 
@@ -529,14 +525,8 @@ export async function runLocalHarsiScan({ mexc, store, maxPrice, nowMs, eligible
     validCurrentCandles,
     completedAt: new Date().toISOString(),
     results,
-    stagedData: {
-      timeframe,
-      serverNowIso: new Date(serverNowMs).toISOString(),
-      historicalCandles: stagedHistoricalCandles,
-      currentItems: stagedCurrentItems,
-      rollingRows: stagedRollingRows,
-      invalidRollingSymbols: stagedInvalidRollingSymbols
-    }
+    timeframe,
+    serverNowIso: new Date(serverNowMs).toISOString()
   };
   log("local_scan_completed", {
     timeframe,
