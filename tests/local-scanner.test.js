@@ -561,7 +561,7 @@ test("historical backfill retries a missing candle and completes the window", as
   let attempts = 0;
   const store = {
     async getHistoricalCandles() { return history; },
-    async upsertCandles(items) { assert.ok(items.some((item) => item.open_time === missing.open_time)); }
+    async upsertCandles() { assert.fail("Historical backfill must remain in RAM until scan commit."); }
   };
   const mexc = {
     async getCandles(_symbol, timeframe, start, end) {
@@ -577,6 +577,7 @@ test("historical backfill retries a missing candle and completes the window", as
   assert.equal(attempts, 2);
   assert.equal(result.candles.length, 500);
   assert.equal(result.candles[250].open_time, missing.open_time);
+  assert.ok(result.newCandles.some((item) => item.open_time === missing.open_time));
 });
 
 
