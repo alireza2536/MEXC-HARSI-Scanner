@@ -343,6 +343,7 @@ export async function runLocalHarsiScan({ mexc, store, maxPrice, nowMs, eligible
         else historyBackfills += 1;
 
         let current = null;
+        let invalidCurrentOhlc = false;
         for (let attempt = 0; attempt < 3 && !current; attempt += 1) {
           const currentResponse = await mexc.getCandles(
             contract.symbol,
@@ -352,12 +353,17 @@ export async function runLocalHarsiScan({ mexc, store, maxPrice, nowMs, eligible
           );
           throwIfAborted();
           const candidate = currentCandleFrom(currentResponse, currentOpen);
+          invalidCurrentOhlc = invalidCurrentOhlc || Boolean(candidate && !hasValidOhlc(candidate));
           current = hasValidOhlc(candidate) ? candidate : null;
           if (!current && attempt < 2) {
             log("current_candle_retry", { symbol: contract.symbol, timeframe, attempt: attempt + 1 });
           }
         }
-        if (!current) throw new Error(`MEXC did not return a valid currently forming ${timeframe} candle after 3 attempts.`);
+        if (!current) {
+          const error = new Error(`MEXC did not return a valid currently forming ${timeframe} candle after 3 attempts.`);
+          if (timeframe === "Min60" && invalidCurrentOhlc) error.code = "INVALID_ROLLING_4H_WINDOW";
+          throw error;
+        }
         const currentCloseMs = Date.parse(current.close_time);
         if (!Number.isFinite(currentCloseMs)) throw new Error(`MEXC returned an invalid ${timeframe} candle close time.`);
         if (currentCloseMs !== candleCloseMs) {
