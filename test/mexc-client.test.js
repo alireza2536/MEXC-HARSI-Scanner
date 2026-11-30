@@ -478,7 +478,8 @@ test("IP-scoped MEXC rate limits pause and retry only once", async () => {
     }), { status: 200, headers: { "content-type": "application/json" } });
   };
   try {
-    const client = new MexcClient({ requestLimiter: async () => {} });
+    const { createMexcRequestLimiter } = await import("../src/mexc-client.js");
+    const client = new MexcClient({ requestLimiter: createMexcRequestLimiter() });
     await assert.rejects(client.getServerTimeMs(), /scope: IP/);
     assert.equal(attempts, 2);
     assert.ok(starts[1] - starts[0] >= 20);
