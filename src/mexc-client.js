@@ -183,18 +183,9 @@ export class MexcClient {
   }
 
   async getServerTimeMs() {
-    let data;
-    try {
-      // The clock endpoint is only used to align candle boundaries. Keep it
-      // short and allow the scan to proceed with the device clock if it stalls.
-      data = await this.#get("/api/v1/contract/ping", {}, { timeoutMs: 8000, maxAttempts: 1 });
-    } catch (error) {
-      if (/MEXC request timed out after 8000 ms for \/api\/v1\/contract\/ping/.test(error?.message || "")) {
-        console.warn("MEXC server-time ping timed out; using the device clock for this scan.");
-        return Date.now();
-      }
-      throw error;
-    }
+    // Refresh timestamps must be aligned to the exchange clock. If the server
+    // clock cannot be read, fail the scan rather than silently using device time.
+    const data = await this.#get("/api/v1/contract/ping", {}, { timeoutMs: 8000, maxAttempts: 1 });
     const value = Number(data);
     if (!Number.isFinite(value) || value <= 0) throw new Error("Invalid MEXC server time response.");
     return value;
