@@ -291,7 +291,7 @@ export function createLocalSqliteStore(sqliteConnection) {
         signal
       ), signal);
     },
-    // Persist each completed 25-contract batch inside the scan-wide open transaction.
+    // Persist each completed 50-contract batch inside the scan-wide open transaction.
     async persistCurrentBatch(items, timeframe = "Min15", signal) {
       throwIfAborted(signal);
       await initialize();
