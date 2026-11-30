@@ -216,10 +216,10 @@ export async function getLocalHistoricalCandles(store, mexc, symbol, currentOpen
   const cachedOpenTimes = new Set(cached.map((candle) => candle.open_time));
   const newCandles = merged.filter((candle) => !cachedOpenTimes.has(candle.open_time));
   if (signal?.aborted) throw new DOMException("Scan was stopped.", "AbortError");
-  if (newCandles.length > 0) await store.upsertCandles(newCandles, timeframe, signal);
-  if (signal?.aborted) throw new DOMException("Scan was stopped.", "AbortError");
 
-  return { candles: consecutiveHistory, cacheHit: !historyRequestMade };
+  // Newly downloaded history stays in the scan's RAM staging area until the
+  // entire selected scan succeeds and the Android lifecycle commits it.
+  return { candles: consecutiveHistory, newCandles, cacheHit: !historyRequestMade };
 }
 
 /**
@@ -285,6 +285,10 @@ export async function runLocalHarsiScan({ mexc, store, maxPrice, nowMs, eligible
   }
   const pending = [];
   const results = [];
+  const stagedHistoricalCandles = [];
+  const stagedCurrentItems = [];
+  const stagedRollingRows = [];
+  const stagedInvalidRollingSymbols = [];
   let persistQueue = Promise.resolve();
 
   function publishProgress(symbol) {
@@ -309,6 +313,8 @@ export async function runLocalHarsiScan({ mexc, store, maxPrice, nowMs, eligible
       try {
         const rollingFourHourRows = await store.persistCurrentBatch(batch, timeframe, signal);
         if (signal?.aborted) throw new DOMException("Scan was stopped.", "AbortError");
+        stagedCurrentItems.push(...batch);
+        if (Array.isArray(rollingFourHourRows)) stagedRollingRows.push(...rollingFourHourRows);
         updatedContracts += batch.length;
         for (const item of batch) {
           results.push({
@@ -363,6 +369,9 @@ export async function runLocalHarsiScan({ mexc, store, maxPrice, nowMs, eligible
       try {
         const history = await getLocalHistoricalCandles(store, mexc, contract.symbol, currentOpen, signal, timeframe, candleSeconds);
         throwIfAborted();
+        if (Array.isArray(history.newCandles) && history.newCandles.length) {
+          stagedHistoricalCandles.push(...history.newCandles);
+        }
         if (history.cacheHit) historyCacheHits += 1;
         else historyBackfills += 1;
 
@@ -445,7 +454,10 @@ export async function runLocalHarsiScan({ mexc, store, maxPrice, nowMs, eligible
         }
         throwIfAborted();
 
-        pending.push({ contract, current, previous, currentHarsi, currentVwap });
+        pending.push({
+          contract, current, previous, currentHarsi, currentVwap,
+          previousCandles: timeframe === "Min60" ? history.candles.slice(-7) : undefined
+        });
         if (pending.length >= PERSISTENCE_BATCH_SIZE) {
           const batch = pending.splice(0, PERSISTENCE_BATCH_SIZE);
           await queuePersistence(batch);
@@ -460,6 +472,7 @@ export async function runLocalHarsiScan({ mexc, store, maxPrice, nowMs, eligible
             && typeof store.invalidateRollingFourHour === "function") {
           try {
             await store.invalidateRollingFourHour(contract.symbol, signal);
+            stagedInvalidRollingSymbols.push(contract.symbol);
             log("rolling_4h_invalidated_incomplete_history", { symbol: contract.symbol });
           } catch (invalidationError) {
             log("rolling_4h_invalidation_failed", {
@@ -515,7 +528,15 @@ export async function runLocalHarsiScan({ mexc, store, maxPrice, nowMs, eligible
       : candleCloseTime,
     validCurrentCandles,
     completedAt: new Date().toISOString(),
-    results
+    results,
+    stagedData: {
+      timeframe,
+      serverNowIso: new Date(serverNowMs).toISOString(),
+      historicalCandles: stagedHistoricalCandles,
+      currentItems: stagedCurrentItems,
+      rollingRows: stagedRollingRows,
+      invalidRollingSymbols: stagedInvalidRollingSymbols
+    }
   };
   log("local_scan_completed", {
     timeframe,
