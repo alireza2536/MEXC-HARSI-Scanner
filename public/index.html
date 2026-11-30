@@ -917,11 +917,7 @@ button.addEventListener("click",async()=>{
       render(await bridge.refreshNow([...selectedTimeframes]));
       return;
     }
-    button.disabled=true;
-    const response=await fetch("/api/refresh",{method:"POST"});
-    const data=await response.json();
-    if(!response.ok) throw new Error(data.error||"شروع بروزرسانی ناموفق بود.");
-    render(data.job);
+    throw new Error("برای بروزرسانی، برنامه اندروید را اجرا کنید.");
   }catch(error){addDisplayError(toEnglishDigits(error.message));button.disabled=false;}finally{
     if(startedRefresh) refreshRequestPending=false;
     // Re-read the authoritative native/desktop status after every scan or cancel.
