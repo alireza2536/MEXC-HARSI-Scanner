@@ -189,7 +189,7 @@ async function startAndroidLocalAppOnce({ onStatus } = {}) {
           eligibleContracts,
           signal: controller.signal,
           timeframe,
-          workerCount: timeframes.length >= 3 ? 8 : 10,
+          workerCount: timeframes.length === 1 ? 50 : timeframes.length >= 3 ? 8 : 10,
           dailyVwapCache,
           onProgress: (progress) => {
             if (controller?.signal.aborted) return;
