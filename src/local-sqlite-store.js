@@ -147,13 +147,17 @@ export function createLocalSqliteStore(sqliteConnection) {
   if (!sqliteConnection || typeof sqliteConnection.execute !== "function"
       || typeof sqliteConnection.run !== "function"
       || typeof sqliteConnection.query !== "function"
-      || typeof sqliteConnection.executeSet !== "function") {
+      || typeof sqliteConnection.executeSet !== "function"
+      || typeof sqliteConnection.beginTransaction !== "function"
+      || typeof sqliteConnection.commitTransaction !== "function"
+      || typeof sqliteConnection.rollbackTransaction !== "function") {
     throw new TypeError("A Capacitor SQLite connection is required.");
   }
 
   let initialized = false;
   let initializationPromise = null;
   let writeQueue = Promise.resolve();
+  let scanTransactionActive = false;
 
   function throwIfAborted(signal) {
     if (signal?.aborted) throw new DOMException("Scan was stopped.", "AbortError");
@@ -213,12 +217,17 @@ export function createLocalSqliteStore(sqliteConnection) {
     for (let offset = 0; offset < rows.length; offset += batchSize) {
       throwIfAborted(signal);
       const batch = rows.slice(offset, offset + batchSize);
-      // One native bridge call per bounded batch; SQLite binds every value.
-      const operations = batch.map((row) => ({
-        statement,
-        values: valuesFor(row, columns)
-      }));
+      const operations = batch.map((row) => ({ statement, values: valuesFor(row, columns) }));
       if (operations.length) await sqliteConnection.executeSet(operations, true);
+    }
+  }
+
+  async function executeScanOperations(operations, signal) {
+    throwIfAborted(signal);
+    if (!scanTransactionActive) throw new Error("No active scan transaction.");
+    for (let offset = 0; offset < operations.length; offset += 500) {
+      throwIfAborted(signal);
+      await sqliteConnection.executeSet(operations.slice(offset, offset + 500), false);
     }
   }
 
@@ -227,6 +236,26 @@ export function createLocalSqliteStore(sqliteConnection) {
     databaseVersion: DATABASE_VERSION,
     async initialize() {
       await initialize();
+    },
+    async beginScanTransaction(signal) {
+      throwIfAborted(signal);
+      await initialize();
+      await serializeWrite(async () => {
+        throwIfAborted(signal);
+        if (scanTransactionActive) throw new Error("A scan transaction is already active.");
+        await sqliteConnection.beginTransaction();
+        scanTransactionActive = true;
+      }, signal);
+    },
+    async rollbackScanTransaction() {
+      await serializeWrite(async () => {
+        if (!scanTransactionActive) return;
+        try {
+          await sqliteConnection.rollbackTransaction();
+        } finally {
+          scanTransactionActive = false;
+        }
+      });
     },
     async getHistoricalCandles(symbol, beforeOpenTime, limit = HISTORY_CANDLES, timeframe = "Min15") {
       await initialize();
@@ -262,91 +291,87 @@ export function createLocalSqliteStore(sqliteConnection) {
         signal
       ), signal);
     },
-    // Prepare rolling 4-hour values only. No database writes occur during scanning.
+    // Persist each completed 25-contract batch inside the scan-wide open transaction.
     async persistCurrentBatch(items, timeframe = "Min15", signal) {
       throwIfAborted(signal);
       await initialize();
       const rollingRows = [];
-      if (timeframe !== "Min60") return rollingRows;
+      const operations = [];
+      const tables = tablesFor(timeframe);
+      const candleStatement = upsertStatement(tables.candles, CANDLE_COLUMNS);
+      const harsiStatement = upsertStatement(tables.harsi, HARSI_COLUMNS);
 
       for (const item of items) {
         throwIfAborted(signal);
-        let previousCandles = Array.isArray(item.previousCandles) ? item.previousCandles : null;
-        if (!previousCandles) {
-          const previousResult = await sqliteConnection.query(
-            `SELECT ${CANDLE_COLUMNS.join(", ")}
-             FROM mexc_futures_ohlcv_1h
-             WHERE symbol = ? AND open_time < ?
-             ORDER BY open_time DESC LIMIT 7`,
-            [item.current.symbol, item.current.open_time]
-          );
-          previousCandles = (previousResult.values || []).reverse();
+        for (const candle of item.historicalCandles || []) {
+          operations.push({ statement: candleStatement, values: valuesFor(candle, CANDLE_COLUMNS) });
         }
-        const aggregates = aggregateRollingFourHourCandles([...previousCandles, item.current]).map((candle) => ({
-          ...candle,
-          vwap_daily: item.currentVwap?.vwap_daily ?? null,
-          daily_candle_count: item.currentVwap?.daily_candle_count ?? 0
-        }));
-        rollingRows.push(...aggregates);
+        operations.push({ statement: candleStatement, values: valuesFor(item.current, CANDLE_COLUMNS) });
+        operations.push({ statement: harsiStatement, values: valuesFor(item.currentHarsi, HARSI_COLUMNS) });
+        operations.push({
+          statement: `INSERT INTO mexc_vwap_values
+            (symbol, timeframe, open_time, vwap_daily, daily_candle_count)
+            VALUES (?, ?, ?, ?, ?)
+            ON CONFLICT(symbol, timeframe, open_time) DO UPDATE SET
+              vwap_daily = excluded.vwap_daily,
+              daily_candle_count = excluded.daily_candle_count,
+              updated_at = CURRENT_TIMESTAMP`,
+          values: [item.current.symbol, timeframe, item.current.open_time,
+            item.currentVwap?.vwap_daily ?? null, item.currentVwap?.daily_candle_count ?? 0]
+        });
+
+        if (timeframe === "Min60") {
+          let previousCandles = Array.isArray(item.previousCandles) ? item.previousCandles : null;
+          if (!previousCandles) {
+            const previousResult = await sqliteConnection.query(
+              `SELECT ${CANDLE_COLUMNS.join(", ")}
+               FROM mexc_futures_ohlcv_1h
+               WHERE symbol = ? AND open_time < ?
+               ORDER BY open_time DESC LIMIT 7`,
+              [item.current.symbol, item.current.open_time]
+            );
+            previousCandles = (previousResult.values || []).reverse();
+          }
+          const aggregates = aggregateRollingFourHourCandles([...previousCandles, item.current]).map((candle) => ({
+            ...candle,
+            vwap_daily: item.currentVwap?.vwap_daily ?? null,
+            daily_candle_count: item.currentVwap?.daily_candle_count ?? 0
+          }));
+          rollingRows.push(...aggregates);
+          operations.push({
+            statement: "DELETE FROM mexc_futures_ohlcv_4h WHERE symbol = ?",
+            values: [item.current.symbol]
+          });
+          for (const row of aggregates) {
+            operations.push({
+              statement: `INSERT INTO mexc_futures_ohlcv_4h
+                (symbol, open_time, close_time, open_price, high_price, low_price,
+                 close_price, volume, amount, vwap_daily, daily_candle_count)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+              values: [row.symbol, row.open_time, row.close_time, row.open_price,
+                row.high_price, row.low_price, row.close_price, row.volume, row.amount,
+                row.vwap_daily, row.daily_candle_count]
+            });
+          }
+        }
+      }
+
+      if (operations.length) {
+        await serializeWrite(() => executeScanOperations(operations, signal), signal);
       }
       return rollingRows;
     },
-    async commitScan({ timeframes = [], refreshEntries = [] } = {}, signal) {
+    async commitScan({ timeframes = [], refreshEntries = [], serverNowIso = new Date().toISOString() } = {}, signal) {
       throwIfAborted(signal);
       await initialize();
+      if (!scanTransactionActive) throw new Error("No active scan transaction to commit.");
       const operations = [];
-      const touchedTimeframes = new Set();
+      const touchedTimeframes = new Set(timeframes);
 
-      for (const staged of timeframes) {
-        throwIfAborted(signal);
-        const timeframe = staged.timeframe;
+      for (const timeframe of touchedTimeframes) {
         const tables = tablesFor(timeframe);
-        touchedTimeframes.add(timeframe);
-        const candleStatement = upsertStatement(tables.candles, CANDLE_COLUMNS);
-        const harsiStatement = upsertStatement(tables.harsi, HARSI_COLUMNS);
-        for (const candle of staged.historicalCandles || []) {
-          operations.push({ statement: candleStatement, values: valuesFor(candle, CANDLE_COLUMNS) });
-        }
-        for (const item of staged.currentItems || []) {
-          operations.push({ statement: candleStatement, values: valuesFor(item.current, CANDLE_COLUMNS) });
-          operations.push({ statement: harsiStatement, values: valuesFor(item.currentHarsi, HARSI_COLUMNS) });
-          operations.push({
-            statement: `INSERT INTO mexc_vwap_values
-              (symbol, timeframe, open_time, vwap_daily, daily_candle_count)
-              VALUES (?, ?, ?, ?, ?)
-              ON CONFLICT(symbol, timeframe, open_time) DO UPDATE SET
-                vwap_daily = excluded.vwap_daily,
-                daily_candle_count = excluded.daily_candle_count,
-                updated_at = CURRENT_TIMESTAMP`,
-            values: [item.current.symbol, timeframe, item.current.open_time,
-              item.currentVwap?.vwap_daily ?? null, item.currentVwap?.daily_candle_count ?? 0]
-          });
-        }
-
-        const fourHourSymbols = new Set([
-          ...(staged.invalidRollingSymbols || []),
-          ...(staged.rollingRows || []).map((row) => row.symbol)
-        ]);
-        for (const symbol of fourHourSymbols) {
-          operations.push({ statement: "DELETE FROM mexc_futures_ohlcv_4h WHERE symbol = ?", values: [symbol] });
-        }
-        for (const row of staged.rollingRows || []) {
-          operations.push({
-            statement: `INSERT INTO mexc_futures_ohlcv_4h
-              (symbol, open_time, close_time, open_price, high_price, low_price,
-               close_price, volume, amount, vwap_daily, daily_candle_count)
-              VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-            values: [row.symbol, row.open_time, row.close_time, row.open_price,
-              row.high_price, row.low_price, row.close_price, row.volume, row.amount,
-              row.vwap_daily, row.daily_candle_count]
-          });
-        }
-
-        const cutoff = new Date(Date.parse(staged.serverNowIso) - RESULT_RETENTION_DAYS * 86400000).toISOString();
-        operations.push({
-          statement: `DELETE FROM ${tables.harsi} WHERE close_time < ?`,
-          values: [cutoff]
-        });
+        const cutoff = new Date(Date.parse(serverNowIso) - RESULT_RETENTION_DAYS * 86400000).toISOString();
+        operations.push({ statement: `DELETE FROM ${tables.harsi} WHERE close_time < ?`, values: [cutoff] });
         operations.push({
           statement: `DELETE FROM ${tables.candles}
             WHERE (symbol, open_time) NOT IN (
@@ -362,7 +387,7 @@ export function createLocalSqliteStore(sqliteConnection) {
 
       for (const { timeframe, candleCloseTime } of refreshEntries) {
         if (!touchedTimeframes.has(timeframe)) {
-          throw new Error(`Refresh timestamp supplied without staged scan data for ${timeframe}.`);
+          throw new Error(`Refresh timestamp supplied without scan data for ${timeframe}.`);
         }
         operations.push({
           statement: `INSERT INTO mexc_timeframe_refresh_state (timeframe, candle_open_time, updated_at)
@@ -374,10 +399,12 @@ export function createLocalSqliteStore(sqliteConnection) {
         });
       }
 
-      throwIfAborted(signal);
-      if (operations.length) {
-        await serializeWrite(() => sqliteConnection.executeSet(operations, true), signal);
-      }
+      await serializeWrite(async () => {
+        await executeScanOperations(operations, signal);
+        throwIfAborted(signal);
+        await sqliteConnection.commitTransaction();
+        scanTransactionActive = false;
+      }, signal);
       return { operationCount: operations.length, timeframes: [...touchedTimeframes] };
     },
     async invalidateRollingFourHour(symbol, signal) {
@@ -386,8 +413,14 @@ export function createLocalSqliteStore(sqliteConnection) {
         throw new TypeError("A symbol is required to invalidate rolling 4-hour candles.");
       }
       await initialize();
-      // Invalidation is staged by the scanner and applied only in commitScan.
-      throwIfAborted(signal);
+      await serializeWrite(async () => {
+        throwIfAborted(signal);
+        if (!scanTransactionActive) throw new Error("Rolling 4-hour invalidation requires an active scan transaction.");
+        await sqliteConnection.executeSet([{
+          statement: "DELETE FROM mexc_futures_ohlcv_4h WHERE symbol = ?",
+          values: [symbol]
+        }], false);
+      }, signal);
       return symbol;
     },
     async getLatestVwap4hResults(limit = 2000) {
