@@ -143,6 +143,11 @@ test("local scanner supports the 1-hour timeframe with hourly candle spacing", a
       assert.equal(timeframe, "Min60");
       return history;
     },
+    async getDailyVwap(requestedSymbol, utcDate) {
+      assert.equal(requestedSymbol, symbol);
+      assert.equal(utcDate, new Date(nowMs).toISOString().slice(0, 10));
+      return { vwap_daily: 100, daily_candle_count: 8 };
+    },
     async persistCurrentBatch(items, timeframe) {
       persistedTimeframe = timeframe;
       assert.equal(items.length, 1);
@@ -157,15 +162,8 @@ test("local scanner supports the 1-hour timeframe with hourly candle spacing", a
   const mexc = {
     async getServerTimeMs() { return nowMs; },
     async getEligibleUsdtContracts() { return [{ symbol, lastPrice: 2 }]; },
-    async getCandles(requestedSymbol, timeframe, start, end) {
-      assert.equal(requestedSymbol, symbol);
-      if (timeframe === "Min15") {
-        const utcDayStart = Math.floor(currentOpen / 86400) * 86400;
-        assert.equal(start, utcDayStart);
-        assert.equal(end, Math.floor((nowMs / 1000) / 900) * 900 - 900);
-        return [hourlyCandle(utcDayStart, 0)];
-      }
-      assert.fail("The forming 1-hour candle must not be requested.");
+    async getCandles() {
+      assert.fail("Min60 must read the stored daily VWAP instead of requesting 15m candles.");
     }
   };
 
@@ -370,6 +368,11 @@ test("5-minute scanner uses only the last fully closed candle for HARSI and resu
       assert.equal(timeframe, "Min5");
       return history5m;
     },
+    async getDailyVwap(requestedSymbol, utcDate) {
+      assert.equal(requestedSymbol, symbol);
+      assert.equal(utcDate, new Date(nowMs).toISOString().slice(0, 10));
+      return { vwap_daily: 123.45, daily_candle_count: 4 };
+    },
     async persistCurrentBatch(items, timeframe) {
       assert.equal(timeframe, "Min5");
       assert.equal(items.length, 1);
@@ -403,8 +406,8 @@ test("5-minute scanner uses only the last fully closed candle for HARSI and resu
   assert.equal(persisted.current.open_time, lastClosed.open_time);
   assert.equal(persisted.previous.open_time, previousClosed.open_time);
   assert.equal(persisted.currentHarsi.open_time, lastClosed.open_time);
-  assert.equal(persisted.currentVwap, null);
-  assert.equal(summary.results[0].vwapDaily, null);
+  assert.deepEqual(persisted.currentVwap, { vwap_daily: 123.45, daily_candle_count: 4 });
+  assert.equal(summary.results[0].vwapDaily, 123.45);
 });
 
 
