@@ -12,6 +12,7 @@ export async function getSharedDailyVwap({ mexc, symbol, serverNowMs, nowSeconds
   if (timeframe === "Min5") return { vwap_daily: null, daily_candle_count: 0 };
   const utcDayStart = new Date(serverNowMs);
   utcDayStart.setUTCHours(0, 0, 0, 0);
+  const utcDate = utcDayStart.toISOString().slice(0, 10);
   const dayStartSeconds = Math.floor(utcDayStart.getTime() / 1000);
   const effectiveNowSeconds = Number.isFinite(nowSeconds)
     ? nowSeconds
@@ -25,7 +26,7 @@ export async function getSharedDailyVwap({ mexc, symbol, serverNowMs, nowSeconds
     const request = (async () => {
       // Before 00:15 UTC, no 15m candle from the current UTC day is closed.
       if (lastClosed15mOpen < dayStartSeconds) {
-        return { vwap_daily: null, daily_candle_count: 0 };
+        return { utc_date: utcDate, vwap_daily: null, daily_candle_count: 0 };
       }
       const response = await mexc.getCandles(
         symbol,
@@ -41,7 +42,7 @@ export async function getSharedDailyVwap({ mexc, symbol, serverNowMs, nowSeconds
           && openTime >= dayStartSeconds * 1000
           && openTime <= lastClosed15mOpen * 1000;
       });
-      return calculateDailyVwap(closedCandles, serverNowMs);
+      return { utc_date: utcDate, ...calculateDailyVwap(closedCandles, serverNowMs) };
     })();
     cache.set(cacheKey, request);
     request.catch(() => {
@@ -326,7 +327,7 @@ export async function runLocalHarsiScan({ mexc, store, maxPrice, nowMs, eligible
               symbol: item.contract.symbol,
               candleClose: pair.length === 2 ? pair[1].close_price : null,
               previousCandleClose: pair.length === 2 ? pair[0].close_price : null,
-              vwapDaily: pair.length === 2 ? pair[1].vwap_daily : null,
+              vwapDaily: item.currentVwap?.vwap_daily ?? null,
               candleOpenTime: pair.length === 2 ? pair[1].open_time : item.current.open_time
             });
           }
@@ -377,10 +378,19 @@ export async function runLocalHarsiScan({ mexc, store, maxPrice, nowMs, eligible
         if (!currentHarsi) throw new Error("HARSI value is not ready for the last closed candle.");
 
         validCurrentCandles += 1;
-        currentVwap = timeframe === "Min5" ? null : await getSharedDailyVwap({
-          mexc, symbol: contract.symbol,
-          serverNowMs, nowSeconds, cache: dailyVwapCache, timeframe
-        });
+        const utcDate = new Date(serverNowMs).toISOString().slice(0, 10);
+        if (timeframe === "Min15") {
+          // Min15 is the sole producer of the shared daily VWAP value.
+          currentVwap = await getSharedDailyVwap({
+            mexc, symbol: contract.symbol,
+            serverNowMs, nowSeconds, cache: dailyVwapCache, timeframe
+          });
+        } else if (typeof store.getDailyVwap === "function") {
+          // Min5 and Min60 only read the value already saved by Min15.
+          currentVwap = await store.getDailyVwap(contract.symbol, utcDate);
+        } else {
+          currentVwap = { vwap_daily: null, daily_candle_count: 0 };
+        }
         throwIfAborted();
 
         pending.push({
