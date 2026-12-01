@@ -831,9 +831,26 @@ function render(job){
     // Historical summaries restore the result table, not a live progress count.
     scanErrors=summary.errors||[];
     scanErrorCounts=summary.errorCounts||{};
-    latestResults=Array.isArray(summary.results)?summary.results:[];
+    const summaryResults=Array.isArray(summary.results)?summary.results:[];
+    const currentByKey=new Map(latestResults.map(item=>[String(item.timeframe)+"|"+String(item.symbol).toUpperCase(),item]));
+    const summaryByKey=new Map(summaryResults.map(item=>[String(item.timeframe)+"|"+String(item.symbol).toUpperCase(),item]));
+    let summaryResultsChanged=currentByKey.size!==summaryByKey.size;
+    if(!summaryResultsChanged){
+      for(const [key,item] of summaryByKey){
+        const previous=currentByKey.get(key);
+        if(!previous
+          || Object.keys(item).length!==Object.keys(previous).length
+          || Object.keys(item).some(field=>item[field]!==previous[field])){
+          summaryResultsChanged=true;
+          break;
+        }
+      }
+    }
+    if(summaryResultsChanged){
+      latestResults=summaryResults;
+      renderRows();
+    }
     latestProgress=null;
-    renderRows();
   }
   const showUpdateStats=scanActive;
   document.querySelector(".progress-details").style.display=showUpdateStats?"flex":"none";
