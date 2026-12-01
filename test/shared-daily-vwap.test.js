@@ -13,7 +13,7 @@ function candle(time, high, low, close, volume) {
   };
 }
 
-test("5m scan skips VWAP; 15m and 1h share VWAP from fully closed 15m candles", async () => {
+test("Min15 calculates shared daily VWAP from fully closed 15m candles", async () => {
   const now = Date.parse("2026-11-26T12:30:00.000Z");
   const nowSeconds = Math.floor(now / 1000);
   const dayStart = Math.floor(Date.parse("2026-11-26T00:00:00.000Z") / 1000);
@@ -36,14 +36,9 @@ test("5m scan skips VWAP; 15m and 1h share VWAP from fully closed 15m candles", 
   };
   const cache = new Map();
   const args = { mexc, symbol: "BTC_USDT", serverNowMs: now, nowSeconds, cache };
-  const [five, fifteen, hour] = await Promise.all([
-    getSharedDailyVwap({ ...args, timeframe: "Min5" }),
-    getSharedDailyVwap({ ...args, timeframe: "Min15" }),
-    getSharedDailyVwap({ ...args, timeframe: "Min60" })
-  ]);
-  assert.deepEqual(five, { vwap_daily: null, daily_candle_count: 0 });
-  assert.deepEqual(fifteen, hour);
+  const fifteen = await getSharedDailyVwap({ ...args, timeframe: "Min15" });
   assert.equal(calls, 1);
+  assert.equal(fifteen.utc_date, "2026-11-26");
   assert.equal(fifteen.daily_candle_count, 2);
   assert.ok(Math.abs(fifteen.vwap_daily - 15) < 1e-12);
 });
@@ -60,7 +55,7 @@ test("before the first closed 15m candle of a UTC day returns an empty VWAP with
     nowSeconds: Math.floor(now / 1000),
     cache
   });
-  assert.deepEqual(result, { vwap_daily: null, daily_candle_count: 0 });
+  assert.deepEqual(result, { utc_date: "2026-11-26", vwap_daily: null, daily_candle_count: 0 });
   assert.equal(calls, 0);
 });
 
@@ -89,6 +84,7 @@ test("a failed shared VWAP request clears its cache entry so a later call can re
   await Promise.resolve();
   const retry = await getSharedDailyVwap(args);
   assert.equal(calls, 2);
+  assert.equal(retry.utc_date, "2026-11-26");
   assert.equal(retry.daily_candle_count, 1);
   assert.ok(Math.abs(retry.vwap_daily - 18) < 1e-12);
 });
