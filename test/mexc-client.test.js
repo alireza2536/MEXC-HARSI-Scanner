@@ -524,3 +524,35 @@ test("shared MEXC limiter exposes request, rate-limit, response-time and wait me
     globalThis.fetch = originalFetch;
   }
 });
+
+test("endpoint-specific request pacing enforces ticker and contract-detail limits", async () => {
+  const { createMexcRequestLimiter } = await import("../src/mexc-client.js");
+  const limiter = createMexcRequestLimiter();
+  const originalNow = Date.now;
+  let now = 1_900_000_000_000;
+  Date.now = () => now;
+  try {
+    await limiter(undefined, "/api/v1/contract/ticker");
+    await limiter(undefined, "/api/v1/contract/ticker");
+    const tickerMetrics = limiter.getMetrics();
+    assert.equal(tickerMetrics.currentGlobalSpacingMs >= 100, true);
+    assert.equal(limiter.getMetrics().requestAttempts, 0);
+    const firstDetailAt = now;
+    await limiter(undefined, "/api/v1/contract/detail");
+    const secondDetailPromise = limiter(undefined, "/api/v1/contract/detail");
+    assert.equal(Date.now(), firstDetailAt);
+    // The second detail request is deliberately delayed by its endpoint policy.
+    setTimeout(() => { now += 5000; }, 0);
+    await secondDetailPromise;
+    assert.equal(now - firstDetailAt, 5000);
+  } finally {
+    Date.now = originalNow;
+  }
+});
+
+test("adaptive request pacing never drops below 100ms", async () => {
+  const { createMexcRequestLimiter } = await import("../src/mexc-client.js");
+  const limiter = createMexcRequestLimiter();
+  const metrics = limiter.getMetrics();
+  assert.ok(metrics.currentGlobalSpacingMs >= 100);
+});
