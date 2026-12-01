@@ -488,3 +488,39 @@ test("IP-scoped MEXC rate limits pause and retry only once", async () => {
     globalThis.fetch = originalFetch;
   }
 });
+
+
+test("shared MEXC limiter exposes request, rate-limit, response-time and wait metrics", async () => {
+  const originalFetch = globalThis.fetch;
+  const originalSpacing = config.requestSpacingMs;
+  const originalCooldown = config.rateLimitCooldownMs;
+  let attempts = 0;
+  config.requestSpacingMs = 0;
+  config.rateLimitCooldownMs = 0;
+  globalThis.fetch = async () => {
+    attempts += 1;
+    if (attempts === 1) {
+      return new Response(JSON.stringify({ success: false, code: 429, message: "Too many requests" }), { status: 429 });
+    }
+    return new Response(JSON.stringify({ success: true, data: 1800000000000 }), { status: 200 });
+  };
+  try {
+    const { createMexcRequestLimiter } = await import("../src/mexc-client.js");
+    const limiter = createMexcRequestLimiter();
+    const client = new MexcClient({ requestLimiter: limiter });
+    assert.equal(await client.getServerTimeMs(), 1800000000000);
+    const metrics = limiter.getMetrics();
+    assert.equal(metrics.requestAttempts, 2);
+    assert.equal(metrics.successfulRequests, 1);
+    assert.equal(metrics.failedAttempts, 1);
+    assert.equal(metrics.rateLimitResponses, 1);
+    assert.ok(metrics.responseTimeTotalMs >= 0);
+    assert.equal(metrics.responseTimeAverageMs >= 0, true);
+    limiter.resetMetrics();
+    assert.equal(limiter.getMetrics().requestAttempts, 0);
+  } finally {
+    config.requestSpacingMs = originalSpacing;
+    config.rateLimitCooldownMs = originalCooldown;
+    globalThis.fetch = originalFetch;
+  }
+});
