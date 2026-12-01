@@ -221,7 +221,7 @@ export async function getLocalHistoricalCandles(store, mexc, symbol, currentOpen
  * Local scanner. The Android caller owns scan lifecycle and keeps a native
  * foreground service active for the duration of each user-started scan.
  */
-export async function runLocalHarsiScan({ mexc, store, maxPrice, nowMs, eligibleContracts: suppliedContracts, onProgress, signal, timeframe = "Min15", workerCount = 5, dailyVwapCache = new Map() } = {}) {
+export async function runLocalHarsiScan({ mexc, store, maxPrice, nowMs, eligibleContracts: suppliedContracts, onProgress, signal, timeframe = "Min15", workerCount = 5, minWorkerCount = 1, maxWorkerCount = 50, dailyVwapCache = new Map() } = {}) {
   if (!mexc || !store) throw new TypeError("MEXC client and local store are required.");
   if (!Number.isFinite(maxPrice) || maxPrice <= 0) {
     throw new TypeError("The current scanner maxPrice setting must be provided.");
@@ -441,7 +441,12 @@ export async function runLocalHarsiScan({ mexc, store, maxPrice, nowMs, eligible
     }
   }
 
-  const concurrency = Math.max(1, Math.min(50, Math.floor(Number(workerCount) || 1)));
+  const requestedMinWorkers = Math.max(1, Math.floor(Number(minWorkerCount) || 1));
+  const requestedMaxWorkers = Math.max(requestedMinWorkers, Math.min(50, Math.floor(Number(maxWorkerCount) || 50)));
+  const concurrency = Math.max(
+    requestedMinWorkers,
+    Math.min(requestedMaxWorkers, Math.floor(Number(workerCount) || requestedMinWorkers))
+  );
   await Promise.all(
     Array.from({ length: Math.min(concurrency, contracts.length) }, () => worker())
   );
