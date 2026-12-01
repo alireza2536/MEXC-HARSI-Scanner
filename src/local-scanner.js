@@ -8,7 +8,7 @@ import {
 } from "./candle-history-cache.js";
 import { aggregateRollingFourHourCandles, calculateDailyVwap } from "./vwap.js";
 
-export async function getSharedDailyVwap({ mexc, symbol, serverNowMs, nowSeconds, cache = new Map(), timeframe = "Min15" }) {
+export async function getSharedDailyVwap({ mexc, symbol, serverNowMs, nowSeconds, cache = new Map(), cachedCandles = null }) {
   const utcDayStart = new Date(serverNowMs);
   utcDayStart.setUTCHours(0, 0, 0, 0);
   const utcDate = utcDayStart.toISOString().slice(0, 10);
@@ -19,7 +19,7 @@ export async function getSharedDailyVwap({ mexc, symbol, serverNowMs, nowSeconds
   // MEXC timestamps 15m candles by their open time. At 12:30 UTC,
   // 12:15 is the latest fully closed candle; 12:30 is still forming.
   const lastClosed15mOpen = Math.floor(effectiveNowSeconds / 900) * 900 - 900;
-  const cacheKey = `${symbol}|${utcDayStart.toISOString().slice(0, 10)}`;
+  const cacheKey = `${symbol}|${utcDate}`;
 
   if (!cache.has(cacheKey)) {
     const request = (async () => {
@@ -27,6 +27,32 @@ export async function getSharedDailyVwap({ mexc, symbol, serverNowMs, nowSeconds
       if (lastClosed15mOpen < dayStartSeconds) {
         return { utc_date: utcDate, vwap_daily: null, daily_candle_count: 0 };
       }
+
+      // Reuse the already loaded 15m history only when every expected closed
+      // candle for the UTC day is present and valid. Otherwise fall back to
+      // the dedicated daily request so a gap can never silently skew VWAP.
+      const expectedCount = Math.floor((lastClosed15mOpen - dayStartSeconds) / 900) + 1;
+      const expectedTimes = new Set(
+        Array.from({ length: expectedCount }, (_, index) => (dayStartSeconds + index * 900) * 1000)
+      );
+      const dayCandles = Array.isArray(cachedCandles)
+        ? cachedCandles.filter((candle) => {
+            const openTime = Date.parse(candle?.open_time);
+            return Number.isFinite(openTime)
+              && openTime >= dayStartSeconds * 1000
+              && openTime <= lastClosed15mOpen * 1000;
+          })
+        : [];
+      const cachedTimes = new Set(dayCandles.map((candle) => Date.parse(candle.open_time)));
+      const completeCachedDay = dayCandles.length === expectedCount
+        && cachedTimes.size === expectedCount
+        && [...expectedTimes].every((timestamp) => cachedTimes.has(timestamp))
+        && dayCandles.every(hasValidCandleOhlc);
+
+      if (completeCachedDay) {
+        return { utc_date: utcDate, ...calculateDailyVwap(dayCandles, serverNowMs) };
+      }
+
       const response = await mexc.getCandles(
         symbol,
         "Min15",
@@ -413,7 +439,8 @@ export async function runLocalHarsiScan({ mexc, store, maxPrice, nowMs, eligible
           // Min15 is the sole producer of daily VWAP, using closed 15m candles.
           currentVwap = await getSharedDailyVwap({
             mexc, symbol: contract.symbol,
-            serverNowMs, nowSeconds, cache: dailyVwapCache
+            serverNowMs, nowSeconds, cache: dailyVwapCache,
+            cachedCandles: history.candles
           });
         } else {
           // Min5 and Min60 do not request, calculate, read, or use VWAP.
