@@ -239,6 +239,7 @@ export class MexcClient {
       let requestStage = "fetch";
       const attemptStartedAt = Date.now();
       let responseTimeRecorded = false;
+      let failureRecorded = false;
       this.waitForRequestSlot.recordAttempt?.();
       try {
         const response = await fetch(url, {
@@ -249,6 +250,8 @@ export class MexcClient {
         responseTimeRecorded = true;
         requestStage = "http_response";
         if (!response.ok) {
+          this.waitForRequestSlot.recordFailure?.();
+          failureRecorded = true;
           if (response.status === 429) this.waitForRequestSlot.recordRateLimit?.();
           if (![429, 500, 502, 503, 504].includes(response.status) || attempt === maxAttempts - 1) {
             throw new Error(`MEXC HTTP ${response.status} for ${path}`);
@@ -287,7 +290,11 @@ export class MexcClient {
             this.waitForRequestSlot.recordRateLimit?.();
             this.waitForRequestSlot.deferFor?.(config.rateLimitCooldownMs);
             const ipScopedLimit = /scope\s*:\s*IP/i.test(apiMessage);
-            if (attempt < maxAttempts - 1 && !(ipScopedLimit && attempt >= 1)) continue;
+            if (attempt < maxAttempts - 1 && !(ipScopedLimit && attempt >= 1)) {
+              this.waitForRequestSlot.recordFailure?.();
+              failureRecorded = true;
+              continue;
+            }
           }
           throw new Error(`MEXC API error for ${path}: ${apiMessage}`);
         }
@@ -300,7 +307,7 @@ export class MexcClient {
         if (!responseTimeRecorded) {
           this.waitForRequestSlot.recordResponseTime?.(Date.now() - attemptStartedAt);
         }
-        this.waitForRequestSlot.recordFailure?.();
+        if (!failureRecorded) this.waitForRequestSlot.recordFailure?.();
         if (requestStage === "response_json" && /Invalid JSON response/.test(String(error?.message || ""))) {
           // A malformed response is a failed attempt, but not a MEXC rate-limit event.
         }
