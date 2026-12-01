@@ -638,7 +638,10 @@ function getExportRows(filteredOnly){
         return range&&value!==null&&(range.min===null||value>=range.min)&&(range.max===null||value<=range.max);
       }))
     : all;
-  if(filteredOnly) results=results.filter(vwapConditionMatches);
+  if(filteredOnly){
+    results=results.filter(vwapConditionMatches);
+    if(coinSearchTerm) results=results.filter(item=>item.symbol.includes(coinSearchTerm));
+  }
   const direction=sortDirections[sortBy];
   return [...results].sort((a,b)=>{
     const av=a[sortBy],bv=b[sortBy];
