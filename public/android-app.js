@@ -163,6 +163,7 @@ async function startAndroidLocalAppOnce({ onStatus } = {}) {
 
     try {
       const requestLimiter = sharedMexcRequestLimiter;
+      const initialWorkerCount = 25;
       requestLimiter.resetMetrics?.();
       const scanPerformanceStartedAt = Date.now();
       const dailyVwapCache = new Map();
@@ -215,7 +216,7 @@ async function startAndroidLocalAppOnce({ onStatus } = {}) {
           eligibleContracts,
           signal: controller.signal,
           timeframe,
-          workerCount: timeframes.length === 1 ? 25 : timeframes.length >= 3 ? 8 : 10,
+          workerCount: initialWorkerCount,
           dailyVwapCache,
           onProgress: (progress) => {
             if (controller?.signal.aborted) return;
@@ -254,7 +255,7 @@ async function startAndroidLocalAppOnce({ onStatus } = {}) {
           console.info("[Harsi performance] timeframe completed", JSON.stringify({
             timeframe,
             durationMs: Date.now() - timeframeStartedAt,
-            workerCount: 25,
+            workerCount: initialWorkerCount,
             updatedContracts: value.updatedContracts,
             failedContracts: value.failedContracts,
             skippedContracts: value.skippedContracts,
