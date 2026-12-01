@@ -66,13 +66,13 @@ test("scan batches write directly inside one open SQLite transaction", async () 
   const sql = db.sets[0].set.map((operation) => operation.statement).join("\n");
   assert.match(sql, /mexc_futures_ohlcv_15m/);
   assert.match(sql, /mexc_harsi_results_15m/);
-  assert.match(sql, /mexc_vwap_values/);
+  assert.match(sql, /mexc_daily_vwap/);
   assert.equal(db.sets[0].set.length, 4);
   await store.rollbackScanTransaction();
   assert.deepEqual(db.events, ["begin", "rollback"]);
 });
 
-test("Min5 batches and finalization do not read, write, or clean VWAP records", async () => {
+test("Min5 batches do not write VWAP; finalization only applies shared daily retention", async () => {
   const db = fakeConnection();
   const store = createLocalSqliteStore(db);
   await store.initialize();
@@ -84,14 +84,15 @@ test("Min5 batches and finalization do not read, write, or clean VWAP records", 
   const batchSql = db.sets[0].set.map((operation) => operation.statement).join("\n");
   assert.match(batchSql, /mexc_futures_ohlcv_5m/);
   assert.match(batchSql, /mexc_harsi_results_5m/);
-  assert.doesNotMatch(batchSql, /mexc_vwap_values/);
+  assert.doesNotMatch(batchSql, /mexc_daily_vwap/);
   await store.commitScan({
     timeframes: ["Min5"],
     serverNowIso: "2026-11-24T00:01:00.000Z",
     refreshEntries: [{ timeframe: "Min5", candleCloseTime: current.close_time }]
   });
   const allSql = db.sets.flatMap((batch) => batch.set).map((operation) => operation.statement).join("\n");
-  assert.doesNotMatch(allSql, /mexc_vwap_values/);
+  assert.match(allSql, /DELETE FROM mexc_daily_vwap/);
+  assert.doesNotMatch(allSql, /INSERT INTO mexc_daily_vwap/);
   assert.deepEqual(db.events, ["begin", "commit"]);
 });
 
@@ -119,9 +120,8 @@ test("final cleanup and refresh metadata commit the scan transaction exactly onc
   const refreshSql = db.sets[4].set.map((operation) => operation.statement).join("\n");
   assert.match(harsiCleanupSql, /DELETE FROM mexc_harsi_results_15m/);
   assert.match(candleCleanupSql, /DELETE FROM mexc_futures_ohlcv_15m/);
-  assert.match(vwapCleanup[0].statement, /DELETE FROM mexc_vwap_values/);
-  assert.match(vwapCleanup[0].statement, /newer\.open_time > mexc_vwap_values\.open_time/);
-  assert.deepEqual(vwapCleanup[0].values, ["Min15"]);
+  assert.match(vwapCleanup[0].statement, /DELETE FROM mexc_daily_vwap WHERE utc_date < \?/);
+  assert.deepEqual(vwapCleanup[0].values, ["2026-11-17"]);
   assert.match(refreshSql, /mexc_timeframe_refresh_state/);
   assert.deepEqual(result.timeframes, ["Min15"]);
 });
@@ -198,9 +198,9 @@ test("real SQLite rolls back earlier 25-item batch writes when a later operation
   await connection.run(
     `INSERT INTO mexc_futures_ohlcv_4h
       (symbol, open_time, close_time, open_price, high_price, low_price,
-       close_price, volume, amount, vwap_daily, daily_candle_count)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-    ["BTC_USDT", "2026-11-23T20:00:00.000Z", "2026-11-24T00:00:00.000Z", 90, 95, 85, 92, 40, 3600, 91, 4]
+       close_price, volume, amount)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    ["BTC_USDT", "2026-11-23T20:00:00.000Z", "2026-11-24T00:00:00.000Z", 90, 95, 85, 92, 40, 3600]
   );
 
   const start = Date.parse("2026-11-25T00:00:00.000Z");
@@ -219,7 +219,7 @@ test("real SQLite rolls back earlier 25-item batch writes when a later operation
     BEFORE INSERT ON mexc_futures_ohlcv_4h
     BEGIN SELECT RAISE(ABORT, 'forced 4h insert failure'); END;`);
   // The trigger is installed on the same connection while the transaction is open.
-  // Force the next batch to fail after earlier candle/HARSI/VWAP statements have run.
+  // Force the next batch to fail after earlier candle/HARSI statements have run.
   await assert.rejects(
     store.persistCurrentBatch([{
       ...item,
@@ -235,7 +235,7 @@ test("real SQLite rolls back earlier 25-item batch writes when a later operation
   const count = async (table) => Number((await connection.query(`SELECT COUNT(*) AS count FROM ${table}`)).values[0].count);
   assert.equal(await count("mexc_futures_ohlcv_1h"), 1);
   assert.equal(await count("mexc_harsi_results_1h"), 0);
-  assert.equal(await count("mexc_vwap_values"), 0);
+  assert.equal(await count("mexc_daily_vwap"), 0);
   assert.equal(await count("mexc_futures_ohlcv_4h"), 1);
   assert.equal((await connection.query("SELECT symbol FROM mexc_futures_ohlcv_1h")).values[0].symbol, "BTC_USDT");
 });
