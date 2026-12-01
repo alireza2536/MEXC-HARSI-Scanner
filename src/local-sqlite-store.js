@@ -298,6 +298,18 @@ export function createLocalSqliteStore(sqliteConnection) {
       const candleStatement = upsertStatement(tables.candles, CANDLE_COLUMNS);
       const harsiStatement = upsertStatement(tables.harsi, HARSI_COLUMNS);
 
+      // Delete existing 4h rows once per completed batch, inside the scan transaction.
+      if (timeframe === "Min60") {
+        const symbols = [...new Set(items.map((item) => item.current?.symbol).filter(Boolean))];
+        if (symbols.length) {
+          operations.push({
+            statement: `DELETE FROM mexc_futures_ohlcv_4h
+              WHERE symbol IN (${symbols.map(() => "?").join(", ")})`,
+            values: symbols
+          });
+        }
+      }
+
       for (const item of items) {
         throwIfAborted(signal);
         for (const candle of item.historicalCandles || []) {
@@ -334,10 +346,6 @@ export function createLocalSqliteStore(sqliteConnection) {
           }
           const aggregates = aggregateRollingFourHourCandles([...previousCandles, item.current]);
           rollingRows.push(...aggregates);
-          operations.push({
-            statement: "DELETE FROM mexc_futures_ohlcv_4h WHERE symbol = ?",
-            values: [item.current.symbol]
-          });
           for (const row of aggregates) {
             operations.push({
               statement: `INSERT INTO mexc_futures_ohlcv_4h
