@@ -273,7 +273,7 @@ function refreshActiveRanges(){
     const to=toText===""?null:Number(toText);
     if((from!==null&&!Number.isFinite(from))||(to!==null&&!Number.isFinite(to))){
       filterMessage.textContent="مقادیر فیلتر باید عدد معتبر باشند.";
-      activeRanges=null;
+      // Preserve the last valid ranges while the user is entering an incomplete value.
       return false;
     }
     ranges[timeframe]=from!==null&&to!==null
@@ -478,8 +478,7 @@ for(const pair of Object.values(filterInputs)) for(const input of [pair.from,pai
   input.addEventListener("input",()=>{
     useEnglishDigits(input);
     input.style.textAlign="center";
-    if(filterTimeframes.size){
-      refreshActiveRanges();
+    if(filterTimeframes.size&&refreshActiveRanges()){
       renderRows();
     }
   });
