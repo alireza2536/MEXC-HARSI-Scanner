@@ -5,6 +5,7 @@ on:
     branches:
       - benchmark/worker-concurrency
       - benchmark/request-spacing-100ms
+      - test/refresh-button-timeframe
   workflow_dispatch:
 
 permissions:
@@ -23,8 +24,13 @@ jobs:
           node-version: "22"
       - name: Install dependencies
         run: npm install --no-audit --no-fund --ignore-scripts
+      - name: Install temporary DOM test dependency
+        run: npm install --no-save --package-lock=false jsdom
       - name: Run existing automated tests
         run: npm test
+      - name: Test real DOM clicks for Min60 then Min15 refresh
+        if: github.ref_name == 'test/refresh-button-timeframe'
+        run: node scripts/test-refresh-button-timeframes.js
       - name: Validate application build
         run: npm run build
       - name: Benchmark Min60 scan concurrency
