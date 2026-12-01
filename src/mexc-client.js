@@ -282,8 +282,8 @@ export class MexcClient {
     this.waitForRequestSlot = requestLimiter || createMexcRequestLimiter();
   }
 
-  async #waitForRequestSlot() {
-    await this.waitForRequestSlot(this.signal);
+  async #waitForRequestSlot(path) {
+    await this.waitForRequestSlot(this.signal, path);
   }
 
   async #get(path, params = {}, { timeoutMs: requestedTimeoutMs, maxAttempts = 4, validateData } = {}) {
