@@ -97,13 +97,12 @@ async function startAndroidLocalAppOnce({ onStatus } = {}) {
     const savedRows = (await Promise.all(["Min5", "Min15", "Min60"].map(async (timeframe) =>
       (await store.getLatestHarsiResults(2000, timeframe)).map((row) => ({ ...row, timeframe }))
     ))).flat();
-    const savedFourHourRows = (await store.getLatestVwap4hResults(2000)).map((row) => ({
+    const savedFourHourRows = (await store.getLatestFourHourResults(2000)).map((row) => ({
       symbol: row.symbol,
       timeframe: "Min240",
       candleClose: row.close_price === null || row.close_price === undefined ? null : Number(row.close_price),
       previousCandleClose: row.previous_close_price === null || row.previous_close_price === undefined
         ? null : Number(row.previous_close_price),
-      vwapDaily: row.vwap_daily === null || row.vwap_daily === undefined ? null : Number(row.vwap_daily),
       candleOpenTime: row.close_time
     }));
     if (savedRows.length || savedFourHourRows.length) {
