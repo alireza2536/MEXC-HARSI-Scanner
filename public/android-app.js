@@ -171,9 +171,20 @@ async function startAndroidLocalAppOnce({ onStatus } = {}) {
       // server time as close as possible to the candle-window calculations.
       currentProgress = { stage: "preparing", processed: 0, total: 0, remaining: 0, updated: 0, failed: 0, errors: [], errorCounts: {}, results: [] };
       publish();
+      const preparationStartedAt = Date.now();
+      console.info("[Harsi startup] requesting eligible contracts");
       const eligibleContracts = await sharedMexc.getEligibleUsdtContracts(config.maxPrice);
+      console.info("[Harsi startup] eligible contracts received", {
+        count: eligibleContracts.length,
+        elapsedMs: Date.now() - preparationStartedAt
+      });
       if (controller.signal.aborted) throw new DOMException("Scan was stopped.", "AbortError");
+      const serverTimeStartedAt = Date.now();
       const serverNowMs = await sharedMexc.getServerTimeMs();
+      console.info("[Harsi startup] server time received", {
+        elapsedMs: Date.now() - serverTimeStartedAt,
+        totalPreparationMs: Date.now() - preparationStartedAt
+      });
       if (controller.signal.aborted) throw new DOMException("Scan was stopped.", "AbortError");
       await store.beginScanTransaction(controller.signal);
       transactionOpen = true;
@@ -386,27 +397,38 @@ async function startAndroidLocalAppOnce({ onStatus } = {}) {
     publish();
     try {
       if (!selected.length) throw new Error("حداقل یک تایم‌فریم را انتخاب کنید.");
-      // Notification permission is optional: Android can still run a foreground
-      // service when notifications are denied. Never block the market scan on it.
-      try {
-        await BackgroundScan.requestNotificationPermission();
-      } catch (permissionError) {
-        console.warn("Harsi notification permission was not granted; continuing scan.", permissionError);
-      }
+      const startupStartedAt = Date.now();
+      // Start the foreground service immediately. Notification permission is
+      // optional on Android and must never hold up market-data preparation.
+      console.info("[Harsi startup] refresh requested", { timeframes: selected });
       if (cancelRequested) {
         activeJob = "paused";
         currentProgress = null;
         publish();
         return getStatus();
       }
+      console.info("[Harsi startup] starting foreground service");
       await BackgroundScan.start();
       serviceStarted = true;
+      console.info("[Harsi startup] foreground service started", {
+        elapsedMs: Date.now() - startupStartedAt
+      });
+
+      // Ask for notification permission independently; do not await the
+      // Android permission dialog before requesting market data.
+      void BackgroundScan.requestNotificationPermission().catch((permissionError) => {
+        console.warn("Harsi notification permission was not granted; scan continues.", permissionError);
+      });
+
       if (cancelRequested) {
         activeJob = "paused";
         currentProgress = null;
         publish();
         return getStatus();
       }
+      console.info("[Harsi startup] beginning market-data preparation", {
+        elapsedMs: Date.now() - startupStartedAt
+      });
       await runScan(selected);
       return getStatus();
     } catch (error) {
