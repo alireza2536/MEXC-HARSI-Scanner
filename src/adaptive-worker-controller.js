@@ -106,7 +106,7 @@ export function createAdaptiveWorkerController({
       stableWindows += 1;
       if (stableWindows >= stableWindowTarget && workerCount < maximum) {
         const previous = workerCount;
-        workerCount += 1;
+        workerCount = Math.min(maximum, workerCount + 2);
         stableWindows = 0;
         lastDecision = {
           changed: true,
