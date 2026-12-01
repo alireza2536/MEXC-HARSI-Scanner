@@ -332,17 +332,19 @@ export function createLocalSqliteStore(sqliteConnection) {
         }
         operations.push({ statement: candleStatement, values: valuesFor(item.current, CANDLE_COLUMNS) });
         operations.push({ statement: harsiStatement, values: valuesFor(item.currentHarsi, HARSI_COLUMNS) });
-        operations.push({
-          statement: `INSERT INTO mexc_vwap_values
-            (symbol, timeframe, open_time, vwap_daily, daily_candle_count)
-            VALUES (?, ?, ?, ?, ?)
-            ON CONFLICT(symbol, timeframe, open_time) DO UPDATE SET
-              vwap_daily = excluded.vwap_daily,
-              daily_candle_count = excluded.daily_candle_count,
-              updated_at = CURRENT_TIMESTAMP`,
-          values: [item.current.symbol, timeframe, item.current.open_time,
-            item.currentVwap?.vwap_daily ?? null, item.currentVwap?.daily_candle_count ?? 0]
-        });
+        if (timeframe !== "Min5") {
+          operations.push({
+            statement: `INSERT INTO mexc_vwap_values
+              (symbol, timeframe, open_time, vwap_daily, daily_candle_count)
+              VALUES (?, ?, ?, ?, ?)
+              ON CONFLICT(symbol, timeframe, open_time) DO UPDATE SET
+                vwap_daily = excluded.vwap_daily,
+                daily_candle_count = excluded.daily_candle_count,
+                updated_at = CURRENT_TIMESTAMP`,
+            values: [item.current.symbol, timeframe, item.current.open_time,
+              item.currentVwap?.vwap_daily ?? null, item.currentVwap?.daily_candle_count ?? 0]
+          });
+        }
 
         if (timeframe === "Min60") {
           let previousCandles = Array.isArray(item.previousCandles) ? item.previousCandles : null;
@@ -406,18 +408,20 @@ export function createLocalSqliteStore(sqliteConnection) {
           statement: candleRetentionStatement(tables.candles),
           values: []
         });
-        vwapCleanupOperations.push({
-          statement: `DELETE FROM mexc_vwap_values
-            WHERE timeframe = ?
-              AND EXISTS (
-                SELECT 1
-                FROM mexc_vwap_values AS newer
-                WHERE newer.symbol = mexc_vwap_values.symbol
-                  AND newer.timeframe = mexc_vwap_values.timeframe
-                  AND newer.open_time > mexc_vwap_values.open_time
-              )`,
-          values: [timeframe]
-        });
+        if (timeframe !== "Min5") {
+          vwapCleanupOperations.push({
+            statement: `DELETE FROM mexc_vwap_values
+              WHERE timeframe = ?
+                AND EXISTS (
+                  SELECT 1
+                  FROM mexc_vwap_values AS newer
+                  WHERE newer.symbol = mexc_vwap_values.symbol
+                    AND newer.timeframe = mexc_vwap_values.timeframe
+                    AND newer.open_time > mexc_vwap_values.open_time
+                )`,
+            values: [timeframe]
+          });
+        }
       }
 
       for (const { timeframe, candleCloseTime } of refreshEntries) {
