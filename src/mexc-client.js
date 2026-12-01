@@ -142,6 +142,18 @@ function parseCandlePayload(data, symbol, intervalSeconds) {
 export function createMexcRequestLimiter() {
   let nextRequestAt = 0;
   let cooldownUntil = 0;
+  const metrics = {
+    requestAttempts: 0,
+    successfulRequests: 0,
+    failedAttempts: 0,
+    rateLimitResponses: 0,
+    responseTimeTotalMs: 0,
+    responseTimeMaxMs: 0,
+    limiterWaitTotalMs: 0,
+    limiterWaitMaxMs: 0,
+    limiterWaitCount: 0,
+    cooldownEvents: 0
+  };
   const waitForRequestSlot = async function (signal) {
     while (true) {
       if (signal?.aborted) throw new DOMException("Scan was stopped.", "AbortError");
@@ -150,15 +162,42 @@ export function createMexcRequestLimiter() {
       const scheduledAt = Math.max(Date.now(), nextRequestAt, cooldownUntil);
       nextRequestAt = scheduledAt + Math.max(0, config.requestSpacingMs);
       const wait = scheduledAt - Date.now();
-      if (wait > 0) await sleep(wait, signal);
+      if (wait > 0) {
+        const waitStartedAt = Date.now();
+        await sleep(wait, signal);
+        const actualWaitMs = Math.max(0, Date.now() - waitStartedAt);
+        metrics.limiterWaitTotalMs += actualWaitMs;
+        metrics.limiterWaitMaxMs = Math.max(metrics.limiterWaitMaxMs, actualWaitMs);
+        metrics.limiterWaitCount += 1;
+      }
       if (signal?.aborted) throw new DOMException("Scan was stopped.", "AbortError");
       if (Date.now() >= cooldownUntil) return;
     }
   };
   waitForRequestSlot.deferFor = (milliseconds) => {
-    const until = Date.now() + Math.max(0, Number(milliseconds) || 0);
+    const duration = Math.max(0, Number(milliseconds) || 0);
+    const until = Date.now() + duration;
     cooldownUntil = Math.max(cooldownUntil, until);
     nextRequestAt = Math.max(nextRequestAt, cooldownUntil);
+    metrics.cooldownEvents += 1;
+  };
+  waitForRequestSlot.recordAttempt = () => { metrics.requestAttempts += 1; };
+  waitForRequestSlot.recordSuccess = () => { metrics.successfulRequests += 1; };
+  waitForRequestSlot.recordFailure = () => { metrics.failedAttempts += 1; };
+  waitForRequestSlot.recordRateLimit = () => { metrics.rateLimitResponses += 1; };
+  waitForRequestSlot.recordResponseTime = (milliseconds) => {
+    const elapsed = Math.max(0, Number(milliseconds) || 0);
+    metrics.responseTimeTotalMs += elapsed;
+    metrics.responseTimeMaxMs = Math.max(metrics.responseTimeMaxMs, elapsed);
+  };
+  waitForRequestSlot.getMetrics = () => ({
+    ...metrics,
+    responseTimeAverageMs: metrics.successfulRequests + metrics.failedAttempts > 0
+      ? Number((metrics.responseTimeTotalMs / (metrics.successfulRequests + metrics.failedAttempts)).toFixed(1))
+      : 0
+  });
+  waitForRequestSlot.resetMetrics = () => {
+    for (const key of Object.keys(metrics)) metrics[key] = 0;
   };
   return waitForRequestSlot;
 }
@@ -198,17 +237,23 @@ export class MexcClient {
         ? AbortSignal.any([this.signal, timeoutSignal])
         : timeoutSignal;
       let requestStage = "fetch";
+      const attemptStartedAt = Date.now();
+      let responseTimeRecorded = false;
+      this.waitForRequestSlot.recordAttempt?.();
       try {
         const response = await fetch(url, {
           headers: { accept: "application/json" },
           signal: requestSignal
         });
+        this.waitForRequestSlot.recordResponseTime?.(Date.now() - attemptStartedAt);
+        responseTimeRecorded = true;
         requestStage = "http_response";
         if (!response.ok) {
           if (![429, 500, 502, 503, 504].includes(response.status) || attempt === maxAttempts - 1) {
             throw new Error(`MEXC HTTP ${response.status} for ${path}`);
           }
           if (response.status === 429) {
+            this.waitForRequestSlot.recordRateLimit?.();
             // Honor Retry-After when supplied; otherwise use a conservative
             // shared cooldown to avoid repeatedly hitting an IP-scoped limit.
             const retryAfter = response.headers?.get?.("retry-after");
@@ -239,6 +284,7 @@ export class MexcClient {
             // MEXC can return an IP-scoped rate limit inside HTTP 200. Pause
             // every client and allow one cautious retry; repeated IP blocks
             // are surfaced instead of generating a long retry storm.
+            this.waitForRequestSlot.recordRateLimit?.();
             this.waitForRequestSlot.deferFor?.(config.rateLimitCooldownMs);
             const ipScopedLimit = /scope\s*:\s*IP/i.test(apiMessage);
             if (attempt < maxAttempts - 1 && !(ipScopedLimit && attempt >= 1)) continue;
@@ -248,8 +294,16 @@ export class MexcClient {
         const data = body?.data;
         requestStage = "response_validation";
         if (validateData) validateData(data);
+        this.waitForRequestSlot.recordSuccess?.();
         return data;
       } catch (error) {
+        if (!responseTimeRecorded) {
+          this.waitForRequestSlot.recordResponseTime?.(Date.now() - attemptStartedAt);
+        }
+        this.waitForRequestSlot.recordFailure?.();
+        if (requestStage === "response_json" && /Invalid JSON response/.test(String(error?.message || ""))) {
+          // A malformed response is a failed attempt, but not a MEXC rate-limit event.
+        }
         if (this.signal?.aborted) {
           throw new DOMException("Scan was stopped.", "AbortError");
         }
