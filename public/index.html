@@ -323,15 +323,6 @@ function closeUpToDate(){upToDateBackdrop.hidden=true;}
 document.getElementById("closeUpToDate").addEventListener("click",closeUpToDate);
 upToDateBackdrop.addEventListener("click",event=>{if(event.target===upToDateBackdrop)closeUpToDate();});
 document.addEventListener("keydown",event=>{if(event.key==="Escape")closeUpToDate();});
-function selectedTimeframesNeedRefresh(){
-  const alreadyUpdated=[...selectedTimeframes].find(isTimeframeUpToDate);
-  if(alreadyUpdated){
-    showUpToDate(alreadyUpdated);
-    return false;
-  }
-  return true;
-}
-
 function toggleTimeframe(value){
   // Timeframe selection is locked for the entire refresh lifecycle.
   // The dedicated "لغو بروزرسانی" button is the only cancellation control.
