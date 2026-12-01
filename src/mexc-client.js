@@ -324,7 +324,7 @@ export class MexcClient {
             // shared cooldown to avoid repeatedly hitting an IP-scoped limit.
             const retryAfter = response.headers?.get?.("retry-after");
             const parsedRetryAfterMs = retryAfter
-              ? (/^\\d+(?:\\.\\d+)?$/.test(retryAfter.trim())
+              ? (/^[0-9]+(?:[.][0-9]+)?$/.test(retryAfter.trim())
                 ? Number(retryAfter) * 1000
                 : Date.parse(retryAfter) - Date.now())
               : 0;
