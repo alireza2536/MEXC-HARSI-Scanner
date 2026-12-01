@@ -194,9 +194,16 @@ async function startAndroidLocalAppOnce({ onStatus } = {}) {
       };
       publish();
 
-      const outcomes = await Promise.allSettled(timeframes.map(async (timeframe) => {
-        if (controller.signal.aborted) throw new DOMException("Scan was stopped.", "AbortError");
-        return runLocalHarsiScan({
+      // Min15 must finish first when selected so its shared daily VWAP is
+      // committed in the open transaction before Min5/Min60 read it.
+      const scanOrder = [...timeframes].sort((a, b) =>
+        (a === "Min15" ? 0 : a === "Min5" ? 1 : 2) - (b === "Min15" ? 0 : b === "Min5" ? 1 : 2)
+      );
+      const outcomes = [];
+      for (const timeframe of scanOrder) {
+        try {
+          if (controller.signal.aborted) throw new DOMException("Scan was stopped.", "AbortError");
+          const value = await runLocalHarsiScan({
           mexc: sharedMexc,
           store,
           maxPrice: config.maxPrice,
@@ -237,9 +244,13 @@ async function startAndroidLocalAppOnce({ onStatus } = {}) {
               }).catch(() => {});
             }
           }
-        });
-      }));
-      // All selected timeframe workers have finished. Their completed batches are
+          });
+          outcomes.push({ status: "fulfilled", value });
+        } catch (reason) {
+          outcomes.push({ status: "rejected", reason });
+        }
+      }
+      // All selected timeframe scans have finished. Their completed batches are
       // already written inside the still-uncommitted SQLite transaction.
       currentProgress = currentProgress ? { ...currentProgress, stage: "finalizing", warning: null } : null;
       if (finalizationWatchdog) clearTimeout(finalizationWatchdog);
@@ -272,7 +283,7 @@ async function startAndroidLocalAppOnce({ onStatus } = {}) {
             && hasValidCurrentResult
             && typeof candleCloseTime === "string"
             && Number.isFinite(Date.parse(candleCloseTime))) {
-          completedRefreshTimes.push({ timeframe: timeframes[index], candleCloseTime });
+          completedRefreshTimes.push({ timeframe: scanOrder[index], candleCloseTime });
         }
       }
 
