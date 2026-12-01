@@ -4,6 +4,7 @@ import { CapacitorSQLite, SQLiteConnection } from "@capacitor-community/sqlite";
 import { config } from "../src/config.js";
 import { createMexcRequestLimiter, MexcClient } from "../src/mexc-client.js";
 import { runLocalHarsiScan } from "../src/local-scanner.js";
+import { createAdaptiveWorkerController } from "../src/adaptive-worker-controller.js";
 import { createLocalSqliteStore } from "../src/local-sqlite-store.js";
 
 const DATABASE_NAME = "harsi_local";
@@ -191,6 +192,14 @@ async function startAndroidLocalAppOnce({ onStatus } = {}) {
         totalPreparationMs: Date.now() - preparationStartedAt
       });
       if (controller.signal.aborted) throw new DOMException("Scan was stopped.", "AbortError");
+      // One adaptive controller is shared by every selected timeframe. Its
+      // baseline starts after preparation so only scan traffic affects tuning.
+      const adaptiveWorkerController = createAdaptiveWorkerController({
+        initialWorkerCount,
+        minWorkerCount,
+        maxWorkerCount,
+        initialMetrics: requestLimiter.getMetrics?.() || {}
+      });
       await store.beginScanTransaction(controller.signal);
       transactionOpen = true;
       currentProgress = {
@@ -218,9 +227,11 @@ async function startAndroidLocalAppOnce({ onStatus } = {}) {
           eligibleContracts,
           signal: controller.signal,
           timeframe,
-          workerCount: initialWorkerCount,
+          workerCount: adaptiveWorkerController.getWorkerCount(),
           minWorkerCount,
           maxWorkerCount,
+          workerController: adaptiveWorkerController,
+          getRequestMetrics: () => requestLimiter.getMetrics?.() || null,
           dailyVwapCache,
           onProgress: (progress) => {
             if (controller?.signal.aborted) return;
@@ -259,9 +270,9 @@ async function startAndroidLocalAppOnce({ onStatus } = {}) {
           console.info("[Harsi performance] timeframe completed", JSON.stringify({
             timeframe,
             durationMs: Date.now() - timeframeStartedAt,
-            workerCount: initialWorkerCount,
-          minWorkerCount,
-          maxWorkerCount,
+            workerCount: adaptiveWorkerController.getWorkerCount(),
+            minWorkerCount,
+            maxWorkerCount,
             updatedContracts: value.updatedContracts,
             failedContracts: value.failedContracts,
             skippedContracts: value.skippedContracts,
