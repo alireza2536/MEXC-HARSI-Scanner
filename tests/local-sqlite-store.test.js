@@ -72,19 +72,20 @@ test("scan batches write directly inside one open SQLite transaction", async () 
   assert.deepEqual(db.events, ["begin", "rollback"]);
 });
 
-test("Min5 batches do not write VWAP; finalization only applies shared daily retention", async () => {
+test("Min5 batches persist shared daily VWAP when supplied", async () => {
   const db = fakeConnection();
   const store = createLocalSqliteStore(db);
   await store.initialize();
   await store.beginScanTransaction();
   const current = candle("BTC_USDT", "2026-11-24T00:00:00.000Z");
   await store.persistCurrentBatch([{
-    current, currentHarsi: harsiRow(current), currentVwap: null
+    current, currentHarsi: harsiRow(current),
+    currentVwap: { utc_date: "2026-11-24", vwap_daily: 1.2, daily_candle_count: 20 }
   }], "Min5");
   const batchSql = db.sets[0].set.map((operation) => operation.statement).join("\n");
   assert.match(batchSql, /mexc_futures_ohlcv_5m/);
   assert.match(batchSql, /mexc_harsi_results_5m/);
-  assert.doesNotMatch(batchSql, /mexc_daily_vwap/);
+  assert.match(batchSql, /mexc_daily_vwap/);
   await store.commitScan({
     timeframes: ["Min5"],
     serverNowIso: "2026-11-24T00:01:00.000Z",
@@ -92,7 +93,7 @@ test("Min5 batches do not write VWAP; finalization only applies shared daily ret
   });
   const allSql = db.sets.flatMap((batch) => batch.set).map((operation) => operation.statement).join("\n");
   assert.match(allSql, /DELETE FROM mexc_daily_vwap/);
-  assert.doesNotMatch(allSql, /INSERT INTO mexc_daily_vwap/);
+  assert.match(allSql, /INSERT INTO mexc_daily_vwap/);
   assert.deepEqual(db.events, ["begin", "commit"]);
 });
 
