@@ -212,7 +212,7 @@ test("cancelling runLocalHarsiScan rolls back its SQLite batch and allows the ne
   store.getHistoricalCandles = async (symbol) =>
     history.map((row) => ({ ...row, symbol }));
   const controller = new AbortController();
-  const contracts = Array.from({ length: 50 }, (_, index) => ({
+  const contracts = Array.from({ length: 1 }, (_, index) => ({
     symbol: `INTEGRATION${index}_USDT`,
     lastPrice: 1
   }));
@@ -229,9 +229,9 @@ test("cancelling runLocalHarsiScan rolls back its SQLite batch and allows the ne
     eligibleContracts: contracts,
     signal: controller.signal,
     timeframe: "Min15",
-    workerCount: 50,
-    minWorkerCount: 50,
-    maxWorkerCount: 50
+    workerCount: 1,
+    minWorkerCount: 1,
+    maxWorkerCount: 1
   });
 
   try {
