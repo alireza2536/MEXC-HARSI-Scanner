@@ -40,6 +40,11 @@ jobs:
       - name: Generate Android project
         run: npx cap add android
 
+      - name: Set up Gradle cache
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          cache-read-only: false
+
       - name: Install native background scan service
         run: node scripts/prepare-android-background.js
 
@@ -98,7 +103,21 @@ jobs:
           ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
-        run: ./gradlew assembleRelease
+        run: |
+          set +e
+          for attempt in 1 2 3; do
+            echo "Gradle build attempt $attempt of 3"
+            ./gradlew --no-daemon --stacktrace assembleRelease
+            result=$?
+            if [ "$result" -eq 0 ]; then
+              exit 0
+            fi
+            if [ "$attempt" -lt 3 ]; then
+              echo "Build failed; retrying after $((attempt * 30)) seconds"
+              sleep $((attempt * 30))
+            fi
+          done
+          exit "$result"
 
       - name: Remove temporary signing key
         if: always()
