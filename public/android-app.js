@@ -136,7 +136,22 @@ async function startAndroidLocalAppOnce({ onStatus } = {}) {
     }
   }
 
+  let startupReady = false;
+
+  // Seed the exchange-clock anchor while saved rows are loading. Defer the
+  // status publish until the saved-result snapshot is ready to avoid an empty
+  // initial render.
+  const startupClockClient = new MexcClient({ requestLimiter: sharedMexcRequestLimiter });
+  void startupClockClient.getServerTimeMs().then((serverTime) => {
+    serverNowMs = serverTime;
+    serverTimeObservedAtMs = Date.now();
+    if (startupReady) publish();
+  }).catch((error) => {
+    console.warn("Unable to sync MEXC server time during startup; freshness checks remain fail-open.", error);
+  });
+
   await loadSavedRows();
+  startupReady = true;
 
   function getStatus() {
     return {
@@ -155,17 +170,6 @@ async function startAndroidLocalAppOnce({ onStatus } = {}) {
   function publish() {
     onStatus?.(getStatus());
   }
-
-  // Seed the exchange-clock anchor in the background. Do not delay app startup
-  // or saved-result rendering while the network request is in flight.
-  const startupClockClient = new MexcClient({ requestLimiter: sharedMexcRequestLimiter });
-  void startupClockClient.getServerTimeMs().then((serverTime) => {
-    serverNowMs = serverTime;
-    serverTimeObservedAtMs = Date.now();
-    publish();
-  }).catch((error) => {
-    console.warn("Unable to sync MEXC server time during startup; freshness checks remain fail-open.", error);
-  });
 
   async function runScan(timeframes) {
     if (running) return;
