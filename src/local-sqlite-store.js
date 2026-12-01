@@ -436,7 +436,7 @@ export function createLocalSqliteStore(sqliteConnection) {
     async getDailyVwap(symbol, utcDate) {
       await initialize();
       if (typeof symbol !== "string" || !symbol.trim()
-          || typeof utcDate !== "string" || !/^\\d{4}-\\d{2}-\\d{2}$/.test(utcDate)) {
+          || typeof utcDate !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(utcDate)) {
         throw new TypeError("A symbol and UTC date are required to read daily VWAP.");
       }
       const result = await sqliteConnection.query(
