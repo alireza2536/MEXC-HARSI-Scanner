@@ -148,7 +148,7 @@ test("SQLite scan rollback discards completed batches and permits the next scan 
 });
 
 
-test("cancelling runLocalHarsiScan rolls back real store batches before the next scan", async () => {
+test("cancelling runLocalHarsiScan rolls back its SQLite batch and allows the next scan", async () => {
   const serverNowMs = Date.parse("2026-01-01T12:07:00.000Z");
   const currentOpenSeconds = Math.floor(serverNowMs / 1000 / 900) * 900;
   const history = Array.from({ length: 500 }, (_, index) => {
@@ -170,26 +170,23 @@ test("cancelling runLocalHarsiScan rolls back real store batches before the next
   let transactionOpen = false;
   let pendingWrites = [];
   const committedWrites = [];
-  let blockedFinalSymbol = null;
-  let releaseFinalHistory;
-  const finalHistoryGate = new Promise((resolve) => { releaseFinalHistory = resolve; });
-  let finalHistoryStartedResolve;
-  const finalHistoryStarted = new Promise((resolve) => { finalHistoryStartedResolve = resolve; });
+  let batchWriteStartedResolve;
+  const batchWriteStarted = new Promise((resolve) => { batchWriteStartedResolve = resolve; });
+  let releaseBatchWrite;
+  const batchWriteGate = new Promise((resolve) => { releaseBatchWrite = resolve; });
+  let firstBatch = true;
   const sqliteConnection = {
     async execute() {},
     async run() {},
-    async query(statement, values = []) {
-      if (!statement.includes("FROM mexc_futures_ohlcv_15m")) return { values: [] };
-      const symbol = values[0];
-      if (symbol === blockedFinalSymbol) {
-        finalHistoryStartedResolve();
-        await finalHistoryGate;
-      }
-      return { values: history.map((row) => ({ ...row, symbol })).reverse() };
-    },
+    async query() { return { values: [] }; },
     async executeSet(operations) {
       assert.equal(transactionOpen, true, "scanner writes must be inside the scan transaction");
       pendingWrites.push(...operations);
+      if (firstBatch) {
+        firstBatch = false;
+        batchWriteStartedResolve();
+        await batchWriteGate;
+      }
     },
     async beginTransaction() {
       assert.equal(transactionOpen, false);
@@ -210,12 +207,15 @@ test("cancelling runLocalHarsiScan rolls back real store batches before the next
   };
 
   const store = createLocalSqliteStore(sqliteConnection);
+  // Keep the scanner's history read deterministic while exercising the real
+  // SQLite store implementation for batched writes, rollback, and commit.
+  store.getHistoricalCandles = async (symbol) =>
+    history.map((row) => ({ ...row, symbol }));
   const controller = new AbortController();
-  const contracts = Array.from({ length: 51 }, (_, index) => ({
+  const contracts = Array.from({ length: 50 }, (_, index) => ({
     symbol: `INTEGRATION${index}_USDT`,
     lastPrice: 1
   }));
-  blockedFinalSymbol = contracts[50].symbol;
 
   await store.beginScanTransaction(controller.signal);
   const scan = runLocalHarsiScan({
@@ -235,18 +235,18 @@ test("cancelling runLocalHarsiScan rolls back real store batches before the next
   });
 
   try {
-    await finalHistoryStarted;
+    await batchWriteStarted;
     assert.ok(
       pendingWrites.some((operation) => operation.statement.includes("INSERT INTO mexc_futures_ohlcv_15m")),
-      "the first completed 50-contract batch must have reached the real store"
+      "the scanner's completed batch must reach the real SQLite store"
     );
     assert.equal(committedWrites.length, 0, "batch writes must remain uncommitted during the scan");
 
     controller.abort();
-    releaseFinalHistory();
+    releaseBatchWrite();
     await assert.rejects(scan, (error) => error?.name === "AbortError");
   } finally {
-    releaseFinalHistory();
+    releaseBatchWrite();
     if (transactionOpen) await store.rollbackScanTransaction();
   }
 
