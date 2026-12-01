@@ -232,6 +232,8 @@ let scanActive=false;
 // snapshot cannot put the refresh button back into cancel mode.
 let terminalJobStatusSeen=false;
 let successfulRefreshTimes={};
+let serverTimeAnchorMs=null;
+let serverTimeAnchorObservedAtMs=null;
 const filterTimeframes=new Set();
 const vwapConditions={Min5:null,Min15:null,Min60:null,Min240:null};
 function vwapConditionMatches(item){
@@ -298,13 +300,19 @@ function getSuccessfulRefreshTimeMs(timeframe){
   const timestamp=typeof value==="number"?value:Date.parse(value);
   return Number.isFinite(timestamp)?timestamp:null;
 }
+function getCurrentServerTimeMs(){
+  if(!Number.isFinite(serverTimeAnchorMs)||!Number.isFinite(serverTimeAnchorObservedAtMs))return null;
+  const elapsedMs=Date.now()-serverTimeAnchorObservedAtMs;
+  if(!Number.isFinite(elapsedMs)||elapsedMs<0)return null;
+  return serverTimeAnchorMs+elapsedMs;
+}
 function isTimeframeUpToDate(timeframe){
   const interval=timeframeIntervalsMs[timeframe];
   const refreshedAt=getSuccessfulRefreshTimeMs(timeframe);
-  if(!interval||refreshedAt===null)return false;
-  // The successful refresh timestamp shown in this timeframe's table header
-  // is the sole source of truth for deciding whether another refresh is due.
-  const currentBucket=Math.floor(Date.now()/interval);
+  const serverNowMs=getCurrentServerTimeMs();
+  if(!interval||refreshedAt===null||serverNowMs===null)return false;
+  // Compare the saved candle close against an estimate anchored to MEXC server time.
+  const currentBucket=Math.floor(serverNowMs/interval);
   const refreshedBucket=Math.floor(refreshedAt/interval);
   return refreshedBucket>=currentBucket;
 }
@@ -766,6 +774,13 @@ function render(job){
   const summary=job.summary;
   scanActive=["starting","running","cancelling"].includes(job.status);
   if(job.timeframeRefreshTimes) successfulRefreshTimes={...job.timeframeRefreshTimes};
+  if(Number.isFinite(job.serverNowMs)
+      && Number.isFinite(job.serverTimeObservedAtMs)
+      && (serverTimeAnchorObservedAtMs===null
+        || job.serverTimeObservedAtMs>=serverTimeAnchorObservedAtMs)){
+    serverTimeAnchorMs=job.serverNowMs;
+    serverTimeAnchorObservedAtMs=job.serverTimeObservedAtMs;
+  }
   // A successfully refreshed timeframe is no longer left selected. The user
   // must select it again, at which point the freshness guard shows the notice.
   if(!scanActive){
