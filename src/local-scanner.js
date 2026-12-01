@@ -318,6 +318,22 @@ export async function runLocalHarsiScan({ mexc, store, maxPrice, nowMs, eligible
       try {
         const rollingFourHourRows = await store.persistCurrentBatch(batch, timeframe, signal);
         if (signal?.aborted) throw new DOMException("Scan was stopped.", "AbortError");
+        // Group and sort rolling 4h rows once per persisted batch instead of
+        // filtering and sorting the full array separately for every symbol.
+        const fourHourRowsBySymbol = new Map();
+        if (timeframe === "Min60" && Array.isArray(rollingFourHourRows)) {
+          for (const row of rollingFourHourRows) {
+            let rows = fourHourRowsBySymbol.get(row.symbol);
+            if (!rows) {
+              rows = [];
+              fourHourRowsBySymbol.set(row.symbol, rows);
+            }
+            rows.push(row);
+          }
+          for (const rows of fourHourRowsBySymbol.values()) {
+            rows.sort((a, b) => Date.parse(a.open_time) - Date.parse(b.open_time));
+          }
+        }
         updatedContracts += batch.length;
         for (const item of batch) {
           results.push({
@@ -333,9 +349,7 @@ export async function runLocalHarsiScan({ mexc, store, maxPrice, nowMs, eligible
             candleOpenTime: item.current.open_time
           });
           if (timeframe === "Min60" && Array.isArray(rollingFourHourRows)) {
-            const pair = rollingFourHourRows
-              .filter((row) => row.symbol === item.contract.symbol)
-              .sort((a, b) => Date.parse(a.open_time) - Date.parse(b.open_time));
+            const pair = fourHourRowsBySymbol.get(item.contract.symbol) || [];
             results.push({
               timeframe: "Min240",
               symbol: item.contract.symbol,
