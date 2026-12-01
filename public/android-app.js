@@ -81,6 +81,8 @@ async function startAndroidLocalAppOnce({ onStatus } = {}) {
   let lastError = null;
   let activeJob = "idle";
   let completedAt = null;
+  let serverNowMs = null;
+  let serverTimeObservedAtMs = null;
   // Keep the latest live progress in the authoritative status snapshot. Without
   // this, the 3-second UI poll replaces fresh progress with the previous summary.
   let currentProgress = null;
@@ -144,7 +146,9 @@ async function startAndroidLocalAppOnce({ onStatus } = {}) {
       error: lastError,
       summary: lastSummary,
       progress: currentProgress,
-      timeframeRefreshTimes: { ...timeframeRefreshTimes }
+      timeframeRefreshTimes: { ...timeframeRefreshTimes },
+      serverNowMs,
+      serverTimeObservedAtMs
     };
   }
 
@@ -186,7 +190,8 @@ async function startAndroidLocalAppOnce({ onStatus } = {}) {
       });
       if (controller.signal.aborted) throw new DOMException("Scan was stopped.", "AbortError");
       const serverTimeStartedAt = Date.now();
-      const serverNowMs = await sharedMexc.getServerTimeMs();
+      serverNowMs = await sharedMexc.getServerTimeMs();
+      serverTimeObservedAtMs = Date.now();
       console.info("[Harsi startup] server time received", {
         elapsedMs: Date.now() - serverTimeStartedAt,
         totalPreparationMs: Date.now() - preparationStartedAt
