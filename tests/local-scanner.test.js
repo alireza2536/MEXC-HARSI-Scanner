@@ -368,10 +368,8 @@ test("5-minute scanner uses only the last fully closed candle for HARSI and resu
       assert.equal(timeframe, "Min5");
       return history5m;
     },
-    async getDailyVwap(requestedSymbol, utcDate) {
-      assert.equal(requestedSymbol, symbol);
-      assert.equal(utcDate, new Date(nowMs).toISOString().slice(0, 10));
-      return { vwap_daily: 123.45, daily_candle_count: 4 };
+    async getDailyVwap() {
+      assert.fail("A 5-minute scan must calculate shared VWAP instead of reading stale storage.");
     },
     async persistCurrentBatch(items, timeframe) {
       assert.equal(timeframe, "Min5");
@@ -384,9 +382,18 @@ test("5-minute scanner uses only the last fully closed candle for HARSI and resu
   const mexc = {
     async getServerTimeMs() { return nowMs; },
     async getEligibleUsdtContracts() { return [{ symbol, lastPrice: 2 }]; },
-    async getCandles(requestedSymbol, timeframe) {
+    async getCandles(requestedSymbol, timeframe, startSeconds, endSeconds) {
       requestedTimeframes.push({ requestedSymbol, timeframe });
-      assert.fail("A 5-minute scan must not request candles for VWAP.");
+      assert.equal(requestedSymbol, symbol);
+      assert.equal(timeframe, "Min15");
+      const dayStart = Math.floor(nowMs / 86400000) * 86400;
+      assert.equal(startSeconds, dayStart);
+      assert.ok(endSeconds >= startSeconds);
+      return [{
+        symbol, open_time: new Date(dayStart * 1000).toISOString(),
+        high_price: 124.45, low_price: 122.45, close_price: 123.45,
+        volume: 10, amount: 1234.5
+      }];
     }
   };
 
@@ -395,7 +402,7 @@ test("5-minute scanner uses only the last fully closed candle for HARSI and resu
   });
   const lastClosed = history5m.at(-1);
   const previousClosed = history5m.at(-2);
-  assert.deepEqual(requestedTimeframes, []);
+  assert.deepEqual(requestedTimeframes, [{ requestedSymbol: symbol, timeframe: "Min15" }]);
   assert.equal(summary.updatedContracts, 1);
   assert.equal(summary.failedContracts, 0);
   assert.equal(summary.historyCacheHits, 1);
@@ -406,7 +413,9 @@ test("5-minute scanner uses only the last fully closed candle for HARSI and resu
   assert.equal(persisted.current.open_time, lastClosed.open_time);
   assert.equal(persisted.previous.open_time, previousClosed.open_time);
   assert.equal(persisted.currentHarsi.open_time, lastClosed.open_time);
-  assert.deepEqual(persisted.currentVwap, { vwap_daily: 123.45, daily_candle_count: 4 });
+  assert.equal(persisted.currentVwap.vwap_daily, 123.45);
+  assert.equal(persisted.currentVwap.daily_candle_count, 1);
+  assert.equal(persisted.currentVwap.utc_date, new Date(nowMs).toISOString().slice(0, 10));
   assert.equal(summary.results[0].vwapDaily, 123.45);
 });
 
