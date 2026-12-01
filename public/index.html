@@ -807,9 +807,22 @@ function render(job){
     scanErrorCounts=job.progress.errorCounts||{};
     if(Array.isArray(job.progress.results)){
       const merged=new Map(latestResults.map(item=>[String(item.timeframe)+"|"+String(item.symbol).toUpperCase(),item]));
-      for(const item of job.progress.results) merged.set(String(item.timeframe)+"|"+String(item.symbol).toUpperCase(),item);
-      latestResults=[...merged.values()];
-      renderRows();
+      let resultsChanged=false;
+      for(const item of job.progress.results){
+        const key=String(item.timeframe)+"|"+String(item.symbol).toUpperCase();
+        const previous=merged.get(key);
+        const changed=!previous
+          || Object.keys(item).length!==Object.keys(previous).length
+          || Object.keys(item).some(field=>item[field]!==previous[field]);
+        if(changed){
+          merged.set(key,item);
+          resultsChanged=true;
+        }
+      }
+      if(resultsChanged){
+        latestResults=[...merged.values()];
+        renderRows();
+      }
     }
   }else if(summary){
     // Historical summaries restore the result table, not a live progress count.
