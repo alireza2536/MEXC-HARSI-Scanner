@@ -227,7 +227,6 @@ const timeframe5m=document.getElementById("timeframe5m");
 const timeframe15m=document.getElementById("timeframe15m");
 const timeframe1h=document.getElementById("timeframe1h");
 const selectedTimeframes=new Set();
-let refreshRequestPending=false;
 let scanActive=false;
 // Ignore late status events from a finished scan so an older "running"
 // snapshot cannot put the refresh button back into cancel mode.
@@ -880,7 +879,6 @@ button.addEventListener("click",async()=>{
       }
       if(selectedTimeframes.size===0) throw new Error("حداقل یک تایم‌فریم را انتخاب کنید.");
       button.disabled=true;
-      refreshRequestPending=true;
       startedRefresh=true;
       render(await bridge.refreshNow([...selectedTimeframes]));
       return;
@@ -893,14 +891,12 @@ button.addEventListener("click",async()=>{
       }
       if(selectedTimeframes.size===0) throw new Error("حداقل یک تایم‌فریم را انتخاب کنید.");
       button.disabled=true;
-      refreshRequestPending=true;
       startedRefresh=true;
       render(await bridge.refreshNow([...selectedTimeframes]));
       return;
     }
     throw new Error("برای بروزرسانی، برنامه اندروید را اجرا کنید.");
   }catch(error){addDisplayError(toEnglishDigits(error.message));button.disabled=false;}finally{
-    if(startedRefresh) refreshRequestPending=false;
     // Re-read the authoritative native/desktop status after every scan or cancel.
     // This prevents a missed final status event from leaving the button in cancel mode.
     button.disabled=false;
