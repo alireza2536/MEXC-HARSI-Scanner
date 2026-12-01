@@ -179,13 +179,6 @@ export function createLocalSqliteStore(sqliteConnection) {
       initializationPromise = (async () => {
         await sqliteConnection.query("PRAGMA foreign_keys = ON;");
         for (const statement of SCHEMA) await sqliteConnection.execute(statement);
-        // Remove obsolete 1-minute data after the replacement 5-minute tables exist.
-        const legacyMinuteColumns = await sqliteConnection.query("PRAGMA table_info(mexc_futures_ohlcv_1m);");
-        if ((legacyMinuteColumns.values || []).length) {
-          await sqliteConnection.execute("DROP TABLE IF EXISTS mexc_harsi_results_1m;");
-          await sqliteConnection.execute("DROP TABLE IF EXISTS mexc_futures_ohlcv_1m;");
-          await sqliteConnection.execute("DELETE FROM mexc_vwap_values WHERE timeframe = 'Min1';");
-        }
         // Rebuild legacy VWAP storage once, dropping rolling VWAP values while preserving daily history.
         const vwapColumns = await sqliteConnection.query("PRAGMA table_info(mexc_vwap_values);");
         if ((vwapColumns.values || []).some((column) => column.name === "vwap_rolling")) {
