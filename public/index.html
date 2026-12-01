@@ -806,7 +806,7 @@ function render(job){
   let scanErrors=[],scanErrorCounts={};
   const preparing=(job.status==="running"||starting) && (!job.progress || job.progress.stage==="preparing"||queued);
   progressTrack.classList.toggle("is-indeterminate",preparing);
-  if(job.progress){
+  if(scanActive&&job.progress){
     latestProgress=job.progress;
     processed=Number(job.progress.processed)||0;
     total=Number(job.progress.total)||0;
@@ -821,24 +821,20 @@ function render(job){
       renderRows();
     }
   }else if(summary){
-    processed=Number(summary.processedContracts);
-    if(!Number.isFinite(processed)) processed=(Number(summary.updatedContracts)||0)+(Number(summary.failedContracts)||0)+(Number(summary.skippedContracts)||0);
-    total=Number(summary.eligibleContracts)||0;
-    failed=Number(summary.failedContracts)||0;
-    skipped=Number(summary.skippedContracts)||0;
+    // Historical summaries restore the result table, not a live progress count.
     scanErrors=summary.errors||[];
     scanErrorCounts=summary.errorCounts||{};
     latestResults=Array.isArray(summary.results)?summary.results:[];
     latestProgress=null;
     renderRows();
   }
-  const showUpdateStats=job.status==="running"||starting||processed>0||total>0||failed>0||skipped>0;
+  const showUpdateStats=scanActive;
   document.querySelector(".progress-details").style.display=showUpdateStats?"flex":"none";
   message.textContent=job.progress?.warning|| (cancelling?"در حال توقف کامل پردازش...":queued?"در حال آماده‌سازی تایم‌فریم بعدی...":preparing?"دریافت اطلاعات بازار از MEXC...":job.progress?.stage==="finalizing"?"در حال ذخیره نتایج نهایی...":"پردازش: "+Number(processed).toLocaleString("en-US")+" از "+Number(total).toLocaleString("en-US"));
   errorCount.textContent="خطا: "+Number(failed).toLocaleString("en-US");
   renderNewCoins(scanErrors);
   renderScanErrors([...scanErrors,...localDisplayErrors],{...scanErrorCounts,...(localDisplayErrors.length?{other:(Number(scanErrorCounts?.other)||0)+localDisplayErrors.length}:{})});
-  const percent=total>0?Math.max(0,Math.min(100,processed/total*100)):0;
+  const percent=scanActive&&total>0?Math.max(0,Math.min(100,processed/total*100)):0;
   progressFill.style.width=percent+"%";
   progressTrack.setAttribute("aria-valuenow",String(Math.round(percent)));
   if(job.error)addDisplayError(toEnglishDigits(job.error));
