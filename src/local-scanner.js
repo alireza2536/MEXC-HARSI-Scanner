@@ -458,7 +458,7 @@ export async function runLocalHarsiScan({ mexc, store, maxPrice, nowMs, eligible
     historyCacheHits,
     historyBackfills,
     candleOpenTime: new Date((currentOpen - candleSeconds) * 1000).toISOString(),
-    candleCloseTime,
+    candleCloseTime: new Date(currentOpen * 1000).toISOString(),
     validCurrentCandles,
     completedAt: new Date().toISOString(),
     results,
