@@ -88,12 +88,14 @@ test("final cleanup and refresh metadata commit the scan transaction exactly onc
   });
 
   assert.deepEqual(db.events, ["begin", "commit"]);
-  assert.equal(db.sets.length, 2);
+  assert.equal(db.sets.length, 4, "initial batch plus three separately timed finalization stages");
   assert.ok(db.sets.every((batch) => batch.transaction === false));
-  const finalSql = db.sets[1].set.map((operation) => operation.statement).join("\n");
-  assert.match(finalSql, /DELETE FROM mexc_harsi_results_15m/);
-  assert.match(finalSql, /DELETE FROM mexc_futures_ohlcv_15m/);
-  assert.match(finalSql, /mexc_timeframe_refresh_state/);
+  const harsiCleanupSql = db.sets[1].set.map((operation) => operation.statement).join("\n");
+  const candleCleanupSql = db.sets[2].set.map((operation) => operation.statement).join("\n");
+  const refreshSql = db.sets[3].set.map((operation) => operation.statement).join("\n");
+  assert.match(harsiCleanupSql, /DELETE FROM mexc_harsi_results_15m/);
+  assert.match(candleCleanupSql, /DELETE FROM mexc_futures_ohlcv_15m/);
+  assert.match(refreshSql, /mexc_timeframe_refresh_state/);
   assert.deepEqual(result.timeframes, ["Min15"]);
 });
 
