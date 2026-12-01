@@ -5,6 +5,7 @@ on:
     branches:
       - benchmark/worker-concurrency
       - benchmark/request-spacing-100ms
+      - test/timeframe-sequence
   workflow_dispatch:
 
 permissions:
@@ -27,5 +28,8 @@ jobs:
         run: npm test
       - name: Validate application build
         run: npm run build
+      - name: Test sequential Min60 then Min15 scan
+        if: github.ref_name == 'test/timeframe-sequence'
+        run: node scripts/test-timeframe-sequence.js
       - name: Benchmark Min60 scan concurrency
         run: npm run benchmark:scan
