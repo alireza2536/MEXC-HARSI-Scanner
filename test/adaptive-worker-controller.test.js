@@ -55,7 +55,7 @@ test("the strongest pressure signal is applied once per metrics window", () => {
   assert.equal(controller.getWorkerCount(), 21);
 });
 
-test("three consecutive stable windows increase workers one at a time", () => {
+test("three consecutive stable windows increase workers by two", () => {
   const controller = createAdaptiveWorkerController();
   let result;
   for (let window = 1; window <= 3; window += 1) {
@@ -66,7 +66,7 @@ test("three consecutive stable windows increase workers one at a time", () => {
     }));
   }
   assert.equal(result.reason, "stable_window_increase");
-  assert.equal(controller.getWorkerCount(), 25);
+  assert.equal(controller.getWorkerCount(), 26);
 });
 
 test("worker count never falls below 15 or rises above 30", () => {
