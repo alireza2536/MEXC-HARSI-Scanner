@@ -72,7 +72,7 @@ test("scan batches write directly inside one open SQLite transaction", async () 
   assert.deepEqual(db.events, ["begin", "rollback"]);
 });
 
-test("Min5 batches persist shared daily VWAP when supplied", async () => {
+test("Min5 batches never persist daily VWAP even if one is supplied", async () => {
   const db = fakeConnection();
   const store = createLocalSqliteStore(db);
   await store.initialize();
@@ -85,7 +85,7 @@ test("Min5 batches persist shared daily VWAP when supplied", async () => {
   const batchSql = db.sets[0].set.map((operation) => operation.statement).join("\n");
   assert.match(batchSql, /mexc_futures_ohlcv_5m/);
   assert.match(batchSql, /mexc_harsi_results_5m/);
-  assert.match(batchSql, /mexc_daily_vwap/);
+  assert.doesNotMatch(batchSql, /mexc_daily_vwap/);
   await store.commitScan({
     timeframes: ["Min5"],
     serverNowIso: "2026-11-24T00:01:00.000Z",
@@ -93,7 +93,7 @@ test("Min5 batches persist shared daily VWAP when supplied", async () => {
   });
   const allSql = db.sets.flatMap((batch) => batch.set).map((operation) => operation.statement).join("\n");
   assert.match(allSql, /DELETE FROM mexc_daily_vwap/);
-  assert.match(allSql, /INSERT INTO mexc_daily_vwap/);
+  assert.doesNotMatch(allSql, /INSERT INTO mexc_daily_vwap/);
   assert.deepEqual(db.events, ["begin", "commit"]);
 });
 
@@ -148,6 +148,34 @@ test("Min60 batch persists rolling 4h rows in the same open transaction", async 
   assert.match(sql, /INSERT INTO mexc_futures_ohlcv_4h/);
   assert.equal(db.sets[0].transaction, false);
   await store.rollbackScanTransaction();
+});
+
+test("saved daily VWAP is joined only to Min15 results", async () => {
+  const db = fakeConnection();
+  const store = createLocalSqliteStore(db);
+  await store.initialize();
+
+  await store.getLatestHarsiResults(100, "Min15", "2026-11-24");
+  assert.match(db.queries.at(-1).statement, /LEFT JOIN mexc_daily_vwap/);
+  assert.deepEqual(db.queries.at(-1).values, ["2026-11-24", 100]);
+
+  await store.getLatestHarsiResults(100, "Min60", "2026-11-24");
+  assert.doesNotMatch(db.queries.at(-1).statement, /mexc_daily_vwap/);
+  assert.deepEqual(db.queries.at(-1).values, [100]);
+
+  await store.getLatestHarsiResults(100, "Min5", "2026-11-24");
+  assert.doesNotMatch(db.queries.at(-1).statement, /mexc_daily_vwap/);
+  assert.deepEqual(db.queries.at(-1).values, [100]);
+});
+
+test("saved 4h results do not join daily VWAP", async () => {
+  const db = fakeConnection();
+  const store = createLocalSqliteStore(db);
+  await store.initialize();
+
+  await store.getLatestFourHourResults(100);
+  assert.doesNotMatch(db.queries.at(-1).statement, /mexc_daily_vwap/);
+  assert.deepEqual(db.queries.at(-1).values, [100]);
 });
 
 test("commitScan rejects when a scan transaction was not started", async () => {
