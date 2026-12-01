@@ -30,7 +30,7 @@ jobs:
         run: npm test
       - name: Test real DOM clicks for Min60 then Min15 refresh
         if: github.ref_name == 'test/refresh-button-timeframe'
-        run: node scripts/test-refresh-button-timeframes.js
+        run: node scripts/verify-refresh-button-clicks.js
       - name: Validate application build
         run: npm run build
       - name: Benchmark Min60 scan concurrency
