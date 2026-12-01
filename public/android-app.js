@@ -163,6 +163,8 @@ async function startAndroidLocalAppOnce({ onStatus } = {}) {
 
     try {
       const requestLimiter = sharedMexcRequestLimiter;
+      requestLimiter.resetMetrics?.();
+      const scanPerformanceStartedAt = Date.now();
       const dailyVwapCache = new Map();
       const progressByTimeframe = new Map();
       const sharedMexc = new MexcClient({ signal: controller.signal, requestLimiter });
@@ -201,6 +203,8 @@ async function startAndroidLocalAppOnce({ onStatus } = {}) {
       );
       const outcomes = [];
       for (const timeframe of scanOrder) {
+        const timeframeStartedAt = Date.now();
+        const metricsBeforeTimeframe = requestLimiter.getMetrics?.() || null;
         try {
           if (controller.signal.aborted) throw new DOMException("Scan was stopped.", "AbortError");
           const value = await runLocalHarsiScan({
@@ -246,8 +250,30 @@ async function startAndroidLocalAppOnce({ onStatus } = {}) {
           }
           });
           outcomes.push({ status: "fulfilled", value });
+          const metricsAfterTimeframe = requestLimiter.getMetrics?.() || null;
+          console.info("[Harsi performance] timeframe completed", JSON.stringify({
+            timeframe,
+            durationMs: Date.now() - timeframeStartedAt,
+            workerCount: 25,
+            updatedContracts: value.updatedContracts,
+            failedContracts: value.failedContracts,
+            skippedContracts: value.skippedContracts,
+            requestMetrics: metricsBeforeTimeframe && metricsAfterTimeframe
+              ? Object.fromEntries(Object.keys(metricsAfterTimeframe).map((key) => [
+                key,
+                typeof metricsAfterTimeframe[key] === "number"
+                  ? Number((metricsAfterTimeframe[key] - (metricsBeforeTimeframe[key] || 0)).toFixed(1))
+                  : metricsAfterTimeframe[key]
+              ]))
+              : null
+          }));
         } catch (reason) {
           outcomes.push({ status: "rejected", reason });
+          console.info("[Harsi performance] timeframe failed", JSON.stringify({
+            timeframe,
+            durationMs: Date.now() - timeframeStartedAt,
+            error: reason?.message || String(reason)
+          }));
         }
       }
       // All selected timeframe scans have finished. Their completed batches are
@@ -368,6 +394,11 @@ async function startAndroidLocalAppOnce({ onStatus } = {}) {
         currentProgress = null;
       }
     } finally {
+      console.info("[Harsi performance] scan finished", JSON.stringify({
+        durationMs: Date.now() - scanPerformanceStartedAt,
+        requestMetrics: requestLimiter.getMetrics?.() || null,
+        status: activeJob
+      }));
       if (finalizationWatchdog) {
         clearTimeout(finalizationWatchdog);
         finalizationWatchdog = null;
