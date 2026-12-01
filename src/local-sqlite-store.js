@@ -305,7 +305,7 @@ export function createLocalSqliteStore(sqliteConnection) {
         }
         operations.push({ statement: candleStatement, values: valuesFor(item.current, CANDLE_COLUMNS) });
         operations.push({ statement: harsiStatement, values: valuesFor(item.currentHarsi, HARSI_COLUMNS) });
-        if (timeframe === "Min5" || timeframe === "Min15") {
+        if (timeframe === "Min15") {
           const utcDate = item.currentVwap?.utc_date || item.current.open_time.slice(0, 10);
           operations.push({
             statement: `INSERT INTO mexc_daily_vwap
