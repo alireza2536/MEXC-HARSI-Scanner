@@ -164,6 +164,8 @@ async function startAndroidLocalAppOnce({ onStatus } = {}) {
     try {
       const requestLimiter = sharedMexcRequestLimiter;
       const initialWorkerCount = 24;
+      const minWorkerCount = 15;
+      const maxWorkerCount = 30;
       requestLimiter.resetMetrics?.();
       const scanPerformanceStartedAt = Date.now();
       const dailyVwapCache = new Map();
@@ -217,6 +219,8 @@ async function startAndroidLocalAppOnce({ onStatus } = {}) {
           signal: controller.signal,
           timeframe,
           workerCount: initialWorkerCount,
+          minWorkerCount,
+          maxWorkerCount,
           dailyVwapCache,
           onProgress: (progress) => {
             if (controller?.signal.aborted) return;
@@ -256,6 +260,8 @@ async function startAndroidLocalAppOnce({ onStatus } = {}) {
             timeframe,
             durationMs: Date.now() - timeframeStartedAt,
             workerCount: initialWorkerCount,
+          minWorkerCount,
+          maxWorkerCount,
             updatedContracts: value.updatedContracts,
             failedContracts: value.failedContracts,
             skippedContracts: value.skippedContracts,
