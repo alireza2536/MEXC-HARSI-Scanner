@@ -142,6 +142,13 @@ function parseCandlePayload(data, symbol, intervalSeconds) {
 export function createMexcRequestLimiter() {
   let nextRequestAt = 0;
   let cooldownUntil = 0;
+  let currentGlobalSpacingMs = Math.max(100, Number(config.requestSpacingMs) || 110);
+  let stableWindows = 0;
+  let windowRequests = 0;
+  let windowFailures = 0;
+  let windowRateLimits = 0;
+  let windowResponseTimeTotalMs = 0;
+  const nextEndpointRequestAt = new Map();
   const metrics = {
     requestAttempts: 0,
     successfulRequests: 0,
@@ -154,14 +161,55 @@ export function createMexcRequestLimiter() {
     limiterWaitCount: 0,
     cooldownEvents: 0
   };
-  const waitForRequestSlot = async function (signal) {
+
+  const endpointPolicy = (requestPath) => {
+    const path = String(requestPath || "");
+    if (path.includes("/contract/detail")) return { key: "detail", spacingMs: 5000 };
+    if (path.includes("/contract/ticker")) return { key: "ticker", spacingMs: 200 };
+    if (path.includes("/contract/ping")) return { key: "ping", spacingMs: 100 };
+    if (path.includes("/contract/kline/")) return { key: "kline", spacingMs: 100 };
+    return { key: "default", spacingMs: 100 };
+  };
+
+  const finishWindowIfReady = () => {
+    if (windowRequests < 20) return;
+    const errorRate = windowFailures / windowRequests;
+    const averageResponseMs = windowResponseTimeTotalMs / windowRequests;
+    const underPressure = windowRateLimits > 0 || errorRate >= 0.10 || averageResponseMs > 1500;
+    if (underPressure) {
+      currentGlobalSpacingMs = Math.min(1000, currentGlobalSpacingMs + 20);
+      stableWindows = 0;
+    } else if (errorRate < 0.02 && windowRateLimits === 0 && averageResponseMs < 800) {
+      stableWindows += 1;
+      if (stableWindows >= 3) {
+        currentGlobalSpacingMs = Math.max(100, currentGlobalSpacingMs - 10);
+        stableWindows = 0;
+      }
+    } else {
+      stableWindows = 0;
+    }
+    windowRequests = 0;
+    windowFailures = 0;
+    windowRateLimits = 0;
+    windowResponseTimeTotalMs = 0;
+  };
+
+  const recordWindowResult = (failed) => {
+    windowRequests += 1;
+    if (failed) windowFailures += 1;
+    finishWindowIfReady();
+  };
+
+  const waitForRequestSlot = async function (signal, requestPath) {
+    const endpoint = endpointPolicy(requestPath);
     while (true) {
       if (signal?.aborted) throw new DOMException("Scan was stopped.", "AbortError");
-      // Reserve a globally spaced slot, but re-check cooldown after sleeping:
-      // requests already queued before a rate-limit response must also pause.
-      const scheduledAt = Math.max(Date.now(), nextRequestAt, cooldownUntil);
-      nextRequestAt = scheduledAt + Math.max(0, config.requestSpacingMs);
-      const wait = scheduledAt - Date.now();
+      const now = Date.now();
+      const endpointAt = nextEndpointRequestAt.get(endpoint.key) || 0;
+      const scheduledAt = Math.max(now, nextRequestAt, endpointAt, cooldownUntil);
+      nextRequestAt = scheduledAt + currentGlobalSpacingMs;
+      nextEndpointRequestAt.set(endpoint.key, scheduledAt + endpoint.spacingMs);
+      const wait = scheduledAt - now;
       if (wait > 0) {
         const waitStartedAt = Date.now();
         await sleep(wait, signal);
@@ -182,26 +230,41 @@ export function createMexcRequestLimiter() {
     metrics.cooldownEvents += 1;
   };
   waitForRequestSlot.recordAttempt = () => { metrics.requestAttempts += 1; };
-  waitForRequestSlot.recordSuccess = () => { metrics.successfulRequests += 1; };
-  waitForRequestSlot.recordFailure = () => { metrics.failedAttempts += 1; };
-  waitForRequestSlot.recordRateLimit = () => { metrics.rateLimitResponses += 1; };
+  waitForRequestSlot.recordSuccess = () => {
+    metrics.successfulRequests += 1;
+    recordWindowResult(false);
+  };
+  waitForRequestSlot.recordFailure = () => {
+    metrics.failedAttempts += 1;
+    recordWindowResult(true);
+  };
+  waitForRequestSlot.recordRateLimit = () => {
+    metrics.rateLimitResponses += 1;
+    windowRateLimits += 1;
+  };
   waitForRequestSlot.recordResponseTime = (milliseconds) => {
     const elapsed = Math.max(0, Number(milliseconds) || 0);
     metrics.responseTimeTotalMs += elapsed;
     metrics.responseTimeMaxMs = Math.max(metrics.responseTimeMaxMs, elapsed);
+    windowResponseTimeTotalMs += elapsed;
   };
   waitForRequestSlot.getMetrics = () => ({
     ...metrics,
+    currentGlobalSpacingMs,
     responseTimeAverageMs: metrics.successfulRequests + metrics.failedAttempts > 0
       ? Number((metrics.responseTimeTotalMs / (metrics.successfulRequests + metrics.failedAttempts)).toFixed(1))
       : 0
   });
   waitForRequestSlot.resetMetrics = () => {
     for (const key of Object.keys(metrics)) metrics[key] = 0;
+    windowRequests = 0;
+    windowFailures = 0;
+    windowRateLimits = 0;
+    windowResponseTimeTotalMs = 0;
+    stableWindows = 0;
   };
   return waitForRequestSlot;
 }
-
 // One limiter for all clients in this WebView lifetime. Individual scans may
 // still supply their own limiter when they need isolated cancellation queues.
 let contractDetailsCache = null;
@@ -231,7 +294,7 @@ export class MexcClient {
 
     const timeoutMs = Math.max(1000, Number(requestedTimeoutMs ?? config.requestTimeoutMs) || 25000);
     for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
-      await this.#waitForRequestSlot();
+      await this.#waitForRequestSlot(path);
       const timeoutSignal = AbortSignal.timeout(timeoutMs);
       const requestSignal = this.signal
         ? AbortSignal.any([this.signal, timeoutSignal])
