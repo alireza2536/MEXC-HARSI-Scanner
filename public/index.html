@@ -232,6 +232,7 @@ let scanActive=false;
 // snapshot cannot put the refresh button back into cancel mode.
 let terminalJobStatusSeen=false;
 let successfulRefreshTimes={};
+let scanStartRefreshTimes=null;
 let serverTimeAnchorMs=null;
 let serverTimeAnchorObservedAtMs=null;
 const filterTimeframes=new Set();
@@ -769,7 +770,10 @@ function render(job){
   // reaches a terminal state, ignore stale active snapshots until a new scan
   // explicitly enters the starting state.
   if(terminalJobStatusSeen && activeStatuses.includes(incomingStatus)) return;
-  if(incomingStatus==="starting") terminalJobStatusSeen=false;
+  if(incomingStatus==="starting"){
+    terminalJobStatusSeen=false;
+    scanStartRefreshTimes={...(job.timeframeRefreshTimes||successfulRefreshTimes)};
+  }
   if(terminalStatuses.includes(incomingStatus)) terminalJobStatusSeen=true;
   const summary=job.summary;
   scanActive=["starting","running","cancelling"].includes(job.status);
@@ -781,13 +785,17 @@ function render(job){
     serverTimeAnchorMs=job.serverNowMs;
     serverTimeAnchorObservedAtMs=job.serverTimeObservedAtMs;
   }
-  // A successfully refreshed timeframe is no longer left selected. The user
-  // must select it again, at which point the freshness guard shows the notice.
-  if(!scanActive){
+  // Only deselect timeframes that received a newer successful refresh in
+  // this scan. Failed or cancelled scans must preserve the user's selection.
+  if(incomingStatus==="completed"&&scanStartRefreshTimes){
     for(const timeframe of [...selectedTimeframes]){
-      if(isTimeframeUpToDate(timeframe)) selectedTimeframes.delete(timeframe);
+      const previousRefresh=scanStartRefreshTimes[timeframe];
+      const currentRefresh=successfulRefreshTimes[timeframe];
+      const refreshedDuringScan=String(currentRefresh??"")!==String(previousRefresh??"");
+      if(refreshedDuringScan&&isTimeframeUpToDate(timeframe)) selectedTimeframes.delete(timeframe);
     }
   }
+  if(terminalStatuses.includes(incomingStatus)) scanStartRefreshTimes=null;
   updateTimeframeButtons();
   updateResultsUpdateTimes();
   const cancelling=job.status==="cancelling";
