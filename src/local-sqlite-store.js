@@ -392,6 +392,7 @@ export function createLocalSqliteStore(sqliteConnection) {
       const touchedTimeframes = new Set(timeframes);
       const harsiCleanupOperations = [];
       const candleCleanupOperations = [];
+      const vwapCleanupOperations = [];
       const refreshOperations = [];
 
       for (const timeframe of touchedTimeframes) {
@@ -404,6 +405,18 @@ export function createLocalSqliteStore(sqliteConnection) {
         candleCleanupOperations.push({
           statement: candleRetentionStatement(tables.candles),
           values: []
+        });
+        vwapCleanupOperations.push({
+          statement: `DELETE FROM mexc_vwap_values
+            WHERE timeframe = ?
+              AND EXISTS (
+                SELECT 1
+                FROM mexc_vwap_values AS newer
+                WHERE newer.symbol = mexc_vwap_values.symbol
+                  AND newer.timeframe = mexc_vwap_values.timeframe
+                  AND newer.open_time > mexc_vwap_values.open_time
+              )`,
+          values: [timeframe]
         });
       }
 
@@ -422,12 +435,14 @@ export function createLocalSqliteStore(sqliteConnection) {
       }
 
       const totalOperationCount = harsiCleanupOperations.length
-        + candleCleanupOperations.length + refreshOperations.length;
+        + candleCleanupOperations.length + vwapCleanupOperations.length + refreshOperations.length;
       await serializeWrite(async () => {
         await executeTimedStage("پاک‌سازی نتایج HARSI", () =>
           executeScanOperations(harsiCleanupOperations, signal));
         await executeTimedStage("پاک‌سازی تاریخچه کندل‌ها", () =>
           executeScanOperations(candleCleanupOperations, signal));
+        await executeTimedStage("پاک‌سازی رکوردهای قدیمی VWAP", () =>
+          executeScanOperations(vwapCleanupOperations, signal));
         await executeTimedStage("ذخیره زمان‌های به‌روزرسانی", () =>
           executeScanOperations(refreshOperations, signal));
         throwIfAborted(signal);
