@@ -293,6 +293,45 @@ function refreshActiveRanges(){
 const timeframeIntervalsMs={Min5:5*60*1000,Min15:15*60*1000,Min60:60*60*1000};
 const upToDateBackdrop=document.getElementById("upToDateBackdrop");
 const upToDateMessage=document.getElementById("upToDateMessage");
+function getSuccessfulRefreshTimeMs(timeframe){
+  const value=successfulRefreshTimes[timeframe];
+  if(value===null||value===undefined||value==="")return null;
+  const timestamp=typeof value==="number"?value:Date.parse(value);
+  return Number.isFinite(timestamp)?timestamp:null;
+}
+function isTimeframeUpToDate(timeframe){
+  const interval=timeframeIntervalsMs[timeframe];
+  const refreshedAt=getSuccessfulRefreshTimeMs(timeframe);
+  if(!interval||refreshedAt===null)return false;
+  // The successful refresh timestamp shown in this timeframe's table header
+  // is the sole source of truth for deciding whether another refresh is due.
+  const currentBucket=Math.floor(Date.now()/interval);
+  const refreshedBucket=Math.floor(refreshedAt/interval);
+  return refreshedBucket>=currentBucket;
+}
+function showUpToDate(timeframes){
+  const timeframe=Array.isArray(timeframes)?timeframes[0]:timeframes;
+  const interval=timeframeIntervalsMs[timeframe];
+  const refreshedAt=getSuccessfulRefreshTimeMs(timeframe);
+  const nextUpdateAt=refreshedAt!==null&&interval
+    ?(Math.floor(refreshedAt/interval)+1)*interval:null;
+  const nextText=nextUpdateAt===null?"":new Date(nextUpdateAt).toLocaleTimeString("en-GB",{hour:"2-digit",minute:"2-digit"});
+  upToDateMessage.textContent="آخرین بروزرسانی موفق این تایم‌فریم در جدول ثبت شده است."+(nextText?" انتخاب مجدد از ساعت "+nextText+" امکان‌پذیر می‌شود.":"");
+  upToDateBackdrop.hidden=false;
+}
+function closeUpToDate(){upToDateBackdrop.hidden=true;}
+document.getElementById("closeUpToDate").addEventListener("click",closeUpToDate);
+upToDateBackdrop.addEventListener("click",event=>{if(event.target===upToDateBackdrop)closeUpToDate();});
+document.addEventListener("keydown",event=>{if(event.key==="Escape")closeUpToDate();});
+function selectedTimeframesNeedRefresh(){
+  const alreadyUpdated=[...selectedTimeframes].find(isTimeframeUpToDate);
+  if(alreadyUpdated){
+    showUpToDate(alreadyUpdated);
+    return false;
+  }
+  return true;
+}
+
 function toggleTimeframe(value){
   // Timeframe selection is locked for the entire refresh lifecycle.
   // The dedicated "لغو بروزرسانی" button is the only cancellation control.
@@ -877,44 +916,6 @@ button.addEventListener("click",async()=>{
     await refreshStatus();
   }
 });
-function getSuccessfulRefreshTimeMs(timeframe){
-  const value=successfulRefreshTimes[timeframe];
-  if(value===null||value===undefined||value==="")return null;
-  const timestamp=typeof value==="number"?value:Date.parse(value);
-  return Number.isFinite(timestamp)?timestamp:null;
-}
-function isTimeframeUpToDate(timeframe){
-  const interval=timeframeIntervalsMs[timeframe];
-  const refreshedAt=getSuccessfulRefreshTimeMs(timeframe);
-  if(!interval||refreshedAt===null)return false;
-  // The successful refresh timestamp shown in this timeframe's table header
-  // is the sole source of truth for deciding whether another refresh is due.
-  const currentBucket=Math.floor(Date.now()/interval);
-  const refreshedBucket=Math.floor(refreshedAt/interval);
-  return refreshedBucket>=currentBucket;
-}
-function showUpToDate(timeframes){
-  const timeframe=Array.isArray(timeframes)?timeframes[0]:timeframes;
-  const interval=timeframeIntervalsMs[timeframe];
-  const refreshedAt=getSuccessfulRefreshTimeMs(timeframe);
-  const nextUpdateAt=refreshedAt!==null&&interval
-    ?(Math.floor(refreshedAt/interval)+1)*interval:null;
-  const nextText=nextUpdateAt===null?"":new Date(nextUpdateAt).toLocaleTimeString("en-GB",{hour:"2-digit",minute:"2-digit"});
-  upToDateMessage.textContent="آخرین بروزرسانی موفق این تایم‌فریم در جدول ثبت شده است."+(nextText?" انتخاب مجدد از ساعت "+nextText+" امکان‌پذیر می‌شود.":"");
-  upToDateBackdrop.hidden=false;
-}
-function closeUpToDate(){upToDateBackdrop.hidden=true;}
-document.getElementById("closeUpToDate").addEventListener("click",closeUpToDate);
-upToDateBackdrop.addEventListener("click",event=>{if(event.target===upToDateBackdrop)closeUpToDate();});
-document.addEventListener("keydown",event=>{if(event.key==="Escape")closeUpToDate();});
-function selectedTimeframesNeedRefresh(){
-  const alreadyUpdated=[...selectedTimeframes].find(isTimeframeUpToDate);
-  if(alreadyUpdated){
-    showUpToDate(alreadyUpdated);
-    return false;
-  }
-  return true;
-}
 
 refreshStatus();
 // Poll all app modes, including Android, as a fallback if a WebView status event is missed.
