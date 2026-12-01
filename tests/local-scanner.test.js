@@ -1,3 +1,39 @@
+test("daily VWAP reuses complete cached 15m candles and falls back when any interval is missing", async () => {
+  const serverNowMs = Date.parse("2026-12-02T03:05:00.000Z");
+  const nowSeconds = Math.floor(serverNowMs / 1000);
+  const dayStart = Date.parse("2026-12-02T00:00:00.000Z");
+  const expectedCount = 12; // 00:00 through 02:45 UTC; 03:00 is still forming.
+  const makeCandle = (index) => ({
+    symbol: "VWAP_TEST_USDT",
+    open_time: new Date(dayStart + index * 900000).toISOString(),
+    high_price: 102 + index, low_price: 98 + index, close_price: 100 + index,
+    volume: 10, amount: 1000
+  });
+  const complete = Array.from({ length: expectedCount }, (_, index) => makeCandle(index));
+  let requests = 0;
+  const mexc = {
+    async getCandles() {
+      requests += 1;
+      return complete;
+    }
+  };
+
+  const cachedResult = await getSharedDailyVwap({
+    mexc, symbol: "VWAP_TEST_USDT", serverNowMs, nowSeconds,
+    cachedCandles: complete, cache: new Map()
+  });
+  assert.equal(requests, 0);
+  assert.equal(cachedResult.daily_candle_count, expectedCount);
+
+  const withGap = complete.filter((_, index) => index !== 5);
+  const fallbackResult = await getSharedDailyVwap({
+    mexc, symbol: "VWAP_TEST_USDT", serverNowMs, nowSeconds,
+    cachedCandles: withGap, cache: new Map()
+  });
+  assert.equal(requests, 1);
+  assert.equal(fallbackResult.daily_candle_count, expectedCount);
+});
+
 test("scanner prunes expired HARSI using MEXC server time rather than the device clock", async () => {
   const serverNowMs = Date.parse("2026-11-30T12:00:00.000Z");
   const calls = [];
@@ -24,7 +60,7 @@ test("scanner prunes expired HARSI using MEXC server time rather than the device
 
 import test from "node:test";
 import assert from "node:assert/strict";
-import { getLocalHistoricalCandles, runLocalHarsiScan } from "../src/local-scanner.js";
+import { getLocalHistoricalCandles, getSharedDailyVwap, runLocalHarsiScan } from "../src/local-scanner.js";
 import { aggregateRollingFourHourCandles } from "../src/vwap.js";
 import { calculateHarsi } from "../src/harsi.js";
 
