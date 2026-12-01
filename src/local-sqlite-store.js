@@ -231,6 +231,30 @@ export function createLocalSqliteStore(sqliteConnection) {
     }
   }
 
+  async function executeTimedStage(name, operation) {
+    const startedAt = Date.now();
+    try {
+      return await operation();
+    } finally {
+      console.info(`[SQLite commitScan] ${name}: ${Date.now() - startedAt} ms`);
+    }
+  }
+
+  function candleRetentionStatement(table) {
+    return `DELETE FROM ${table}
+      WHERE rowid IN (
+        SELECT old.rowid
+        FROM ${table} AS old
+        WHERE old.open_time < (
+          SELECT keep.open_time
+          FROM ${table} AS keep
+          WHERE keep.symbol = old.symbol
+          ORDER BY keep.open_time DESC
+          LIMIT 1 OFFSET ${HISTORY_CANDLES}
+        )
+      )`;
+  }
+
   return {
     databaseName: DATABASE_NAME,
     databaseVersion: DATABASE_VERSION,
@@ -365,22 +389,20 @@ export function createLocalSqliteStore(sqliteConnection) {
       throwIfAborted(signal);
       await initialize();
       if (!scanTransactionActive) throw new Error("No active scan transaction to commit.");
-      const operations = [];
       const touchedTimeframes = new Set(timeframes);
+      const harsiCleanupOperations = [];
+      const candleCleanupOperations = [];
+      const refreshOperations = [];
 
       for (const timeframe of touchedTimeframes) {
         const tables = tablesFor(timeframe);
         const cutoff = new Date(Date.parse(serverNowIso) - RESULT_RETENTION_DAYS * 86400000).toISOString();
-        operations.push({ statement: `DELETE FROM ${tables.harsi} WHERE close_time < ?`, values: [cutoff] });
-        operations.push({
-          statement: `DELETE FROM ${tables.candles}
-            WHERE (symbol, open_time) NOT IN (
-              SELECT symbol, open_time FROM (
-                SELECT symbol, open_time,
-                  ROW_NUMBER() OVER (PARTITION BY symbol ORDER BY open_time DESC) AS position
-                FROM ${tables.candles}
-              ) ranked WHERE position <= ${HISTORY_CANDLES + 1}
-            )`,
+        harsiCleanupOperations.push({
+          statement: `DELETE FROM ${tables.harsi} WHERE close_time < ?`,
+          values: [cutoff]
+        });
+        candleCleanupOperations.push({
+          statement: candleRetentionStatement(tables.candles),
           values: []
         });
       }
@@ -389,7 +411,7 @@ export function createLocalSqliteStore(sqliteConnection) {
         if (!touchedTimeframes.has(timeframe)) {
           throw new Error(`Refresh timestamp supplied without scan data for ${timeframe}.`);
         }
-        operations.push({
+        refreshOperations.push({
           statement: `INSERT INTO mexc_timeframe_refresh_state (timeframe, candle_open_time, updated_at)
             VALUES (?, ?, ?)
             ON CONFLICT(timeframe) DO UPDATE SET
@@ -399,13 +421,20 @@ export function createLocalSqliteStore(sqliteConnection) {
         });
       }
 
+      const totalOperationCount = harsiCleanupOperations.length
+        + candleCleanupOperations.length + refreshOperations.length;
       await serializeWrite(async () => {
-        await executeScanOperations(operations, signal);
+        await executeTimedStage("پاک‌سازی نتایج HARSI", () =>
+          executeScanOperations(harsiCleanupOperations, signal));
+        await executeTimedStage("پاک‌سازی تاریخچه کندل‌ها", () =>
+          executeScanOperations(candleCleanupOperations, signal));
+        await executeTimedStage("ذخیره زمان‌های به‌روزرسانی", () =>
+          executeScanOperations(refreshOperations, signal));
         throwIfAborted(signal);
-        await sqliteConnection.commitTransaction();
+        await executeTimedStage("COMMIT تراکنش", () => sqliteConnection.commitTransaction());
         scanTransactionActive = false;
       }, signal);
-      return { operationCount: operations.length, timeframes: [...touchedTimeframes] };
+      return { operationCount: totalOperationCount, timeframes: [...touchedTimeframes] };
     },
     async invalidateRollingFourHour(symbol, signal) {
       throwIfAborted(signal);
@@ -485,14 +514,7 @@ export function createLocalSqliteStore(sqliteConnection) {
       await initialize();
       const tables = tablesFor(timeframe);
       await serializeWrite(() => sqliteConnection.execute(
-        `DELETE FROM ${tables.candles}
-         WHERE (symbol, open_time) NOT IN (
-           SELECT symbol, open_time FROM (
-             SELECT symbol, open_time,
-               ROW_NUMBER() OVER (PARTITION BY symbol ORDER BY open_time DESC) AS position
-             FROM ${tables.candles}
-           ) ranked WHERE position <= ${HISTORY_CANDLES + 1}
-         )`
+        candleRetentionStatement(tables.candles)
       ));
     },
     // Retention cleanup is deferred until commitScan so an aborted scan never mutates the database.
