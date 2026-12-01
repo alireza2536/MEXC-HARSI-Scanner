@@ -839,9 +839,8 @@ button.addEventListener("click",async()=>{
   let startedRefresh=false;
   localDisplayErrors=[];
   errorEl.textContent="";
-  // The timeframe was already checked when selected. Do not re-check here:
-  // saved rows can contain a newer candle for only one symbol, which must not
-  // prevent a manual refresh of the selected timeframe's older rows.
+  // Eligibility is checked once when each timeframe is selected.
+  // Start refresh directly for the already-approved selected timeframes.
   try{
     if(desktopApp){
       const bridge=window.harsiDesktop;
@@ -850,7 +849,6 @@ button.addEventListener("click",async()=>{
         return;
       }
       if(selectedTimeframes.size===0) throw new Error("حداقل یک تایم‌فریم را انتخاب کنید.");
-      if(!selectedTimeframesNeedRefresh()) return;
       button.disabled=true;
       refreshRequestPending=true;
       startedRefresh=true;
@@ -864,7 +862,6 @@ button.addEventListener("click",async()=>{
         return;
       }
       if(selectedTimeframes.size===0) throw new Error("حداقل یک تایم‌فریم را انتخاب کنید.");
-      if(!selectedTimeframesNeedRefresh()) return;
       button.disabled=true;
       refreshRequestPending=true;
       startedRefresh=true;
