@@ -448,7 +448,7 @@ export function createLocalSqliteStore(sqliteConnection) {
       );
       return result.values?.[0] || { vwap_daily: null, daily_candle_count: 0 };
     },
-    async getLatestVwap4hResults(limit = 2000, utcDate = new Date().toISOString().slice(0, 10)) {
+    async getLatestFourHourResults(limit = 2000) {
       await initialize();
       const result = await sqliteConnection.query(
         `WITH ranked AS (
@@ -457,15 +457,13 @@ export function createLocalSqliteStore(sqliteConnection) {
           FROM mexc_futures_ohlcv_4h
         )
         SELECT current.symbol, current.close_time, current.close_price,
-               vwap.vwap_daily, previous.close_price AS previous_close_price
+               previous.close_price AS previous_close_price
         FROM ranked current
         INNER JOIN ranked previous
           ON previous.symbol = current.symbol AND previous.position = 2
-        LEFT JOIN mexc_daily_vwap vwap
-          ON vwap.symbol = current.symbol AND vwap.utc_date = ?
         WHERE current.position = 1
         ORDER BY current.close_time DESC, current.symbol ASC LIMIT ?`,
-        [utcDate, limit]
+        [limit]
       );
       return result.values || [];
     },
@@ -524,6 +522,11 @@ export function createLocalSqliteStore(sqliteConnection) {
     async getLatestHarsiResults(limit = 1000, timeframe = "Min15", utcDate = new Date().toISOString().slice(0, 10)) {
       await initialize();
       const tables = tablesFor(timeframe);
+      const vwapSelect = timeframe === "Min15" ? "vwap.vwap_daily" : "NULL AS vwap_daily";
+      const vwapJoin = timeframe === "Min15"
+        ? "LEFT JOIN mexc_daily_vwap vwap ON vwap.symbol = latest.symbol AND vwap.utc_date = ?"
+        : "";
+      const queryValues = timeframe === "Min15" ? [utcDate, limit] : [limit];
       const result = await sqliteConnection.query(
         `SELECT latest.symbol, latest.open_time, latest.close_time, latest.ha_close,
                 latest.ha_open, latest.ha_high, latest.ha_low, latest.rsi_close,
@@ -537,7 +540,7 @@ export function createLocalSqliteStore(sqliteConnection) {
                   ORDER BY previous_candle.open_time DESC
                   LIMIT 1
                 ) AS previous_close_price,
-                vwap.vwap_daily
+                ${vwapSelect}
          FROM (
            SELECT symbol, open_time, close_time, ha_close, ha_open, ha_high, ha_low,
                   rsi_close, scan_match, calculation_version,
@@ -546,11 +549,10 @@ export function createLocalSqliteStore(sqliteConnection) {
          ) latest
          LEFT JOIN ${tables.candles} current_candle
            ON current_candle.symbol = latest.symbol AND current_candle.open_time = latest.open_time
-         LEFT JOIN mexc_daily_vwap vwap
-           ON vwap.symbol = latest.symbol AND vwap.utc_date = ?
+         ${vwapJoin}
          WHERE latest.position = 1
          ORDER BY latest.close_time DESC, latest.symbol ASC LIMIT ?`,
-        [utcDate, limit]
+        queryValues
       );
       return result.values || [];
     },
