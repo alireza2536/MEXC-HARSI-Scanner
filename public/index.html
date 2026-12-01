@@ -624,7 +624,7 @@ function renderRows(){
     td.textContent=coinSearchTerm?"ارزی با این نام پیدا نشد.":all.length?"مقداری در این بازه پیدا نشد.":"مقداری برای نمایش وجود ندارد.";
     tr.append(td);rows.append(tr);
   }
-  const numberFormat=new Intl.NumberFormat("fa-IR");
+  const numberFormat=new Intl.NumberFormat("en-US");
   filterMessage.textContent=numberFormat.format(results.length)+" ارز دارای شرط";
 }
 function getExportRows(filteredOnly){
