@@ -13,7 +13,7 @@ function candle(time, high, low, close, volume) {
   };
 }
 
-test("5m, 15m and 1h share one VWAP built only from fully closed 15m candles", async () => {
+test("5m scan skips VWAP; 15m and 1h share VWAP from fully closed 15m candles", async () => {
   const now = Date.parse("2026-11-26T12:30:00.000Z");
   const nowSeconds = Math.floor(now / 1000);
   const dayStart = Math.floor(Date.parse("2026-11-26T00:00:00.000Z") / 1000);
@@ -21,7 +21,6 @@ test("5m, 15m and 1h share one VWAP built only from fully closed 15m candles", a
   const rows = [
     candle("2026-11-26T00:00:00Z", 10, 8, 9, 2),
     candle("2026-11-26T12:15:00Z", 20, 16, 18, 4),
-    // Deliberately extreme forming candle: it must not affect VWAP.
     candle("2026-11-26T12:30:00Z", 1000, 1000, 1000, 1000)
   ];
   let calls = 0;
@@ -38,18 +37,16 @@ test("5m, 15m and 1h share one VWAP built only from fully closed 15m candles", a
   const cache = new Map();
   const args = { mexc, symbol: "BTC_USDT", serverNowMs: now, nowSeconds, cache };
   const [five, fifteen, hour] = await Promise.all([
-    getSharedDailyVwap({ ...args, timeframe: "Min5", candles: [] }),
-    getSharedDailyVwap({ ...args, timeframe: "Min15", candles: [rows[2]] }),
-    getSharedDailyVwap({ ...args, timeframe: "Min60", candles: [] })
+    getSharedDailyVwap({ ...args, timeframe: "Min5" }),
+    getSharedDailyVwap({ ...args, timeframe: "Min15" }),
+    getSharedDailyVwap({ ...args, timeframe: "Min60" })
   ]);
-
-  assert.deepEqual(five, fifteen);
+  assert.deepEqual(five, { vwap_daily: null, daily_candle_count: 0 });
   assert.deepEqual(fifteen, hour);
   assert.equal(calls, 1);
-  assert.equal(five.daily_candle_count, 2);
-  assert.ok(Math.abs(five.vwap_daily - 15) < 1e-12);
+  assert.equal(fifteen.daily_candle_count, 2);
+  assert.ok(Math.abs(fifteen.vwap_daily - 15) < 1e-12);
 });
-
 test("before the first closed 15m candle of a UTC day returns an empty VWAP without an API call", async () => {
   const now = Date.parse("2026-11-26T00:10:00.000Z");
   let calls = 0;
@@ -81,7 +78,7 @@ test("a failed shared VWAP request clears its cache entry so a later call can re
   const args = {
     mexc,
     symbol: "BTC_USDT",
-    timeframe: "Min5",
+    timeframe: "Min15",
     candles: [],
     serverNowMs: now,
     nowSeconds: Math.floor(now / 1000),
