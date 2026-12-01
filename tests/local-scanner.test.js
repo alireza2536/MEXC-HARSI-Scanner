@@ -381,14 +381,9 @@ test("5-minute scanner uses only the last fully closed candle for HARSI and resu
   const mexc = {
     async getServerTimeMs() { return nowMs; },
     async getEligibleUsdtContracts() { return [{ symbol, lastPrice: 2 }]; },
-    async getCandles(requestedSymbol, timeframe, start, end) {
-      assert.equal(requestedSymbol, symbol);
-      requestedTimeframes.push(timeframe);
-      assert.equal(timeframe, "Min15", "The scanner must not request the forming Min5 candle.");
-      const utcDayStart = Math.floor(currentOpen / 86400) * 86400;
-      assert.equal(start, utcDayStart);
-      assert.equal(end, Math.floor((nowMs / 1000) / 900) * 900 - 900);
-      return [makeCandle(utcDayStart, 0, 900)];
+    async getCandles(requestedSymbol, timeframe) {
+      requestedTimeframes.push({ requestedSymbol, timeframe });
+      assert.fail("A 5-minute scan must not request candles for VWAP.");
     }
   };
 
@@ -397,7 +392,7 @@ test("5-minute scanner uses only the last fully closed candle for HARSI and resu
   });
   const lastClosed = history5m.at(-1);
   const previousClosed = history5m.at(-2);
-  assert.deepEqual(requestedTimeframes, ["Min15"]);
+  assert.deepEqual(requestedTimeframes, []);
   assert.equal(summary.updatedContracts, 1);
   assert.equal(summary.failedContracts, 0);
   assert.equal(summary.historyCacheHits, 1);
@@ -408,7 +403,8 @@ test("5-minute scanner uses only the last fully closed candle for HARSI and resu
   assert.equal(persisted.current.open_time, lastClosed.open_time);
   assert.equal(persisted.previous.open_time, previousClosed.open_time);
   assert.equal(persisted.currentHarsi.open_time, lastClosed.open_time);
-  assert.equal(typeof persisted.currentVwap.vwap_daily, "number");
+  assert.equal(persisted.currentVwap, null);
+  assert.equal(summary.results[0].vwapDaily, null);
 });
 
 
