@@ -395,17 +395,17 @@ export async function runLocalHarsiScan({ mexc, store, maxPrice, nowMs, eligible
 
         validCurrentCandles += 1;
         const utcDate = new Date(serverNowMs).toISOString().slice(0, 10);
-        if (timeframe === "Min5" || timeframe === "Min15") {
-          // Both scans can produce the same shared daily VWAP from closed 15m candles.
-          // The per-symbol/day cache prevents duplicate requests when both are selected.
+        if (timeframe === "Min15") {
+          // Min15 is the sole producer of daily VWAP, using closed 15m candles.
           currentVwap = await getSharedDailyVwap({
             mexc, symbol: contract.symbol,
-            serverNowMs, nowSeconds, cache: dailyVwapCache, timeframe
+            serverNowMs, nowSeconds, cache: dailyVwapCache
           });
-        } else if (typeof store.getDailyVwap === "function") {
-          // Min60 reads the shared daily VWAP already saved by Min5 or Min15.
+        } else if (timeframe === "Min60" && typeof store.getDailyVwap === "function") {
+          // Min60 only reads the daily VWAP produced and saved by Min15.
           currentVwap = await store.getDailyVwap(contract.symbol, utcDate);
         } else {
+          // Min5 does not request, calculate, read, or use VWAP.
           currentVwap = { vwap_daily: null, daily_candle_count: 0 };
         }
         throwIfAborted();
