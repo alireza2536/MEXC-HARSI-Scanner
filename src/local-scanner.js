@@ -441,6 +441,7 @@ export async function runLocalHarsiScan({ mexc, store, maxPrice, nowMs, eligible
             const failure = new Error("SQLite rolling 4-hour invalidation failed: " + (invalidationError?.message || String(invalidationError)), { cause: invalidationError });
             failure.scanPersistenceFailure = true;
             persistenceError = failure;
+            wakeWorkers();
             log("rolling_4h_invalidation_failed", { symbol: contract.symbol, error: failure.message });
           }
         }
