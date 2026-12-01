@@ -8,7 +8,8 @@ import {
 } from "./candle-history-cache.js";
 import { aggregateRollingFourHourCandles, calculateDailyVwap } from "./vwap.js";
 
-export async function getSharedDailyVwap({ mexc, symbol, serverNowMs, nowSeconds, cache = new Map() }) {
+export async function getSharedDailyVwap({ mexc, symbol, serverNowMs, nowSeconds, cache = new Map(), timeframe = "Min15" }) {
+  if (timeframe === "Min5") return { vwap_daily: null, daily_candle_count: 0 };
   const utcDayStart = new Date(serverNowMs);
   utcDayStart.setUTCHours(0, 0, 0, 0);
   const dayStartSeconds = Math.floor(utcDayStart.getTime() / 1000);
@@ -313,7 +314,7 @@ export async function runLocalHarsiScan({ mexc, store, maxPrice, nowMs, eligible
             candleClose: item.current.close_price,
             previousCandleClose: item.previous.close_price,
             haClose: item.currentHarsi.ha_close,
-            vwapDaily: item.currentVwap.vwap_daily,
+            vwapDaily: item.currentVwap?.vwap_daily ?? null,
             candleOpenTime: item.current.open_time
           });
           if (timeframe === "Min60" && Array.isArray(rollingFourHourRows)) {
@@ -376,9 +377,9 @@ export async function runLocalHarsiScan({ mexc, store, maxPrice, nowMs, eligible
         if (!currentHarsi) throw new Error("HARSI value is not ready for the last closed candle.");
 
         validCurrentCandles += 1;
-        currentVwap = await getSharedDailyVwap({
+        currentVwap = timeframe === "Min5" ? null : await getSharedDailyVwap({
           mexc, symbol: contract.symbol,
-          serverNowMs, nowSeconds, cache: dailyVwapCache
+          serverNowMs, nowSeconds, cache: dailyVwapCache, timeframe
         });
         throwIfAborted();
 
