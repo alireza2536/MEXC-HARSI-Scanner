@@ -2,7 +2,7 @@ import { aggregateRollingFourHourCandles } from "./vwap.js";
 
 const DATABASE_NAME = "harsi_local";
 const DATABASE_VERSION = 1;
-const HISTORY_CANDLES = 2000;
+const HISTORY_CANDLES = 500;
 const RESULT_RETENTION_DAYS = 7;
 
 const SCHEMA = [
