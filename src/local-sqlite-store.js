@@ -19,8 +19,7 @@ const SCHEMA = [
     updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
     PRIMARY KEY (symbol, open_time)
   )`,
-  `CREATE INDEX IF NOT EXISTS idx_local_ohlcv_symbol_time
-    ON mexc_futures_ohlcv_15m(symbol, open_time DESC)`,
+  `DROP INDEX IF EXISTS idx_local_ohlcv_symbol_time`,
   `CREATE TABLE IF NOT EXISTS mexc_harsi_results_15m (
     symbol TEXT NOT NULL,
     open_time TEXT NOT NULL,
@@ -49,8 +48,7 @@ const SCHEMA = [
     updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
     PRIMARY KEY (symbol, open_time)
   )`,
-  `CREATE INDEX IF NOT EXISTS idx_local_ohlcv_5m_symbol_time
-    ON mexc_futures_ohlcv_5m(symbol, open_time DESC)`,
+  `DROP INDEX IF EXISTS idx_local_ohlcv_5m_symbol_time`,
   `CREATE TABLE IF NOT EXISTS mexc_harsi_results_5m (
     symbol TEXT NOT NULL, open_time TEXT NOT NULL, close_time TEXT NOT NULL,
     rsi_open REAL, rsi_high REAL, rsi_low REAL, rsi_close REAL,
@@ -70,8 +68,7 @@ const SCHEMA = [
     updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
     PRIMARY KEY (symbol, open_time)
   )`,
-  `CREATE INDEX IF NOT EXISTS idx_local_ohlcv_1h_symbol_time
-    ON mexc_futures_ohlcv_1h(symbol, open_time DESC)`,
+  `DROP INDEX IF EXISTS idx_local_ohlcv_1h_symbol_time`,
   `CREATE TABLE IF NOT EXISTS mexc_harsi_results_1h (
     symbol TEXT NOT NULL, open_time TEXT NOT NULL, close_time TEXT NOT NULL,
     rsi_open REAL, rsi_high REAL, rsi_low REAL, rsi_close REAL,
@@ -91,8 +88,7 @@ const SCHEMA = [
     updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
     PRIMARY KEY (symbol, open_time)
   )`,
-  `CREATE INDEX IF NOT EXISTS idx_local_ohlcv_4h_symbol_time
-    ON mexc_futures_ohlcv_4h(symbol, open_time DESC)`,
+  `DROP INDEX IF EXISTS idx_local_ohlcv_4h_symbol_time`,
   `CREATE TABLE IF NOT EXISTS mexc_daily_vwap (
     symbol TEXT NOT NULL,
     utc_date TEXT NOT NULL,
