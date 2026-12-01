@@ -72,6 +72,29 @@ test("scan batches write directly inside one open SQLite transaction", async () 
   assert.deepEqual(db.events, ["begin", "rollback"]);
 });
 
+test("Min5 batches and finalization do not read, write, or clean VWAP records", async () => {
+  const db = fakeConnection();
+  const store = createLocalSqliteStore(db);
+  await store.initialize();
+  await store.beginScanTransaction();
+  const current = candle("BTC_USDT", "2026-11-24T00:00:00.000Z");
+  await store.persistCurrentBatch([{
+    current, currentHarsi: harsiRow(current), currentVwap: null
+  }], "Min5");
+  const batchSql = db.sets[0].set.map((operation) => operation.statement).join("\n");
+  assert.match(batchSql, /mexc_futures_ohlcv_5m/);
+  assert.match(batchSql, /mexc_harsi_results_5m/);
+  assert.doesNotMatch(batchSql, /mexc_vwap_values/);
+  await store.commitScan({
+    timeframes: ["Min5"],
+    serverNowIso: "2026-11-24T00:01:00.000Z",
+    refreshEntries: [{ timeframe: "Min5", candleCloseTime: current.close_time }]
+  });
+  const allSql = db.sets.flatMap((batch) => batch.set).map((operation) => operation.statement).join("\n");
+  assert.doesNotMatch(allSql, /mexc_vwap_values/);
+  assert.deepEqual(db.events, ["begin", "commit"]);
+});
+
 test("final cleanup and refresh metadata commit the scan transaction exactly once", async () => {
   const db = fakeConnection();
   const store = createLocalSqliteStore(db);
