@@ -323,10 +323,15 @@ export class MexcClient {
             // Honor Retry-After when supplied; otherwise use a conservative
             // shared cooldown to avoid repeatedly hitting an IP-scoped limit.
             const retryAfter = response.headers?.get?.("retry-after");
-            const retryAfterMs = retryAfter
-              ? (/^\d+(?:\.\d+)?$/.test(retryAfter.trim())
+            const parsedRetryAfterMs = retryAfter
+              ? (/^\\d+(?:\\.\\d+)?$/.test(retryAfter.trim())
                 ? Number(retryAfter) * 1000
-                : Math.max(0, Date.parse(retryAfter) - Date.now()))
+                : Date.parse(retryAfter) - Date.now())
+              : 0;
+            // Ignore malformed/non-finite Retry-After values and retain the
+            // configured shared cooldown rather than accidentally disabling it.
+            const retryAfterMs = Number.isFinite(parsedRetryAfterMs)
+              ? Math.max(0, parsedRetryAfterMs)
               : 0;
             this.waitForRequestSlot.deferFor?.(Math.max(config.rateLimitCooldownMs, retryAfterMs));
           } else {
