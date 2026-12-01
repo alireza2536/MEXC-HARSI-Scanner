@@ -327,7 +327,9 @@ export async function runLocalHarsiScan({ mexc, store, maxPrice, nowMs, eligible
             candleClose: item.current.close_price,
             previousCandleClose: item.previous.close_price,
             haClose: item.currentHarsi.ha_close,
-            vwapDaily: item.currentVwap?.vwap_daily ?? null,
+            ...(timeframe === "Min15"
+              ? { vwapDaily: item.currentVwap?.vwap_daily ?? null }
+              : {}),
             candleOpenTime: item.current.open_time
           });
           if (timeframe === "Min60" && Array.isArray(rollingFourHourRows)) {
@@ -339,7 +341,6 @@ export async function runLocalHarsiScan({ mexc, store, maxPrice, nowMs, eligible
               symbol: item.contract.symbol,
               candleClose: pair.length === 2 ? pair[1].close_price : null,
               previousCandleClose: pair.length === 2 ? pair[0].close_price : null,
-              vwapDaily: item.currentVwap?.vwap_daily ?? null,
               candleOpenTime: pair.length === 2 ? pair[1].open_time : item.current.open_time
             });
           }
@@ -378,7 +379,7 @@ export async function runLocalHarsiScan({ mexc, store, maxPrice, nowMs, eligible
         let current;
         let previous;
         let currentHarsi;
-        let currentVwap;
+        let currentVwap = null;
 
         // All supported HARSI scans use only fully closed candles.
         // history.candles ends at the last closed candle; never fetch or
@@ -394,19 +395,15 @@ export async function runLocalHarsiScan({ mexc, store, maxPrice, nowMs, eligible
         if (!currentHarsi) throw new Error("HARSI value is not ready for the last closed candle.");
 
         validCurrentCandles += 1;
-        const utcDate = new Date(serverNowMs).toISOString().slice(0, 10);
         if (timeframe === "Min15") {
           // Min15 is the sole producer of daily VWAP, using closed 15m candles.
           currentVwap = await getSharedDailyVwap({
             mexc, symbol: contract.symbol,
             serverNowMs, nowSeconds, cache: dailyVwapCache
           });
-        } else if (timeframe === "Min60" && typeof store.getDailyVwap === "function") {
-          // Min60 only reads the daily VWAP produced and saved by Min15.
-          currentVwap = await store.getDailyVwap(contract.symbol, utcDate);
         } else {
-          // Min5 does not request, calculate, read, or use VWAP.
-          currentVwap = { vwap_daily: null, daily_candle_count: 0 };
+          // Min5 and Min60 do not request, calculate, read, or use VWAP.
+          currentVwap = null;
         }
         throwIfAborted();
 
