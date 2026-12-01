@@ -49,6 +49,14 @@ test("scan batches write directly inside one open SQLite transaction", async () 
   const db = fakeConnection();
   const store = createLocalSqliteStore(db);
   await store.initialize();
+  const indexMigrationSql = db.executed.join("\n");
+  for (const indexName of [
+    "idx_local_ohlcv_symbol_time",
+    "idx_local_ohlcv_5m_symbol_time",
+    "idx_local_ohlcv_1h_symbol_time",
+    "idx_local_ohlcv_4h_symbol_time"
+  ]) assert.match(indexMigrationSql, new RegExp(`DROP INDEX IF EXISTS ${indexName}`));
+  assert.doesNotMatch(indexMigrationSql, /CREATE INDEX IF NOT EXISTS idx_local_ohlcv/);
   await store.beginScanTransaction();
   const current = candle("BTC_USDT", "2026-11-24T00:00:00.000Z");
   const historical = candle("BTC_USDT", "2026-11-23T23:45:00.000Z");
