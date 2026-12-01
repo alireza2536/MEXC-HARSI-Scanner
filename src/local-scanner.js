@@ -221,7 +221,7 @@ export async function getLocalHistoricalCandles(store, mexc, symbol, currentOpen
  * Local scanner. The Android caller owns scan lifecycle and keeps a native
  * foreground service active for the duration of each user-started scan.
  */
-export async function runLocalHarsiScan({ mexc, store, maxPrice, nowMs, eligibleContracts: suppliedContracts, onProgress, signal, timeframe = "Min15", workerCount = 5, minWorkerCount = 1, maxWorkerCount = 50, dailyVwapCache = new Map() } = {}) {
+export async function runLocalHarsiScan({ mexc, store, maxPrice, nowMs, eligibleContracts: suppliedContracts, onProgress, signal, timeframe = "Min15", workerCount = 5, minWorkerCount = 1, maxWorkerCount = 50, dailyVwapCache = new Map(), workerController = null, getRequestMetrics = null } = {}) {
   if (!mexc || !store) throw new TypeError("MEXC client and local store are required.");
   if (!Number.isFinite(maxPrice) || maxPrice <= 0) {
     throw new TypeError("The current scanner maxPrice setting must be provided.");
@@ -283,6 +283,19 @@ export async function runLocalHarsiScan({ mexc, store, maxPrice, nowMs, eligible
   let persistQueue = Promise.resolve();
   let persistenceError = null;
 
+  const requestedMinWorkers = Math.max(1, Math.floor(Number(minWorkerCount) || 1));
+  const requestedMaxWorkers = Math.max(requestedMinWorkers, Math.min(50, Math.floor(Number(maxWorkerCount) || 50)));
+  const concurrency = Math.max(
+    requestedMinWorkers,
+    Math.min(requestedMaxWorkers, Math.floor(Number(workerCount) || requestedMinWorkers))
+  );
+  let targetConcurrency = workerController?.getWorkerCount?.() ?? concurrency;
+  const workerWaiters = new Set();
+  function wakeWorkers() {
+    for (const resolve of workerWaiters) resolve();
+    workerWaiters.clear();
+  }
+
   function publishProgress(symbol) {
     onProgress?.({
       stage: "scanning",
@@ -337,6 +350,7 @@ export async function runLocalHarsiScan({ mexc, store, maxPrice, nowMs, eligible
         const failure = new Error("SQLite batch persistence failed: " + (error?.message || String(error)), { cause: error });
         failure.scanPersistenceFailure = true;
         persistenceError = failure;
+        wakeWorkers();
         throw failure;
       }
     });
@@ -347,8 +361,11 @@ export async function runLocalHarsiScan({ mexc, store, maxPrice, nowMs, eligible
   // This keeps the UI from appearing frozen at 0/0 during initial processing.
   publishProgress(null);
 
-  async function worker() {
+  async function worker(workerIndex) {
     while (true) {
+      while (workerIndex >= targetConcurrency && !signal?.aborted && !persistenceError) {
+        await new Promise((resolve) => workerWaiters.add(resolve));
+      }
       if (signal?.aborted || persistenceError) return;
       const index = nextIndex++;
       if (index >= contracts.length) return;
@@ -408,6 +425,7 @@ export async function runLocalHarsiScan({ mexc, store, maxPrice, nowMs, eligible
           persistenceError = error;
           failedContracts += 1;
           recordError(contract.symbol, error, "storage");
+          wakeWorkers();
           return;
         }
         if (timeframe === "Min60"
@@ -436,20 +454,36 @@ export async function runLocalHarsiScan({ mexc, store, maxPrice, nowMs, eligible
         }
         log("local_contract_failed", { symbol: contract.symbol, error: error.message });
       }
+      if (workerController && typeof getRequestMetrics === "function") {
+        const decision = workerController.observe(getRequestMetrics());
+        if (decision?.changed) {
+          targetConcurrency = decision.current;
+          wakeWorkers();
+          log("adaptive_worker_count_changed", {
+            timeframe,
+            previous: decision.previous,
+            current: decision.current,
+            reason: decision.reason
+          });
+        }
+      }
       processedContracts += 1;
       publishProgress(contract.symbol);
     }
   }
 
-  const requestedMinWorkers = Math.max(1, Math.floor(Number(minWorkerCount) || 1));
-  const requestedMaxWorkers = Math.max(requestedMinWorkers, Math.min(50, Math.floor(Number(maxWorkerCount) || 50)));
-  const concurrency = Math.max(
-    requestedMinWorkers,
-    Math.min(requestedMaxWorkers, Math.floor(Number(workerCount) || requestedMinWorkers))
+  const workerPoolSize = Math.min(
+    workerController ? requestedMaxWorkers : concurrency,
+    contracts.length
   );
-  await Promise.all(
-    Array.from({ length: Math.min(concurrency, contracts.length) }, () => worker())
-  );
+  signal?.addEventListener("abort", wakeWorkers, { once: true });
+  try {
+    await Promise.all(
+      Array.from({ length: workerPoolSize }, (_, index) => worker(index))
+    );
+  } finally {
+    signal?.removeEventListener("abort", wakeWorkers);
+  }
   throwIfAborted();
 
   throwIfAborted();
