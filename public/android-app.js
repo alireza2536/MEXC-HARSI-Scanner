@@ -163,7 +163,7 @@ async function startAndroidLocalAppOnce({ onStatus } = {}) {
 
     try {
       const requestLimiter = sharedMexcRequestLimiter;
-      const initialWorkerCount = 25;
+      const initialWorkerCount = 24;
       requestLimiter.resetMetrics?.();
       const scanPerformanceStartedAt = Date.now();
       const dailyVwapCache = new Map();
