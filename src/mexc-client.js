@@ -249,11 +249,11 @@ export class MexcClient {
         responseTimeRecorded = true;
         requestStage = "http_response";
         if (!response.ok) {
+          if (response.status === 429) this.waitForRequestSlot.recordRateLimit?.();
           if (![429, 500, 502, 503, 504].includes(response.status) || attempt === maxAttempts - 1) {
             throw new Error(`MEXC HTTP ${response.status} for ${path}`);
           }
           if (response.status === 429) {
-            this.waitForRequestSlot.recordRateLimit?.();
             // Honor Retry-After when supplied; otherwise use a conservative
             // shared cooldown to avoid repeatedly hitting an IP-scoped limit.
             const retryAfter = response.headers?.get?.("retry-after");
