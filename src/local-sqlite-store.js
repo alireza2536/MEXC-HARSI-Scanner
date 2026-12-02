@@ -336,7 +336,12 @@ export function createLocalSqliteStore(sqliteConnection) {
 
         // Delete existing 4h rows once per completed batch, before its inserts.
         if (timeframe === "Min60") {
-          const symbols = [...new Set(items.map((item) => item.current?.symbol).filter(Boolean))];
+          const symbolSet = new Set();
+          for (const item of items) {
+            const symbol = item.current?.symbol;
+            if (symbol) symbolSet.add(symbol);
+          }
+          const symbols = [...symbolSet];
           if (symbols.length) {
             await queueOperation({
               statement: `DELETE FROM mexc_futures_ohlcv_4h
