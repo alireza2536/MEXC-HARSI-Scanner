@@ -77,6 +77,7 @@ async function startAndroidLocalAppOnce({ onStatus } = {}) {
   let running = false;
   let controller = null;
 
+  let statusRevision = 0;
   let lastSummary = null;
   let lastError = null;
   let activeJob = "idle";
@@ -154,6 +155,7 @@ async function startAndroidLocalAppOnce({ onStatus } = {}) {
 
   function getStatus() {
     return {
+      revision: statusRevision,
       status: activeJob,
       startedAt: null,
       finishedAt: completedAt,
@@ -167,6 +169,7 @@ async function startAndroidLocalAppOnce({ onStatus } = {}) {
   }
 
   function publish() {
+    statusRevision += 1;
     onStatus?.(getStatus());
   }
 
