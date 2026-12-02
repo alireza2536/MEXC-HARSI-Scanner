@@ -166,14 +166,63 @@ function classifyScanError(error) {
   return "other";
 }
 
-export async function getLocalHistoricalCandles(store, mexc, symbol, currentOpen, signal, timeframe, candleSeconds) {
+const HISTORICAL_READ_BATCH_SIZE = 50;
+
+// Coalesce the active workers' history reads into bounded multi-symbol queries.
+// Each returned symbol keeps its own latest N candles; groups never mix histories.
+export function createHistoricalCandleBatchLoader(store, beforeOpenTime, limit = HISTORY_CANDLES, timeframe = "Min15") {
+  const pending = [];
+  let scheduled = false;
+
+  async function flush() {
+    scheduled = false;
+    const requests = pending.splice(0);
+    for (let offset = 0; offset < requests.length; offset += HISTORICAL_READ_BATCH_SIZE) {
+      const group = requests.slice(offset, offset + HISTORICAL_READ_BATCH_SIZE);
+      const symbols = group.map((request) => request.symbol);
+      try {
+        let histories;
+        if (typeof store.getHistoricalCandlesBatch === "function") {
+          histories = await store.getHistoricalCandlesBatch(
+            symbols, beforeOpenTime, limit, timeframe
+          );
+        } else {
+          histories = Object.create(null);
+          const values = await Promise.all(symbols.map((symbol) =>
+            store.getHistoricalCandles(symbol, beforeOpenTime, limit, timeframe)
+          ));
+          for (let index = 0; index < symbols.length; index += 1) {
+            histories[symbols[index]] = values[index];
+          }
+        }
+        for (const request of group) {
+          request.resolve(histories?.[request.symbol] || []);
+        }
+      } catch (error) {
+        for (const request of group) request.reject(error);
+      }
+    }
+  }
+
+  return (symbol) => new Promise((resolve, reject) => {
+    pending.push({ symbol, resolve, reject });
+    if (!scheduled) {
+      scheduled = true;
+      queueMicrotask(() => { void flush(); });
+    }
+  });
+}
+
+export async function getLocalHistoricalCandles(store, mexc, symbol, currentOpen, signal, timeframe, candleSeconds, historicalLoader = null) {
   if (signal?.aborted) throw new DOMException("Scan was stopped.", "AbortError");
-  const cached = await store.getHistoricalCandles(
-    symbol,
-    new Date(currentOpen * 1000).toISOString(),
-    HISTORY_CANDLES,
-    timeframe
-  );
+  const cached = historicalLoader
+    ? await historicalLoader(symbol)
+    : await store.getHistoricalCandles(
+      symbol,
+      new Date(currentOpen * 1000).toISOString(),
+      HISTORY_CANDLES,
+      timeframe
+    );
   if (signal?.aborted) throw new DOMException("Scan was stopped.", "AbortError");
   const intervalMs = candleSeconds * 1000;
   const expectedStartOpen = (currentOpen - HISTORY_CANDLES * candleSeconds) * 1000;
@@ -325,6 +374,13 @@ export async function runLocalHarsiScan({ mexc, store, maxPrice, nowMs, eligible
     currentCandleOpen: currentOpen
   });
 
+  const historicalLoader = createHistoricalCandleBatchLoader(
+    store,
+    new Date(currentOpen * 1000).toISOString(),
+    HISTORY_CANDLES,
+    timeframe
+  );
+
   let nextIndex = 0;
   let historyCacheHits = 0;
   let historyBackfills = 0;
@@ -455,7 +511,10 @@ export async function runLocalHarsiScan({ mexc, store, maxPrice, nowMs, eligible
       if (index >= contracts.length) return;
       const contract = contracts[index];
       try {
-        const history = await getLocalHistoricalCandles(store, mexc, contract.symbol, currentOpen, signal, timeframe, candleSeconds);
+        const history = await getLocalHistoricalCandles(
+          store, mexc, contract.symbol, currentOpen, signal, timeframe, candleSeconds,
+          historicalLoader
+        );
         throwIfAborted();
         if (history.cacheHit) historyCacheHits += 1;
         else historyBackfills += 1;
