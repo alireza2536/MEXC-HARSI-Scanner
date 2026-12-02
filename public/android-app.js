@@ -524,11 +524,14 @@ async function startAndroidLocalAppOnce({ onStatus } = {}) {
   // foreground-service stop request. runScan() can finish before that native
   // lifecycle transition completes, so the next timeframe must wait here.
   let refreshInFlight = null;
+  // A failed native stop must not silently unlock a new scan. Keep this
+  // recovery flag until a later stop() call confirms the service is stopped.
+  let serviceStopUnconfirmed = false;
 
   async function refreshNow(timeframes = ["Min15"]) {
     // Never queue a second refresh behind an operation whose native service
-    // has not stopped yet. The caller must wait for the authoritative terminal
-    // status, then reselect a timeframe if it is still stale.
+    // has not stopped yet. A previous stop failure is recovered below before
+    // any new foreground service or market-data request can start.
     if (refreshInFlight) return getStatus();
     if (running) return getStatus();
 
@@ -547,6 +550,21 @@ async function startAndroidLocalAppOnce({ onStatus } = {}) {
     publish();
     try {
       if (!selected.length) throw new Error("حداقل یک تایم‌فریم را انتخاب کنید.");
+
+      if (serviceStopUnconfirmed) {
+        console.warn("[Harsi lifecycle] previous service stop was unconfirmed; retrying stop before new scan");
+        try {
+          await BackgroundScan.stop();
+          serviceStopUnconfirmed = false;
+          console.info("[Harsi lifecycle] previous foreground service stop confirmed");
+        } catch (error) {
+          throw new Error(
+            "سرویس اسکن قبلی هنوز متوقف‌شدنش تأیید نشده است؛ اسکن جدید آغاز نشد. دوباره «بروزرسانی» را بزنید تا توقف سرویس مجدداً بررسی شود. جزئیات: " +
+            (error?.message || String(error))
+          );
+        }
+      }
+
       const startupStartedAt = Date.now();
       // Start the foreground service immediately. Notification permission is
       // optional on Android and must never hold up market-data preparation.
@@ -606,11 +624,12 @@ async function startAndroidLocalAppOnce({ onStatus } = {}) {
         }
       } catch (error) {
         stopError = error;
+        serviceStopUnconfirmed = true;
       } finally {
         if (refreshInFlight === thisRefresh) refreshInFlight = null;
         releaseRefresh();
         if (stopError) {
-          const stopMessage = "توقف سرویس اسکن تأیید نشد: " + (stopError?.message || String(stopError));
+          const stopMessage = "توقف سرویس اسکن تأیید نشد؛ شروع اسکن بعدی تا تأیید توقف مسدود است: " + (stopError?.message || String(stopError));
           // The SQLite transaction may already be committed. Do not relabel a
           // successful scan as failed merely because Android's service did not
           // acknowledge shutdown; surface a warning while restoring the UI.
@@ -622,9 +641,9 @@ async function startAndroidLocalAppOnce({ onStatus } = {}) {
             currentProgress = null;
           }
         }
-        // Always publish a terminal snapshot after releasing the refresh lock.
-        // This guarantees that the cancel button is restored even if native
-        // ACTION_STOPPED is delayed or never delivered.
+        // Publish a terminal snapshot so the user can retry. If native stop
+        // was not confirmed, refreshNow() will perform recovery before allowing
+        // another scan; releasing this promise does not unlock scanning.
         if (!running) publish();
       }
     }
