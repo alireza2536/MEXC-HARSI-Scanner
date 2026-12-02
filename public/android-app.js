@@ -182,17 +182,19 @@ async function startAndroidLocalAppOnce({ onStatus } = {}) {
     currentProgress = null;
     publish();
     let transactionOpen = false;
+    // These values are shared with catch/finally; keep them in runScan scope,
+    // not inside the try block, so terminal cleanup can always access them.
+    const requestLimiter = sharedMexcRequestLimiter;
+    const scanPerformanceStartedAt = Date.now();
+    let progressPublishTimer = null;
 
     try {
-      const requestLimiter = sharedMexcRequestLimiter;
       const initialWorkerCount = 24;
       const minWorkerCount = 15;
       const maxWorkerCount = 30;
       requestLimiter.resetMetrics?.();
-      const scanPerformanceStartedAt = Date.now();
       const dailyVwapCache = new Map();
       const progressByTimeframe = new Map();
-      let progressPublishTimer = null;
       const pendingProgressResults = [];
       let latestProgressUpdate = null;
       function flushProgressPublish() {
@@ -471,7 +473,8 @@ async function startAndroidLocalAppOnce({ onStatus } = {}) {
       lastError = null;
       currentProgress = null;
     } catch (error) {
-      flushProgressPublish();
+      // The progress publisher is scoped to the try block. finally clears
+      // its timer; failed-scan progress is discarded instead of flushed.
       let rollbackError = null;
       if (transactionOpen) {
         try {
