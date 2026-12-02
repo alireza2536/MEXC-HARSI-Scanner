@@ -620,12 +620,13 @@ function createResultRow(item,index){
   updateResultRow(tr,item,index);
   return tr;
 }
+const RESULT_TIMEFRAMES=["Min5","Min15","Min60"];
 function updateResultRow(tr,item,index){
   const card=tr.firstElementChild.firstElementChild;
   card.className="coin-card"+(index%2===0?" alt":"");
   const cells=card.children;
   cells[0].textContent=item.symbol;
-  for(const [cellIndex,timeframe] of ["Min5","Min15","Min60"].entries()){
+  for(const [cellIndex,timeframe] of RESULT_TIMEFRAMES.entries()){
     const value=item[timeframe];
     const cell=cells[cellIndex+1];
     cell.className=value===null||value===undefined?"ha-zero":value>0?"ha-positive":value<0?"ha-negative":"ha-zero";
