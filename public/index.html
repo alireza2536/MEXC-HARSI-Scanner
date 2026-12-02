@@ -231,6 +231,7 @@ let scanActive=false;
 // Ignore late status events from a finished scan so an older "running"
 // snapshot cannot put the refresh button back into cancel mode.
 let terminalJobStatusSeen=false;
+let lastRenderedStatusRevision=-1;
 let successfulRefreshTimes={};
 let scanStartRefreshTimes=null;
 let serverTimeAnchorMs=null;
@@ -833,15 +834,22 @@ function render(job){
   const incomingStatus=job.status;
   const terminalStatuses=["completed","paused","failed"];
   const activeStatuses=["starting","running","cancelling"];
-  // Status events and the fallback poll can arrive out of order. Once a scan
-  // reaches a terminal state, ignore stale active snapshots until a new scan
-  // explicitly enters the starting state.
-  if(terminalJobStatusSeen && activeStatuses.includes(incomingStatus)) return;
+  // Android status snapshots carry a monotonic revision. Ignore only snapshots
+  // that are provably older; a delayed terminal poll must never hide a newer
+  // running state, and a delayed running event must never revive a finished job.
+  const hasRevision=Number.isFinite(Number(job.revision));
+  if(hasRevision){
+    if(Number(job.revision)<lastRenderedStatusRevision) return;
+    lastRenderedStatusRevision=Number(job.revision);
+  }else{
+    // Backward-compatible ordering guard for desktop/older native bridges.
+    if(terminalJobStatusSeen && activeStatuses.includes(incomingStatus)) return;
+    if(incomingStatus==="starting") terminalJobStatusSeen=false;
+    if(terminalStatuses.includes(incomingStatus)) terminalJobStatusSeen=true;
+  }
   if(incomingStatus==="starting"){
-    terminalJobStatusSeen=false;
     scanStartRefreshTimes={...(job.timeframeRefreshTimes||successfulRefreshTimes)};
   }
-  if(terminalStatuses.includes(incomingStatus)) terminalJobStatusSeen=true;
   const summary=job.summary;
   scanActive=["starting","running","cancelling"].includes(job.status);
   if(job.timeframeRefreshTimes) successfulRefreshTimes={...job.timeframeRefreshTimes};
