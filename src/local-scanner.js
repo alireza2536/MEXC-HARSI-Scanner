@@ -92,10 +92,27 @@ class IncompleteCandleHistoryError extends Error {
   }
 }
 
-function getConsecutiveCandleTail(candles, expectedLastOpenTime, intervalMs) {
-  const ordered = [...candles]
-    .filter((candle) => Number.isFinite(Date.parse(candle.open_time)) && hasValidCandleOhlc(candle))
-    .sort((left, right) => Date.parse(left.open_time) - Date.parse(right.open_time));
+export function getConsecutiveCandleTail(candles, expectedLastOpenTime, intervalMs) {
+  if (!Array.isArray(candles) || candles.length === 0) return [];
+
+  // mergeCandleHistory normally supplies valid, chronological rows. Verify
+  // that invariant once, then avoid allocating, filtering, and sorting a copy.
+  let previousTime = -Infinity;
+  let alreadyOrderedAndValid = true;
+  for (const candle of candles) {
+    const openTime = Date.parse(candle?.open_time);
+    if (!Number.isFinite(openTime) || openTime <= previousTime || !hasValidCandleOhlc(candle)) {
+      alreadyOrderedAndValid = false;
+      break;
+    }
+    previousTime = openTime;
+  }
+
+  const ordered = alreadyOrderedAndValid
+    ? candles
+    : [...candles]
+      .filter((candle) => Number.isFinite(Date.parse(candle.open_time)) && hasValidCandleOhlc(candle))
+      .sort((left, right) => Date.parse(left.open_time) - Date.parse(right.open_time));
   if (ordered.length === 0) return [];
 
   let startIndex = ordered.length - 1;
