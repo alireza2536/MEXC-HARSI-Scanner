@@ -531,7 +531,7 @@ export async function runLocalHarsiScan({ mexc, store, maxPrice, nowMs, eligible
       const index = nextIndex++;
       if (index >= contracts.length) return;
       // Wake parked workers when the final contract is claimed so they can
-      // observe the exhausted queue and exit instead of blocking the scan.
+      // observe the exhausted queue and exit, allowing scan finalization.
       if (nextIndex >= contracts.length) wakeWorkers();
       const contract = contracts[index];
       try {
