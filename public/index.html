@@ -541,7 +541,7 @@ function groupedResults(){
     // Normalize MEXC symbol variants before joining timeframe results.
     // Consume the optional separator with USDT (e.g. BTC_USDT -> BTC).
     const symbol=String(item.symbol||"").trim().toUpperCase().replace(/[_-]?USDT$/i,"").replace(/[_-]/g,"");
-    if(!symbol||!["Min5","Min15","Min60","Min240"].includes(item.timeframe)) continue;
+    if(!symbol||!VALID_RESULT_TIMEFRAMES.has(item.timeframe)) continue;
     if(!bySymbol.has(symbol)) bySymbol.set(symbol,{
       symbol,Min5:null,Min15:null,Min60:null,timeMin5:null,timeMin15:null,timeMin60:null,vwapDaily:null,
       priceMin5:null,priceMin15:null,priceMin60:null,priceMin240:null,
@@ -551,7 +551,7 @@ function groupedResults(){
     const row=bySymbol.get(symbol);
     const timeframe=item.timeframe;
     const candleTimestamp=Date.parse(item.candleOpenTime);
-    if(["Min5","Min15","Min60"].includes(timeframe)&&Number.isFinite(candleTimestamp)){
+    if(RESULT_TIMEFRAMES_WITH_TIMESTAMP.has(timeframe)&&Number.isFinite(candleTimestamp)){
       const timestampKey="time"+timeframe;
       if(row[timestampKey]===null||candleTimestamp>row[timestampKey]) row[timestampKey]=candleTimestamp;
     }
@@ -621,6 +621,8 @@ function createResultRow(item,index){
   return tr;
 }
 const RESULT_TIMEFRAMES=["Min5","Min15","Min60"];
+const VALID_RESULT_TIMEFRAMES=new Set(["Min5","Min15","Min60","Min240"]);
+const RESULT_TIMEFRAMES_WITH_TIMESTAMP=new Set(["Min5","Min15","Min60"]);
 function updateResultRow(tr,item,index){
   const card=tr.firstElementChild.firstElementChild;
   card.className="coin-card"+(index%2===0?" alt":"");
