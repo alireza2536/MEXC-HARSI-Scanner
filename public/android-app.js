@@ -532,11 +532,19 @@ async function startAndroidLocalAppOnce({ onStatus } = {}) {
   let serviceStopUnconfirmed = false;
 
   async function refreshNow(timeframes = ["Min15"]) {
-    // Never queue a second refresh behind an operation whose native service
-    // has not stopped yet. A previous stop failure is recovered below before
-    // any new foreground service or market-data request can start.
-    if (refreshInFlight) return getStatus();
-    if (running) return getStatus();
+    // Never overlap refreshes. Do not silently ignore a tap when the
+    // previous scan is still releasing its native service/refresh lock:
+    // surface a retryable explanation so the user knows why nothing started.
+    if (refreshInFlight) {
+      throw new Error(
+        "بروزرسانی قبلی هنوز کاملاً پایان نیافته یا توقف سرویس آن در انتظار تأیید است؛ چند لحظه صبر کنید و دوباره «بروزرسانی» را بزنید."
+      );
+    }
+    if (running) {
+      throw new Error(
+        "پردازش اسکن قبلی هنوز فعال است؛ تا پایان آن اسکن جدید آغاز نمی‌شود."
+      );
+    }
 
     let releaseRefresh;
     const thisRefresh = new Promise((resolve) => { releaseRefresh = resolve; });
