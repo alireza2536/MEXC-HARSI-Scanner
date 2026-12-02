@@ -59,12 +59,12 @@ export function getMissingCandleRanges(candles, expectedStartOpenTime, expectedC
     throw new RangeError("intervalMs must be a positive number.");
   }
 
-  const existingOpenTimes = new Set(
-    candles
-      .filter(hasValidCandleOhlc)
-      .map((candle) => Date.parse(candle.open_time))
-      .filter(Number.isFinite)
-  );
+  const existingOpenTimes = new Set();
+  for (const candle of candles) {
+    if (!hasValidCandleOhlc(candle)) continue;
+    const openTime = Date.parse(candle.open_time);
+    if (Number.isFinite(openTime)) existingOpenTimes.add(openTime);
+  }
   const ranges = [];
   let rangeStart = null;
   let rangeEnd = null;
