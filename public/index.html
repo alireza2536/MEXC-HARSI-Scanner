@@ -868,20 +868,10 @@ function render(job){
   const cancelling=job.status==="cancelling";
   const starting=job.status==="starting";
   const queued=starting&&job.progress?.stage==="queued";
-  // Once every eligible contract has been processed, the scan is no longer
-  // cancellable from the UI. Keep the action locked while final summaries and
-  // timeframe timestamps are persisted, instead of leaving a misleading
-  // "لغو بروزرسانی" button visible at 100%.
-  const progressProcessed=Number(job.progress?.processed)||0;
-  const progressTotal=Number(job.progress?.total)||0;
-  const progressRemaining=Number(job.progress?.remaining);
-  // The processed/remaining counters are authoritative for the UI lock.
-  // Do not require a particular progress-stage event: a delayed or superseded
-  // "finalizing" notification must not leave a completed scan cancellable.
-  const finishing=job.status==="running"
-    && progressTotal>0
-    && progressProcessed>=progressTotal
-    && (Number.isFinite(progressRemaining)?progressRemaining<=0:true);
+  // Keep the scan cancellable while SQLite cleanup and refresh metadata
+  // are still being written inside the open transaction. Lock the button only
+  // at the actual, non-cancellable SQLite COMMIT boundary.
+  const finishing=job.status==="running"&&job.progress?.stage==="committing";
   const activeRefresh=(job.status==="running"||starting)&&!finishing;
   button.disabled=cancelling||finishing;
   button.textContent=cancelling?"در حال لغو...":finishing?"در حال تکمیل...":queued?"در حال شروع...":activeRefresh?"لغو بروزرسانی":"بروزرسانی";
@@ -949,7 +939,7 @@ function render(job){
   }
   const showUpdateStats=scanActive;
   document.querySelector(".progress-details").style.display=showUpdateStats?"flex":"none";
-  message.textContent=job.progress?.warning|| (cancelling?"در حال توقف کامل پردازش...":queued?"در حال آماده‌سازی تایم‌فریم بعدی...":preparing?"دریافت اطلاعات بازار از MEXC...":job.progress?.stage==="finalizing"?"در حال ذخیره نتایج نهایی...":"پردازش: "+Number(processed).toLocaleString("en-US")+" از "+Number(total).toLocaleString("en-US"));
+  message.textContent=job.progress?.warning|| (cancelling?"در حال توقف کامل پردازش...":queued?"در حال آماده‌سازی تایم‌فریم بعدی...":preparing?"دریافت اطلاعات بازار از MEXC...":job.progress?.stage==="committing"?"در حال ثبت نهایی تراکنش SQLite...":job.progress?.stage==="finalizing"?"در حال نهایی‌سازی: "+(job.progress.finalizationStage||"آماده‌سازی ذخیره‌سازی"):"پردازش: "+Number(processed).toLocaleString("en-US")+" از "+Number(total).toLocaleString("en-US"));
   errorCount.textContent="خطا: "+Number(failed).toLocaleString("en-US");
   renderNewCoins(scanErrors);
   renderScanErrors([...scanErrors,...localDisplayErrors],{...scanErrorCounts,...(localDisplayErrors.length?{other:(Number(scanErrorCounts?.other)||0)+localDisplayErrors.length}:{})});
