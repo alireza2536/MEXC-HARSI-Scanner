@@ -310,7 +310,7 @@ async function startAndroidLocalAppOnce({ onStatus } = {}) {
             if (progressPublishTimer === null) {
               progressPublishTimer = setTimeout(flushProgressPublish, 120);
             }
-          }}
+          }
           });
           outcomes.push({ status: "fulfilled", value });
           const metricsAfterTimeframe = requestLimiter.getMetrics?.() || null;
