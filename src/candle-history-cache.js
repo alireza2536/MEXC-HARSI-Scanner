@@ -75,18 +75,22 @@ export function getMissingCandleRanges(candles, expectedStartOpenTime, expectedC
 }
 
 export function hasCompleteCandleWindow(candles, expectedCount, expectedLastOpenTime, intervalMs) {
-  if (!Array.isArray(candles) || candles.length !== expectedCount) return false;
+  if (!Array.isArray(candles) || candles.length !== expectedCount || candles.length === 0) return false;
   if (!Number.isFinite(expectedLastOpenTime) || !Number.isFinite(intervalMs) || intervalMs <= 0) {
     return false;
   }
 
-  if (candles.some((candle) => !hasValidCandleOhlc(candle))) return false;
-  const openTimes = candles.map((candle) => Date.parse(candle.open_time));
-  if (openTimes.some((value) => !Number.isFinite(value))) return false;
-  if (openTimes[openTimes.length - 1] !== expectedLastOpenTime) return false;
+  let previousOpenTime = null;
+  for (let index = 0; index < candles.length; index += 1) {
+    const candle = candles[index];
+    if (!hasValidCandleOhlc(candle)) return false;
 
-  for (let index = 1; index < openTimes.length; index += 1) {
-    if (openTimes[index] - openTimes[index - 1] !== intervalMs) return false;
+    const openTime = Date.parse(candle?.open_time);
+    if (!Number.isFinite(openTime)) return false;
+    if (index > 0 && openTime - previousOpenTime !== intervalMs) return false;
+    if (index === candles.length - 1 && openTime !== expectedLastOpenTime) return false;
+
+    previousOpenTime = openTime;
   }
 
   return true;
