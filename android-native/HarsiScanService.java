@@ -14,6 +14,7 @@ public class HarsiScanService extends Service {
     static final String ACTION_UPDATE = "com.personal.harsi.SCAN_UPDATE";
     static final String ACTION_STOP = "com.personal.harsi.SCAN_STOP";
     static final String ACTION_STOPPED = "com.personal.harsi.SCAN_STOPPED";
+    static final String ACTION_STARTED = "com.personal.harsi.SCAN_STARTED";
     private static final String CHANNEL_ID = "harsi_scan_progress";
     private static final int NOTIFICATION_ID = 4201;
     private PowerManager.WakeLock wakeLock;
@@ -34,6 +35,11 @@ public class HarsiScanService extends Service {
         if (ACTION_START.equals(action)) {
             startForeground(NOTIFICATION_ID, buildNotification("اسکن در حال اجراست", 0, 0, false));
             acquireWakeLock();
+            // Acknowledge only after Android has promoted this service to
+            // foreground and the scan wake lock has been acquired.
+            Intent started = new Intent(ACTION_STARTED);
+            started.setPackage(getPackageName());
+            sendBroadcast(started);
         } else if (ACTION_UPDATE.equals(action)) {
             String message = intent.getStringExtra("message");
             int processed = intent.getIntExtra("processed", 0);
