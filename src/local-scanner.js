@@ -1,4 +1,4 @@
-import { calculateHarsi, HARSI_LENGTH } from "./harsi.js";
+import { calculateHarsiForCandle, HARSI_LENGTH } from "./harsi.js";
 import { getLiveCandleWindow } from "./live-candle-window.js";
 import {
   getMissingCandleRanges,
@@ -430,8 +430,7 @@ export async function runLocalHarsiScan({ mexc, store, maxPrice, nowMs, eligible
           throw new Error("The last two closed candles are unavailable.");
         }
 
-        currentHarsi = calculateHarsi(history.candles)
-          .find((row) => row.open_time === current.open_time);
+        currentHarsi = calculateHarsiForCandle(history.candles, current.open_time);
         if (!currentHarsi) throw new Error("HARSI value is not ready for the last closed candle.");
 
         validCurrentCandles += 1;
