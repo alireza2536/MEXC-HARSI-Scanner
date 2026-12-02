@@ -146,7 +146,7 @@ export function getConsecutiveCandleTail(candles, expectedLastOpenTime, interval
     if (currentTime - previousTime !== intervalMs) break;
     startIndex -= 1;
   }
-  return startIndex === 0 ? ordered : ordered.slice(startIndex);
+  return ordered.slice(startIndex);
 }
 
 function log(event, details = {}) {
