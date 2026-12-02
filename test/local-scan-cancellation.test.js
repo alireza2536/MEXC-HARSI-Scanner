@@ -209,8 +209,11 @@ test("cancelling runLocalHarsiScan rolls back its SQLite batch and allows the ne
   const store = createLocalSqliteStore(sqliteConnection);
   // Keep the scanner's history read deterministic while exercising the real
   // SQLite store implementation for batched writes, rollback, and commit.
-  store.getHistoricalCandles = async (symbol) =>
-    history.map((row) => ({ ...row, symbol }));
+  store.getHistoricalCandlesBatch = async (symbols) =>
+    Object.fromEntries(symbols.map((symbol) => [
+      symbol,
+      history.map((row) => ({ ...row, symbol }))
+    ]));
   const controller = new AbortController();
   const contracts = Array.from({ length: 1 }, (_, index) => ({
     symbol: `INTEGRATION${index}_USDT`,
