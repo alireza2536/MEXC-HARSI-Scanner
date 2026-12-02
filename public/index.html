@@ -875,8 +875,10 @@ function render(job){
   const progressProcessed=Number(job.progress?.processed)||0;
   const progressTotal=Number(job.progress?.total)||0;
   const progressRemaining=Number(job.progress?.remaining);
+  // The processed/remaining counters are authoritative for the UI lock.
+  // Do not require a particular progress-stage event: a delayed or superseded
+  // "finalizing" notification must not leave a completed scan cancellable.
   const finishing=job.status==="running"
-    && job.progress?.stage==="finalizing"
     && progressTotal>0
     && progressProcessed>=progressTotal
     && (Number.isFinite(progressRemaining)?progressRemaining<=0:true);
