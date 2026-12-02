@@ -338,6 +338,9 @@ export async function runLocalHarsiScan({ mexc, store, maxPrice, nowMs, eligible
     workerWaiters.clear();
   }
 
+  // Only newly persisted rows are sent to the live UI. The full results
+  // array is retained for the final summary, not recopied on every symbol.
+  const pendingProgressResults = [];
   function publishProgress(symbol) {
     onProgress?.({
       stage: "scanning",
@@ -350,7 +353,7 @@ export async function runLocalHarsiScan({ mexc, store, maxPrice, nowMs, eligible
       errors: errors.slice(),
       errorCounts: { ...errorCounts },
       symbol,
-      results: results.slice()
+      resultsDelta: pendingProgressResults.splice(0)
     });
   }
 
@@ -391,6 +394,7 @@ export async function runLocalHarsiScan({ mexc, store, maxPrice, nowMs, eligible
               : {}),
             candleOpenTime: item.current.open_time
           });
+          pendingProgressResults.push(results[results.length - 1]);
           if (timeframe === "Min60" && Array.isArray(rollingFourHourRows)) {
             const pair = fourHourRowsBySymbol.get(item.contract.symbol) || [];
             results.push({
@@ -400,6 +404,7 @@ export async function runLocalHarsiScan({ mexc, store, maxPrice, nowMs, eligible
               previousCandleClose: pair.length === 2 ? pair[0].close_price : null,
               candleOpenTime: pair.length === 2 ? pair[1].open_time : item.current.open_time
             });
+            pendingProgressResults.push(results[results.length - 1]);
           }
         }
       } catch (error) {
