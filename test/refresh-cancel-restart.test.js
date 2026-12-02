@@ -207,7 +207,7 @@ test("cancelling one timeframe waits for native stop and permits a stale timefra
 
   await context.invokeRefresh(["Min5"]);
 
-  assert.deepEqual(context.scanCalls, [["Min15"], ["Min5"]], "the stale timeframe must start a fresh scan after cancellation");
+  assert.equal(JSON.stringify(context.scanCalls), JSON.stringify([["Min15"], ["Min5"]]), "the stale timeframe must start a fresh scan after cancellation");
   assert.equal(context.startCalls, 2, "the foreground service must start again for the second scan");
   assert.equal(context.activeJob, "completed", "the second scan must be allowed to complete");
   assert.equal(context.serviceStopUnconfirmed, false);
