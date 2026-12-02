@@ -508,14 +508,29 @@ function updateFilterRows(){
 updateFilterRows();
 let sortDirections={Min5:"desc",Min15:"desc",Min60:"desc"};
 let sortBy="Min5";
-let latestResults=[];
+const latestResultsByKey=new Map();
+let resultsRenderTimer=null;
+function scheduleResultsRender(){
+  if(resultsRenderTimer!==null) return;
+  resultsRenderTimer=setTimeout(()=>{
+    resultsRenderTimer=null;
+    renderRows();
+  },120);
+}
+function flushResultsRender(){
+  if(resultsRenderTimer!==null){
+    clearTimeout(resultsRenderTimer);
+    resultsRenderTimer=null;
+  }
+  renderRows();
+}
 let activeRanges=null;
 let latestProgress=null;
 const fmt=(value)=>value===null||value===undefined?"—":Number(value).toLocaleString("en-US",{maximumFractionDigits:8});
 const fmtHa=(value)=>value===null||value===undefined?"—":Number(value).toFixed(1);
 function groupedResults(){
   const bySymbol=new Map();
-  for(const item of latestResults){
+  for(const item of latestResultsByKey.values()){
     // Normalize MEXC symbol variants before joining timeframe results.
     // Consume the optional separator with USDT (e.g. BTC_USDT -> BTC).
     const symbol=String(item.symbol||"").trim().toUpperCase().replace(/[_-]?USDT$/i,"").replace(/[_-]/g,"");
@@ -836,35 +851,30 @@ function render(job){
       ? job.progress.resultsDelta
       : (Array.isArray(job.progress.results)?job.progress.results:[]);
     if(progressResults.length){
-      const merged=new Map(latestResults.map(item=>[String(item.timeframe)+"|"+String(item.symbol).toUpperCase(),item]));
       let resultsChanged=false;
       for(const item of progressResults){
         const key=String(item.timeframe)+"|"+String(item.symbol).toUpperCase();
-        const previous=merged.get(key);
+        const previous=latestResultsByKey.get(key);
         const changed=!previous
           || Object.keys(item).length!==Object.keys(previous).length
           || Object.keys(item).some(field=>item[field]!==previous[field]);
         if(changed){
-          merged.set(key,item);
+          latestResultsByKey.set(key,item);
           resultsChanged=true;
         }
       }
-      if(resultsChanged){
-        latestResults=[...merged.values()];
-        renderRows();
-      }
+      if(resultsChanged) scheduleResultsRender();
     }
   }else if(summary){
     // Historical summaries restore the result table, not a live progress count.
     scanErrors=summary.errors||[];
     scanErrorCounts=summary.errorCounts||{};
     const summaryResults=Array.isArray(summary.results)?summary.results:[];
-    const currentByKey=new Map(latestResults.map(item=>[String(item.timeframe)+"|"+String(item.symbol).toUpperCase(),item]));
     const summaryByKey=new Map(summaryResults.map(item=>[String(item.timeframe)+"|"+String(item.symbol).toUpperCase(),item]));
-    let summaryResultsChanged=currentByKey.size!==summaryByKey.size;
+    let summaryResultsChanged=latestResultsByKey.size!==summaryByKey.size;
     if(!summaryResultsChanged){
       for(const [key,item] of summaryByKey){
-        const previous=currentByKey.get(key);
+        const previous=latestResultsByKey.get(key);
         if(!previous
           || Object.keys(item).length!==Object.keys(previous).length
           || Object.keys(item).some(field=>item[field]!==previous[field])){
@@ -874,8 +884,9 @@ function render(job){
       }
     }
     if(summaryResultsChanged){
-      latestResults=summaryResults;
-      renderRows();
+      latestResultsByKey.clear();
+      for(const [key,item] of summaryByKey) latestResultsByKey.set(key,item);
+      flushResultsRender();
     }
     latestProgress=null;
   }
