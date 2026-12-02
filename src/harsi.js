@@ -57,24 +57,27 @@ function toFiniteNumber(value, field, symbol) {
  * settings: HARSI RSI length 200 and Open Smoothing 1.
  * Inputs must be chronological, closed OHLCV candles.
  */
-function calculateHarsiInternal(candles, targetOpenTime = null, onlyTarget = false) {
+function calculateHarsiInternal(candles, targetOpenTime = null, onlyTarget = false, assumeChronological = false) {
   if (!Array.isArray(candles)) throw new TypeError("Candles must be an array.");
 
-  // Scanner history is already chronological. Reuse it directly to avoid an
-  // allocation and O(n log n) sort for every symbol; sort only out-of-order input.
+  // The scanner may skip this check only after getConsecutiveCandleTail
+  // has verified valid, strictly chronological candles. Public entry points
+  // retain the defensive ordering behavior for arbitrary caller input.
   let ordered = candles;
-  let previousOpenTime = ordered.length > 0
-    ? Date.parse(ordered[0].open_time)
-    : 0;
-  for (let index = 1; index < ordered.length; index += 1) {
-    const currentOpenTime = Date.parse(ordered[index].open_time);
-    if (currentOpenTime < previousOpenTime) {
-      ordered = [...candles].sort(
-        (left, right) => Date.parse(left.open_time) - Date.parse(right.open_time)
-      );
-      break;
+  if (!assumeChronological) {
+    let previousOpenTime = ordered.length > 0
+      ? Date.parse(ordered[0].open_time)
+      : 0;
+    for (let index = 1; index < ordered.length; index += 1) {
+      const currentOpenTime = Date.parse(ordered[index].open_time);
+      if (currentOpenTime < previousOpenTime) {
+        ordered = [...candles].sort(
+          (left, right) => Date.parse(left.open_time) - Date.parse(right.open_time)
+        );
+        break;
+      }
+      previousOpenTime = currentOpenTime;
     }
-    previousOpenTime = currentOpenTime;
   }
   if (ordered.length === 0) return [];
 
@@ -173,4 +176,16 @@ export function calculateHarsiForCandle(candles, targetOpenTime) {
     throw new TypeError("A target candle open_time is required.");
   }
   return calculateHarsiInternal(candles, targetOpenTime, true);
+}
+
+
+/**
+ * Scanner-only fast path. The caller must pass history already validated by
+ * getConsecutiveCandleTail; arbitrary input should use calculateHarsiForCandle.
+ */
+export function calculateHarsiForOrderedCandle(candles, targetOpenTime) {
+  if (typeof targetOpenTime !== "string" || targetOpenTime.length === 0) {
+    throw new TypeError("A target candle open_time is required.");
+  }
+  return calculateHarsiInternal(candles, targetOpenTime, true, true);
 }
