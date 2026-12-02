@@ -442,21 +442,18 @@ export async function runLocalHarsiScan({ mexc, store, maxPrice, nowMs, eligible
       try {
         const rollingFourHourRows = await store.persistCurrentBatch(batch, timeframe, signal);
         if (signal?.aborted) throw new DOMException("Scan was stopped.", "AbortError");
-        // Group and sort rolling 4h rows once per persisted batch instead of
-        // filtering and sorting the full array separately for every symbol.
-        const fourHourRowsBySymbol = new Map();
-        if (timeframe === "Min60" && Array.isArray(rollingFourHourRows)) {
-          for (const row of rollingFourHourRows) {
-            let rows = fourHourRowsBySymbol.get(row.symbol);
-            if (!rows) {
-              rows = [];
-              fourHourRowsBySymbol.set(row.symbol, rows);
-            }
-            rows.push(row);
-          }
-        }
+        // Rolling 4h rows follow batch order; each symbol contributes
+        // either two consecutive rows or none when aggregation is invalid.
+        let rollingFourHourRowIndex = 0;
         updatedContracts += batch.length;
         for (const item of batch) {
+          const firstFourHourRow = rollingFourHourRows?.[rollingFourHourRowIndex];
+          const secondFourHourRow = rollingFourHourRows?.[rollingFourHourRowIndex + 1];
+          const hasFourHourPair = timeframe === "Min60"
+            && Array.isArray(rollingFourHourRows)
+            && firstFourHourRow?.symbol === item.contract.symbol
+            && secondFourHourRow?.symbol === item.contract.symbol;
+          if (hasFourHourPair) rollingFourHourRowIndex += 2;
           results.push({
             timeframe,
             symbol: item.contract.symbol,
@@ -471,13 +468,12 @@ export async function runLocalHarsiScan({ mexc, store, maxPrice, nowMs, eligible
           });
           pendingProgressResults.push(results[results.length - 1]);
           if (timeframe === "Min60" && Array.isArray(rollingFourHourRows)) {
-            const pair = fourHourRowsBySymbol.get(item.contract.symbol) || [];
             results.push({
               timeframe: "Min240",
               symbol: item.contract.symbol,
-              candleClose: pair.length === 2 ? pair[1].close_price : null,
-              previousCandleClose: pair.length === 2 ? pair[0].close_price : null,
-              candleOpenTime: pair.length === 2 ? pair[1].open_time : item.current.open_time
+              candleClose: hasFourHourPair ? secondFourHourRow.close_price : null,
+              previousCandleClose: hasFourHourPair ? firstFourHourRow.close_price : null,
+              candleOpenTime: hasFourHourPair ? secondFourHourRow.open_time : item.current.open_time
             });
             pendingProgressResults.push(results[results.length - 1]);
           }
