@@ -57,7 +57,7 @@ function toFiniteNumber(value, field, symbol) {
  * settings: HARSI RSI length 200 and Open Smoothing 1.
  * Inputs must be chronological, closed OHLCV candles.
  */
-export function calculateHarsi(candles) {
+function calculateHarsiInternal(candles, targetOpenTime = null, onlyTarget = false) {
   if (!Array.isArray(candles)) throw new TypeError("Candles must be an array.");
 
   // Scanner history is already chronological. Reuse it directly to avoid an
@@ -87,7 +87,7 @@ export function calculateHarsi(candles) {
   const highRsiValues = rsiValues(highs, HARSI_LENGTH).map((value) => value === null ? null : value - 50);
   const lowRsiValues = rsiValues(lows, HARSI_LENGTH).map((value) => value === null ? null : value - 50);
 
-  const output = [];
+  const output = onlyTarget ? null : [];
   const haOpen = Array(ordered.length).fill(null);
   const haClose = Array(ordered.length).fill(null);
 
@@ -126,7 +126,7 @@ export function calculateHarsi(candles) {
     haOpen[index] = openValue;
     haClose[index] = closeValue;
 
-    output.push({
+    const row = {
       symbol: ordered[index].symbol,
       open_time: ordered[index].open_time,
       close_time: ordered[index].close_time,
@@ -140,8 +140,29 @@ export function calculateHarsi(candles) {
       ha_close: closeValue,
       scan_match: null,
       calculation_version: CALCULATION_VERSION
-    });
+    };
+    if (onlyTarget) {
+      if (row.open_time === targetOpenTime) return row;
+    } else {
+      output.push(row);
+    }
   }
 
   return output;
+}
+
+export function calculateHarsi(candles) {
+  return calculateHarsiInternal(candles);
+}
+
+/**
+ * Calculates the same HARSI series as calculateHarsi, but materializes only
+ * the requested candle row. Historical RSI and Heikin Ashi state are still
+ * processed in order so the returned values remain identical.
+ */
+export function calculateHarsiForCandle(candles, targetOpenTime) {
+  if (typeof targetOpenTime !== "string" || targetOpenTime.length === 0) {
+    throw new TypeError("A target candle open_time is required.");
+  }
+  return calculateHarsiInternal(candles, targetOpenTime, true);
 }
