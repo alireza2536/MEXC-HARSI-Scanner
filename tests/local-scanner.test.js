@@ -474,6 +474,7 @@ test("rolling 4-hour aggregation builds two overlapping-window source candles", 
   assert.equal(first[0].low_price, hourly[0].low_price);
   assert.equal(first[0].close_price, hourly[3].close_price);
   assert.equal(first[0].volume, 46);
+  assert.equal(first[0].amount, 4006);
   assert.equal(first[1].open_time, hourly[4].open_time);
   assert.equal(first[1].close_time, hourly[7].close_time);
 
@@ -486,6 +487,9 @@ test("rolling 4-hour aggregation builds two overlapping-window source candles", 
   assert.equal(shifted.length, 2);
   assert.equal(shifted[0].open_time, hourly[1].open_time);
   assert.equal(shifted[1].open_time, hourly[5].open_time);
+
+  const reversed = aggregateRollingFourHourCandles([...hourly].reverse());
+  assert.deepEqual(reversed, first);
 });
 
 test("rolling 4-hour aggregation rejects missing or non-consecutive hourly candles", () => {
@@ -746,4 +750,26 @@ test("daily VWAP returns null when today's candles have no positive valid volume
     vwap_daily: null,
     daily_candle_count: 1
   });
+});
+
+
+test("rolling 4-hour aggregation preserves zero defaults and rejects non-finite totals", () => {
+  const start = Date.parse("2026-11-26T00:00:00.000Z");
+  const hourly = Array.from({ length: 8 }, (_, index) => ({
+    symbol: "BTC_USDT",
+    open_time: new Date(start + index * 3600000).toISOString(),
+    close_time: new Date(start + (index + 1) * 3600000).toISOString(),
+    open_price: 100, high_price: 101, low_price: 99, close_price: 100,
+    volume: 1, amount: 10
+  }));
+  hourly[0] = { ...hourly[0], volume: null, amount: null };
+  const aggregated = aggregateRollingFourHourCandles(hourly);
+  assert.equal(aggregated.length, 2);
+  assert.equal(aggregated[0].volume, 3);
+  assert.equal(aggregated[0].amount, 30);
+
+  const invalidVolume = hourly.map((item, index) => index === 2
+    ? { ...item, volume: Number.NaN }
+    : item);
+  assert.deepEqual(aggregateRollingFourHourCandles(invalidVolume), []);
 });
