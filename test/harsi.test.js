@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { calculateHarsi, calculateHarsiForCandle } from "../src/harsi.js";
+import { calculateHarsi, calculateHarsiForCandle, calculateHarsiForOrderedCandle } from "../src/harsi.js";
 
 function makeCandles(count, symbol = "TEST_USDT") {
   return Array.from({ length: count }, (_, index) => {
@@ -171,6 +171,17 @@ test("HARSI single-candle calculation exactly matches the full series result", (
     const targetOpenTime = candles.at(-1).open_time;
     const expected = fullRows.find((row) => row.open_time === targetOpenTime);
     assert.deepEqual(calculateHarsiForCandle(candles, targetOpenTime), expected);
+  }
+});
+
+test("scanner chronological fast path exactly matches the defensive single-candle calculation", () => {
+  for (const count of [201, 202, 288, 500, 550]) {
+    const candles = makeCandles(count);
+    const targetOpenTime = candles.at(-1).open_time;
+    assert.deepEqual(
+      calculateHarsiForOrderedCandle(candles, targetOpenTime),
+      calculateHarsiForCandle(candles, targetOpenTime)
+    );
   }
 });
 
