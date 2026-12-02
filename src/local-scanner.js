@@ -441,9 +441,9 @@ export async function runLocalHarsiScan({ mexc, store, maxPrice, nowMs, eligible
   // Only newly persisted rows are sent to the live UI. The full results
   // array is retained for the final summary, not recopied on every symbol.
   const pendingProgressResults = [];
-  function publishProgress(symbol) {
+  function publishProgress(symbol, stage = "scanning") {
     onProgress?.({
-      stage: "scanning",
+      stage,
       processed: processedContracts,
       total: contracts.length,
       remaining: Math.max(0, contracts.length - processedContracts),
@@ -641,6 +641,11 @@ export async function runLocalHarsiScan({ mexc, store, maxPrice, nowMs, eligible
     signal?.removeEventListener("abort", wakeWorkers);
   }
   throwIfAborted();
+
+  // All contracts have been visited. From here the remaining work is only
+  // flushing the last persistence batch and waiting for queued SQLite writes.
+  // Tell the UI this is finalization, not an active/cancellable symbol scan.
+  publishProgress(null, "finalizing");
 
   throwIfAborted();
   if (pending.length) {
