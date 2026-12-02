@@ -36,7 +36,12 @@ export function mergeCandleHistory(existing, incoming, maxCandles) {
   }
 
   const byOpenTime = new Map();
-  for (const candle of [...existing, ...incoming]) {
+  // Insert cached candles first, then incoming candles so fresh data continues
+  // to replace cached rows with the same open_time without a combined array.
+  for (const candle of existing) {
+    byOpenTime.set(candle.open_time, candle);
+  }
+  for (const candle of incoming) {
     byOpenTime.set(candle.open_time, candle);
   }
 
