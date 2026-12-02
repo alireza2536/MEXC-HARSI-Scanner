@@ -25,6 +25,8 @@ import com.getcapacitor.annotation.PermissionCallback;
     }
 )
 public class BackgroundScanPlugin extends Plugin {
+    // Remains true after a start timeout until the late-starting service is stopped.
+    private volatile boolean startPending = false;
     @PluginMethod
     public void requestNotificationPermission(PluginCall call) {
         if (Build.VERSION.SDK_INT < 33 || getPermissionState("notifications") == PermissionState.GRANTED) {
@@ -51,6 +53,7 @@ public class BackgroundScanPlugin extends Plugin {
         final android.content.BroadcastReceiver startedReceiver = new android.content.BroadcastReceiver() {
             @Override
             public void onReceive(android.content.Context context, Intent intent) {
+                startPending = false;
                 if (!finished.compareAndSet(false, true)) return;
                 handler.removeCallbacksAndMessages(null);
                 try { getContext().unregisterReceiver(this); } catch (Exception ignored) {}
@@ -72,8 +75,10 @@ public class BackgroundScanPlugin extends Plugin {
             handler.postDelayed(timeout, timeoutMs);
             Intent intent = new Intent(getContext(), HarsiScanService.class);
             intent.setAction(HarsiScanService.ACTION_START);
+            startPending = true;
             getContext().startForegroundService(intent);
         } catch (Exception error) {
+            startPending = false;
             if (finished.compareAndSet(false, true)) {
                 handler.removeCallbacks(timeout);
                 try { getContext().unregisterReceiver(startedReceiver); } catch (Exception ignored) {}
@@ -141,10 +146,12 @@ public class BackgroundScanPlugin extends Plugin {
     public void stop(PluginCall call) {
         final long timeoutMs = 15000L;
         final java.util.concurrent.atomic.AtomicBoolean finished = new java.util.concurrent.atomic.AtomicBoolean(false);
+        final java.util.concurrent.atomic.AtomicBoolean stopRequested = new java.util.concurrent.atomic.AtomicBoolean(false);
         final android.os.Handler handler = new android.os.Handler(android.os.Looper.getMainLooper());
         final android.content.BroadcastReceiver stoppedReceiver = new android.content.BroadcastReceiver() {
             @Override
             public void onReceive(android.content.Context context, Intent intent) {
+                startPending = false;
                 if (!finished.compareAndSet(false, true)) return;
                 handler.removeCallbacksAndMessages(null);
                 try { getContext().unregisterReceiver(this); } catch (Exception ignored) {}
@@ -156,27 +163,44 @@ public class BackgroundScanPlugin extends Plugin {
             try { getContext().unregisterReceiver(stoppedReceiver); } catch (Exception ignored) {}
             call.reject("مهلت ۱۵ ثانیه‌ای برای تأیید توقف سرویس اسکن تمام شد؛ وضعیت سرویس را بررسی کنید.");
         };
-        IntentFilter filter = new IntentFilter(HarsiScanService.ACTION_STOPPED);
+        final Intent serviceIntent = new Intent(getContext(), HarsiScanService.class);
+        // stopService() can return false while a prior startForegroundService()
+        // request is still queued by Android. Retry until that late start is
+        // observable and stopped; never treat "not running yet" as "stopped".
+        final Runnable stopAttempt = new Runnable() {
+            @Override
+            public void run() {
+                if (finished.get() || stopRequested.get()) return;
+                boolean wasRunning = getContext().stopService(serviceIntent);
+                if (wasRunning) {
+                    stopRequested.set(true);
+                    return; // Wait for ACTION_STOPPED.
+                }
+                if (!startPending) {
+                    if (finished.compareAndSet(false, true)) {
+                        handler.removeCallbacks(timeout);
+                        try { getContext().unregisterReceiver(stoppedReceiver); } catch (Exception ignored) {}
+                        call.resolve();
+                    }
+                    return;
+                }
+                handler.postDelayed(this, 100L);
+            }
+        };
         try {
+            IntentFilter filter = new IntentFilter(HarsiScanService.ACTION_STOPPED);
             if (Build.VERSION.SDK_INT >= 33) {
                 getContext().registerReceiver(stoppedReceiver, filter, android.content.Context.RECEIVER_NOT_EXPORTED);
             } else {
                 getContext().registerReceiver(stoppedReceiver, filter);
             }
             handler.postDelayed(timeout, timeoutMs);
-            Intent serviceIntent = new Intent(getContext(), HarsiScanService.class);
-            boolean wasRunning = getContext().stopService(serviceIntent);
-            if (!wasRunning && finished.compareAndSet(false, true)) {
-                handler.removeCallbacks(timeout);
-                try { getContext().unregisterReceiver(stoppedReceiver); } catch (Exception ignored) {}
-                call.resolve();
-            }
+            stopAttempt.run();
         } catch (Exception error) {
             if (finished.compareAndSet(false, true)) {
-                handler.removeCallbacks(timeout);
+                handler.removeCallbacksAndMessages(null);
                 try { getContext().unregisterReceiver(stoppedReceiver); } catch (Exception ignored) {}
                 call.reject("توقف سرویس اسکن ناموفق بود: " + error.getMessage(), error);
             }
         }
-    }
-}
+    }}
