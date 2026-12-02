@@ -45,13 +45,40 @@ public class BackgroundScanPlugin extends Plugin {
 
     @PluginMethod
     public void start(PluginCall call) {
-        Intent intent = new Intent(getContext(), HarsiScanService.class);
-        intent.setAction(HarsiScanService.ACTION_START);
+        final long timeoutMs = 10000L;
+        final java.util.concurrent.atomic.AtomicBoolean finished = new java.util.concurrent.atomic.AtomicBoolean(false);
+        final android.os.Handler handler = new android.os.Handler(android.os.Looper.getMainLooper());
+        final android.content.BroadcastReceiver startedReceiver = new android.content.BroadcastReceiver() {
+            @Override
+            public void onReceive(android.content.Context context, Intent intent) {
+                if (!finished.compareAndSet(false, true)) return;
+                handler.removeCallbacksAndMessages(null);
+                try { getContext().unregisterReceiver(this); } catch (Exception ignored) {}
+                call.resolve();
+            }
+        };
+        final Runnable timeout = () -> {
+            if (!finished.compareAndSet(false, true)) return;
+            try { getContext().unregisterReceiver(startedReceiver); } catch (Exception ignored) {}
+            call.reject("سرویس اسکن در مهلت ۱۰ ثانیه‌ای وارد حالت foreground نشد.");
+        };
+        IntentFilter filter = new IntentFilter(HarsiScanService.ACTION_STARTED);
         try {
+            if (Build.VERSION.SDK_INT >= 33) {
+                getContext().registerReceiver(startedReceiver, filter, android.content.Context.RECEIVER_NOT_EXPORTED);
+            } else {
+                getContext().registerReceiver(startedReceiver, filter);
+            }
+            handler.postDelayed(timeout, timeoutMs);
+            Intent intent = new Intent(getContext(), HarsiScanService.class);
+            intent.setAction(HarsiScanService.ACTION_START);
             getContext().startForegroundService(intent);
-            call.resolve();
         } catch (Exception error) {
-            call.reject("شروع سرویس پس‌زمینه ناموفق بود: " + error.getMessage(), error);
+            if (finished.compareAndSet(false, true)) {
+                handler.removeCallbacks(timeout);
+                try { getContext().unregisterReceiver(startedReceiver); } catch (Exception ignored) {}
+                call.reject("شروع سرویس پس‌زمینه ناموفق بود: " + error.getMessage(), error);
+            }
         }
     }
 
