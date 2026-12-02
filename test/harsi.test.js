@@ -89,3 +89,19 @@ test("HARSI sorts candles chronologically before calculating", () => {
 test("HARSI returns no rows when there is insufficient RSI history", () => {
   assert.deepEqual(calculateHarsi(makeCandles(200)), []);
 });
+
+test("HARSI keeps chronological input unchanged while processing it", () => {
+  const candles = makeCandles(288);
+  const originalOrder = candles.map((candle) => candle.open_time);
+  calculateHarsi(candles);
+  assert.deepEqual(candles.map((candle) => candle.open_time), originalOrder);
+});
+
+test("HARSI sorts out-of-order input without mutating the caller's array", () => {
+  const candles = makeCandles(288);
+  const shuffled = [...candles].reverse();
+  const originalOrder = shuffled.map((candle) => candle.open_time);
+  const result = calculateHarsi(shuffled);
+  assert.deepEqual(result.map((row) => row.open_time), originalOrder.slice().reverse());
+  assert.deepEqual(shuffled.map((candle) => candle.open_time), originalOrder);
+});
