@@ -105,6 +105,65 @@ test("Min5 batches never persist daily VWAP even if one is supplied", async () =
   assert.deepEqual(db.events, ["begin", "commit"]);
 });
 
+test("scan can abort during finalization before the SQLite COMMIT boundary", async () => {
+  const db = fakeConnection();
+  const store = createLocalSqliteStore(db);
+  await store.initialize();
+  await store.beginScanTransaction();
+  const controller = new AbortController();
+  const stages = [];
+  let beforeCommitCalled = false;
+
+  await assert.rejects(
+    store.commitScan({
+      timeframes: ["Min15"],
+      serverNowIso: "2026-11-24T00:01:00.000Z",
+      refreshEntries: [{ timeframe: "Min15", candleCloseTime: "2026-11-24T00:15:00.000Z" }]
+    }, controller.signal, {
+      onStage(stage) {
+        stages.push(stage);
+        controller.abort();
+      },
+      onBeforeCommit() {
+        beforeCommitCalled = true;
+      }
+    }),
+    { name: "AbortError" }
+  );
+
+  assert.deepEqual(stages, ["پاک‌سازی نتایج HARSI"]);
+  assert.equal(beforeCommitCalled, false);
+  assert.deepEqual(db.events, ["begin"]);
+  await store.rollbackScanTransaction();
+  assert.deepEqual(db.events, ["begin", "rollback"]);
+});
+
+test("onBeforeCommit fires only after every cancellable finalization stage", async () => {
+  const db = fakeConnection();
+  const store = createLocalSqliteStore(db);
+  await store.initialize();
+  await store.beginScanTransaction();
+  const events = [];
+
+  await store.commitScan({
+    timeframes: ["Min15"],
+    serverNowIso: "2026-11-24T00:01:00.000Z",
+    refreshEntries: [{ timeframe: "Min15", candleCloseTime: "2026-11-24T00:15:00.000Z" }]
+  }, undefined, {
+    onStage(stage) { events.push(stage); },
+    onBeforeCommit() { events.push("COMMIT boundary"); }
+  });
+
+  assert.deepEqual(events, [
+    "پاک‌سازی نتایج HARSI",
+    "پاک‌سازی تاریخچه کندل‌ها",
+    "پاک‌سازی تاریخچه VWAP روزانه",
+    "ذخیره زمان‌های به‌روزرسانی",
+    "COMMIT boundary"
+  ]);
+  assert.deepEqual(db.events, ["begin", "commit"]);
+});
+
 test("final cleanup and refresh metadata commit the scan transaction exactly once", async () => {
   const db = fakeConnection();
   const store = createLocalSqliteStore(db);
