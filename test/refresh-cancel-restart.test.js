@@ -184,3 +184,31 @@ test("cancelling one timeframe waits for native stop and permits a stale timefra
     state.invokeRefresh = refreshNow;
     state.invokeCancel = cancelNow;
   `.replace("REFRESH_FUNCTION", refreshFunction).replace("CANCEL_FUNCTION", cancelMethod);
+
+
+  vm.runInNewContext(harness, context);
+  const firstRefresh = context.invokeRefresh(["Min15"]);
+  await firstScanStarted;
+
+  const cancellation = context.invokeCancel();
+  await new Promise((resolve) => setImmediate(resolve));
+
+  assert.equal(context.scanCalls.length, 1, "the first timeframe scan should have started exactly once");
+  assert.equal(context.stopCalls, 1, "cancellation must request native service shutdown");
+  assert.equal(context.startCalls, 1);
+  assert.equal(context.refreshInFlight !== null, true, "refresh lock must remain held until native stop is confirmed");
+
+  releaseFirstStop();
+  await cancellation;
+  await firstRefresh;
+
+  assert.equal(context.refreshInFlight, null, "refresh lock must be released after native stop confirmation");
+  assert.equal(context.activeJob, "paused", "the cancelled scan must end in paused state");
+
+  await context.invokeRefresh(["Min5"]);
+
+  assert.deepEqual(context.scanCalls, [["Min15"], ["Min5"]], "the stale timeframe must start a fresh scan after cancellation");
+  assert.equal(context.startCalls, 2, "the foreground service must start again for the second scan");
+  assert.equal(context.activeJob, "completed", "the second scan must be allowed to complete");
+  assert.equal(context.serviceStopUnconfirmed, false);
+});
