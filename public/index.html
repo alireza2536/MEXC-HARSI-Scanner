@@ -337,6 +337,13 @@ function toggleTimeframe(value){
   // The dedicated "لغو بروزرسانی" button is the only cancellation control.
   if(scanActive) return;
   const removing=selectedTimeframes.has(value);
+  // A freshness decision requires both the persisted successful-refresh
+  // timestamp and a synchronized MEXC server clock. Never fail open when the
+  // clock has not arrived yet; otherwise a fresh timeframe can be selected.
+  if(!removing&&getCurrentServerTimeMs()===null){
+    addDisplayError("ساعت سرور MEXC هنوز دریافت نشده است؛ تازگی تایم‌فریم قابل بررسی نیست. چند لحظه صبر کنید و دوباره انتخاب کنید.");
+    return;
+  }
   if(!removing&&isTimeframeUpToDate(value)){
     showUpToDate(value);
     return;
