@@ -135,6 +135,10 @@ test("15-minute scanner uses only the last fully closed candle for HARSI and res
   assert.equal(progress.flatMap((item) => item.resultsDelta || []).length, summary.results.length);
   assert.deepEqual(progress.flatMap((item) => item.resultsDelta || []), summary.results);
   assert.equal(progress.every((item) => !Object.hasOwn(item, "results")), true);
+  assert.equal(progress[0].errors, progress.at(-1).errors);
+  assert.equal(progress[0].errorCounts, progress.at(-1).errorCounts);
+  assert.equal(Object.isFrozen(progress[0].errors), true);
+  assert.equal(Object.isFrozen(progress[0].errorCounts), true);
   assert.equal(calls.maxPrice, null);
   assert.equal(calls.pruneResults, 1);
   assert.equal(calls.pruneHistory, 0);
