@@ -510,11 +510,15 @@ let sortDirections={Min5:"desc",Min15:"desc",Min60:"desc"};
 let sortBy="Min5";
 const latestResultsByKey=new Map();
 let resultsRenderTimer=null;
-function scheduleResultsRender(){
+let pendingResultsRenderSymbols=new Set();
+function scheduleResultsRender(changedSymbols=[]){
+  for(const symbol of changedSymbols) pendingResultsRenderSymbols.add(symbol);
   if(resultsRenderTimer!==null) return;
   resultsRenderTimer=setTimeout(()=>{
     resultsRenderTimer=null;
-    renderRows();
+    const changedSymbols=pendingResultsRenderSymbols;
+    pendingResultsRenderSymbols=new Set();
+    renderRows(changedSymbols);
   },120);
 }
 function flushResultsRender(){
@@ -522,6 +526,7 @@ function flushResultsRender(){
     clearTimeout(resultsRenderTimer);
     resultsRenderTimer=null;
   }
+  pendingResultsRenderSymbols.clear();
   renderRows();
 }
 let activeRanges=null;
@@ -595,9 +600,38 @@ function updateResultsUpdateTimes(){
     label.textContent=day+time;
   }
 }
-function renderRows(){
+const resultRowsBySymbol=new Map();
+let emptyResultsRow=null;
+function createResultRow(item,index){
+  const tr=document.createElement("tr");
+  const td=document.createElement("td");
+  td.colSpan=4;
+  td.className="coin-card-cell";
+  const card=document.createElement("div");
+  card.className="coin-card";
+  card.style.gridTemplateColumns="repeat(4,minmax(0,1fr))";
+  const coinCell=document.createElement("span");
+  card.append(coinCell);
+  for(let column=0;column<3;column++) card.append(document.createElement("span"));
+  td.append(card);
+  tr.append(td);
+  updateResultRow(tr,item,index);
+  return tr;
+}
+function updateResultRow(tr,item,index){
+  const card=tr.firstElementChild.firstElementChild;
+  card.className="coin-card"+(index%2===0?" alt":"");
+  const cells=card.children;
+  cells[0].textContent=item.symbol;
+  for(const [cellIndex,timeframe] of ["Min5","Min15","Min60"].entries()){
+    const value=item[timeframe];
+    const cell=cells[cellIndex+1];
+    cell.className=value===null||value===undefined?"ha-zero":value>0?"ha-positive":value<0?"ha-negative":"ha-zero";
+    cell.textContent=fmtHa(value);
+  }
+}
+function renderRows(changedSymbols=null){
   updateResultsColumns();
-  rows.replaceChildren();
   const filterRangeTimeframes=activeRanges?Object.keys(activeRanges):[];
   const all=groupedResults();
   updateResultsUpdateTimes(all);
@@ -618,34 +652,43 @@ function renderRows(){
     const difference=av-bv;
     return direction==="asc"?difference:-difference;
   });
-  for(const [index,item] of results.entries()){
-    const tr=document.createElement("tr");
-    const td=document.createElement("td");
-    td.colSpan=4;
-    td.className="coin-card-cell";
-    const card=document.createElement("div");
-    card.className="coin-card"+(index%2===0?" alt":"");
-    const visibleTimeframes=["Min5","Min15","Min60"];
-    card.style.gridTemplateColumns="repeat(4,minmax(0,1fr))";
-    const coinCell=document.createElement("span");
-    coinCell.textContent=item.symbol;
-    card.append(coinCell);
-    for(const timeframe of visibleTimeframes){
-      const cell=document.createElement("span");
-      const value=item[timeframe];
-      cell.classList.add(value===null||value===undefined?"ha-zero":value>0?"ha-positive":value<0?"ha-negative":"ha-zero");
-      cell.textContent=fmtHa(value);
-      card.append(cell);
+
+  const visibleSymbols=new Set(results.map(item=>item.symbol));
+  for(const [symbol,tr] of resultRowsBySymbol){
+    if(!visibleSymbols.has(symbol)){
+      tr.remove();
+      resultRowsBySymbol.delete(symbol);
     }
-    td.append(card);
-    tr.append(td);
-    rows.append(tr);
   }
-  if(!results.length){
-    const tr=document.createElement("tr");
-    const td=document.createElement("td");td.colSpan=4;td.className="muted";
-    td.textContent=coinSearchTerm?"ارزی با این نام پیدا نشد.":all.length?"مقداری در این بازه پیدا نشد.":"مقداری برای نمایش وجود ندارد.";
-    tr.append(td);rows.append(tr);
+  if(results.length){
+    if(emptyResultsRow){emptyResultsRow.remove();emptyResultsRow=null;}
+    for(const [index,item] of results.entries()){
+      let tr=resultRowsBySymbol.get(item.symbol);
+      const isNew=!tr;
+      if(isNew){
+        tr=createResultRow(item,index);
+        resultRowsBySymbol.set(item.symbol,tr);
+      }else if(!changedSymbols||changedSymbols.has(item.symbol)){
+        updateResultRow(tr,item,index);
+      }else{
+        const card=tr.firstElementChild.firstElementChild;
+        card.className="coin-card"+(index%2===0?" alt":"");
+      }
+      const currentAtIndex=rows.children[index];
+      if(currentAtIndex!==tr) rows.insertBefore(tr,currentAtIndex||null);
+    }
+  }else{
+    for(const tr of resultRowsBySymbol.values()) tr.remove();
+    resultRowsBySymbol.clear();
+    if(!emptyResultsRow){
+      emptyResultsRow=document.createElement("tr");
+      const td=document.createElement("td");td.colSpan=4;td.className="muted";
+      emptyResultsRow.append(td);
+    }
+    emptyResultsRow.firstElementChild.textContent=coinSearchTerm
+      ?"ارزی با این نام پیدا نشد.":all.length
+        ?"مقداری در این بازه پیدا نشد.":"مقداری برای نمایش وجود ندارد.";
+    if(rows.firstElementChild!==emptyResultsRow) rows.replaceChildren(emptyResultsRow);
   }
   const numberFormat=new Intl.NumberFormat("en-US");
   filterMessage.textContent=numberFormat.format(results.length)+" ارز دارای شرط";
@@ -852,6 +895,7 @@ function render(job){
       : (Array.isArray(job.progress.results)?job.progress.results:[]);
     if(progressResults.length){
       let resultsChanged=false;
+      const changedSymbols=new Set();
       for(const item of progressResults){
         const key=String(item.timeframe)+"|"+String(item.symbol).toUpperCase();
         const previous=latestResultsByKey.get(key);
@@ -860,10 +904,12 @@ function render(job){
           || Object.keys(item).some(field=>item[field]!==previous[field]);
         if(changed){
           latestResultsByKey.set(key,item);
+          const normalizedSymbol=String(item.symbol||"").trim().toUpperCase().replace(/[_-]?USDT$/i,"").replace(/[_-]/g,"");
+          if(normalizedSymbol) changedSymbols.add(normalizedSymbol);
           resultsChanged=true;
         }
       }
-      if(resultsChanged) scheduleResultsRender();
+      if(resultsChanged) scheduleResultsRender(changedSymbols);
     }
   }else if(summary){
     // Historical summaries restore the result table, not a live progress count.
