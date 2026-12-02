@@ -6,6 +6,7 @@ test("daily VWAP reuses complete cached 15m candles and falls back when any inte
   const makeCandle = (index) => ({
     symbol: "VWAP_TEST_USDT",
     open_time: new Date(dayStart + index * 900000).toISOString(),
+    open_price: 100 + index,
     high_price: 102 + index, low_price: 98 + index, close_price: 100 + index,
     volume: 10, amount: 1000
   });
@@ -133,7 +134,8 @@ test("15-minute scanner uses only the last fully closed candle for HARSI and res
   assert.equal(calls.maxPrice, null);
   assert.equal(calls.pruneResults, 1);
   assert.equal(calls.pruneHistory, 0);
-  assert.equal(calls.candleRequests, 1);
+  // The complete 15m history already includes today's closed candles, so VWAP reuses it.
+  assert.equal(calls.candleRequests, 0);
   assert.equal(calls.persist.length, 1);
   assert.equal(summary.eligibleContracts, 1);
   assert.equal(summary.updatedContracts, 1);
