@@ -1,5 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { getConsecutiveCandleTail } from "../src/local-scanner.js";
 import {
   getMissingCandleRanges,
   hasCompleteCandleWindow,
@@ -134,4 +135,50 @@ test("OHLC validation rejects empty, zero, and impossible price ranges", async (
   assert.equal(hasValidCandleOhlc({ ...valid, close_price: "" }), false);
   assert.equal(hasValidCandleOhlc({ ...valid, low_price: 0 }), false);
   assert.equal(hasValidCandleOhlc({ ...valid, high_price: 9 }), false);
+});
+
+
+function tailCandle(openTime, closePrice, overrides = {}) {
+  const price = Math.max(closePrice, 0.0001);
+  return {
+    open_time: new Date(openTime).toISOString(),
+    open_price: price,
+    high_price: price,
+    low_price: price,
+    close_price: price,
+    ...overrides
+  };
+}
+
+test("consecutive candle tail keeps the ordered valid fast path and returns the expected continuous tail", () => {
+  const start = Date.UTC(2026, 0, 1, 0, 0);
+  const interval = 15 * 60 * 1000;
+  const candles = Array.from({ length: 5 }, (_, index) => tailCandle(start + index * interval, index + 1));
+  const result = getConsecutiveCandleTail(candles, start + 4 * interval, interval);
+
+  assert.deepEqual(result, candles);
+  assert.notEqual(result, candles);
+});
+
+test("consecutive candle tail preserves fallback behavior for unordered and invalid rows", () => {
+  const start = Date.UTC(2026, 0, 1, 0, 0);
+  const interval = 15 * 60 * 1000;
+  const first = tailCandle(start, 1);
+  const invalid = tailCandle(start + interval, 2, { high_price: null });
+  const third = tailCandle(start + 2 * interval, 3);
+  const second = tailCandle(start + interval, 2);
+  const unordered = [third, invalid, first, second];
+
+  const result = getConsecutiveCandleTail(unordered, start + 2 * interval, interval);
+  assert.deepEqual(result.map((candle) => candle.open_time), [
+    first.open_time, second.open_time, third.open_time
+  ]);
+});
+
+test("consecutive candle tail returns empty when the expected latest candle is absent", () => {
+  const start = Date.UTC(2026, 0, 1, 0, 0);
+  const interval = 15 * 60 * 1000;
+  const candles = [tailCandle(start, 1), tailCandle(start + interval, 2)];
+
+  assert.deepEqual(getConsecutiveCandleTail(candles, start + 2 * interval, interval), []);
 });
