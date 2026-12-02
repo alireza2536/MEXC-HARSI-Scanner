@@ -404,11 +404,21 @@ export async function runLocalHarsiScan({ mexc, store, maxPrice, nowMs, eligible
   const errors = [];
 
   const errorCounts = Object.create(null);
+  // Progress snapshots change only when a new error is recorded. Reusing
+  // immutable snapshots avoids copying these collections for every symbol.
+  let progressErrorsSnapshot = Object.freeze([]);
+  let progressErrorCountsSnapshot = Object.freeze({});
   function recordError(symbol, error, stage = "scan") {
     const message = String(error?.message || error || "Unknown error");
     const category = stage === "storage" ? "storage" : classifyScanError(error);
     errorCounts[category] = (errorCounts[category] || 0) + 1;
-    if (errors.length < 100) errors.push({ symbol, timeframe, category, message, stage });
+    if (errors.length < 100) {
+      errors.push({ symbol, timeframe, category, message, stage });
+      progressErrorsSnapshot = Object.freeze(
+        errors.map((item) => Object.freeze({ ...item }))
+      );
+    }
+    progressErrorCountsSnapshot = Object.freeze({ ...errorCounts });
   }
   const pending = [];
   const results = [];
@@ -440,8 +450,8 @@ export async function runLocalHarsiScan({ mexc, store, maxPrice, nowMs, eligible
       updated: updatedContracts,
       failed: failedContracts,
       skipped: skippedContracts,
-      errors: errors.slice(),
-      errorCounts: { ...errorCounts },
+      errors: progressErrorsSnapshot,
+      errorCounts: progressErrorCountsSnapshot,
       symbol,
       resultsDelta: pendingProgressResults.splice(0)
     });
