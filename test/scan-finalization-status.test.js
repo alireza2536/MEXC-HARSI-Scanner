@@ -54,7 +54,7 @@ function loadRender() {
   return { render: context.render, button, progressTrack, progressFill, message, progressDetails };
 }
 
-test("finalizing UI stays at 100%, shows save message, and disables cancellation", () => {
+test("finalizing UI stays at 100%, shows finalization stage, and allows cancellation", () => {
   const ui = loadRender();
   ui.render({
     status: "running",
@@ -71,14 +71,14 @@ test("finalizing UI stays at 100%, shows save message, and disables cancellation
     }
   });
 
-  assert.equal(ui.button.disabled, true);
-  assert.equal(ui.button.textContent, "در حال تکمیل...");
-  assert.equal(ui.message.textContent, "در حال ذخیره نتایج نهایی...");
+  assert.equal(ui.button.disabled, false);
+  assert.equal(ui.button.textContent, "لغو بروزرسانی");
+  assert.equal(ui.message.textContent, "در حال نهایی‌سازی: آماده‌سازی ذخیره‌سازی");
   assert.equal(ui.progressFill.style.width, "100%");
   assert.equal(ui.progressTrack.value, undefined);
 });
 
-test("finalization warning takes precedence over the normal save message", () => {
+test("finalization warning takes precedence while cancellation remains available", () => {
   const ui = loadRender();
   const warning = "ذخیره نهایی بیش از ۴۵ ثانیه طول کشیده است؛ برنامه هنوز منتظر پایان عملیات است.";
   ui.render({
@@ -95,7 +95,7 @@ test("finalization warning takes precedence over the normal save message", () =>
     }
   });
   assert.equal(ui.message.textContent, warning);
-  assert.equal(ui.button.disabled, true);
+  assert.equal(ui.button.disabled, false);
 });
 
 test("finalization watchdog uses 45 seconds and publishes the long-save warning", () => {
