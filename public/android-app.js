@@ -397,14 +397,37 @@ async function startAndroidLocalAppOnce({ onStatus } = {}) {
         throw new DOMException("Scan was stopped.", "AbortError");
       }
 
-      // From this point the UI is non-cancellable: cleanup and refresh metadata
-      // are written inside the open transaction, followed by its single COMMIT.
-      commitStarted = true;
+      // Keep cancellation enabled throughout cleanup. The store marks the
+      // operation non-cancellable only immediately before SQLite COMMIT.
       await store.commitScan({
         timeframes: summaries.map((summary) => summary.timeframe),
         refreshEntries: completedRefreshTimes,
         serverNowIso: new Date(serverNowMs).toISOString()
-      }, controller.signal);
+      }, controller.signal, {
+        onStage: (stage) => {
+          if (controller.signal.aborted) return;
+          currentProgress = {
+            ...currentProgress,
+            stage: "finalizing",
+            finalizationStage: stage,
+            warning: currentProgress?.warning || null
+          };
+          publish();
+        },
+        onBeforeCommit: () => {
+          if (controller.signal.aborted || cancelRequested) {
+            throw new DOMException("Scan was stopped.", "AbortError");
+          }
+          commitStarted = true;
+          currentProgress = {
+            ...currentProgress,
+            stage: "committing",
+            finalizationStage: "ثبت نهایی تراکنش SQLite",
+            warning: null
+          };
+          publish();
+        }
+      });
       transactionOpen = false;
       for (const item of completedRefreshTimes) {
         timeframeRefreshTimes[item.timeframe] = item.candleCloseTime;
