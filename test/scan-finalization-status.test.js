@@ -5,6 +5,7 @@ import vm from "node:vm";
 
 const html = await readFile(new URL("../public/index.html", import.meta.url), "utf8");
 const app = await readFile(new URL("../public/android-app.js", import.meta.url), "utf8");
+const scanner = await readFile(new URL("../src/local-scanner.js", import.meta.url), "utf8");
 
 function loadRender() {
   const match = html.match(/function render\(job\)\{[\s\S]*?\n\}\nwindow\.localHarsiRender=render;/);
@@ -112,4 +113,26 @@ test("failed finalization cannot be reported as completed", () => {
   assert.ok(completedIndex > commitIndex, "completed status must follow a successful commit");
   assert.ok(catchIndex > commitIndex, "commit failures must enter the error handler");
   assert.ok(failedIndex > catchIndex, "the error handler must expose a failed state");
+});
+
+
+test("adaptive workers exit when the final contract has been claimed", () => {
+  const workerStart = scanner.indexOf("async function worker(workerIndex)");
+  const workerEnd = scanner.indexOf("\\n  const workerPoolSize", workerStart);
+  assert.ok(workerStart >= 0 && workerEnd > workerStart, "scanner worker loop must remain available");
+  const workerLoop = scanner.slice(workerStart, workerEnd);
+
+  assert.match(
+    workerLoop,
+    /while \\(workerIndex >= targetConcurrency[\\s\\S]*?&& nextIndex < contracts\\.length\\)/
+  );
+  assert.match(
+    workerLoop,
+    /if \\(nextIndex >= contracts\\.length\\) wakeWorkers\\(\\)/
+  );
+  assert.ok(
+    workerLoop.indexOf("if (nextIndex >= contracts.length) wakeWorkers();")
+      < workerLoop.indexOf("const contract = contracts[index];"),
+    "parked workers must be woken as soon as the final queued contract is claimed"
+  );
 });
