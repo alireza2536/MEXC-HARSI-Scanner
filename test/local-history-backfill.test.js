@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { getLocalHistoricalCandles } from "../src/local-scanner.js";
+import { getConsecutiveCandleTail, getLocalHistoricalCandles } from "../src/local-scanner.js";
 
 const INTERVALS = { Min5: 300, Min15: 900, Min60: 3600 };
 
@@ -212,4 +212,56 @@ test("Android history fails rather than accepting an incomplete backfill", async
     { code: "INCOMPLETE_CANDLE_HISTORY" }
   );
   assert.equal(store.writes.length, 0);
+});
+
+
+test("consecutive candle tail detects the final continuous segment during ordered validation", () => {
+  const intervalSeconds = 300;
+  const startSeconds = 1_800_000_000;
+  const candles = makeCandles("TAIL_USDT", startSeconds, 6, intervalSeconds)
+    .filter((_, index) => index !== 3);
+
+  const tail = getConsecutiveCandleTail(
+    candles,
+    (startSeconds + 5 * intervalSeconds) * 1000,
+    intervalSeconds * 1000
+  );
+
+  assert.deepEqual(tail.map((candle) => Date.parse(candle.open_time)), [
+    (startSeconds + 4 * intervalSeconds) * 1000,
+    (startSeconds + 5 * intervalSeconds) * 1000
+  ]);
+});
+
+test("consecutive candle tail preserves sorting fallback for out-of-order input", () => {
+  const intervalSeconds = 300;
+  const startSeconds = 1_800_000_000;
+  const candles = makeCandles("TAIL_SORT_USDT", startSeconds, 6, intervalSeconds);
+  const outOfOrder = [candles[0], candles[2], candles[1], ...candles.slice(3)];
+
+  const tail = getConsecutiveCandleTail(
+    outOfOrder,
+    (startSeconds + 5 * intervalSeconds) * 1000,
+    intervalSeconds * 1000
+  );
+
+  assert.equal(tail.length, 6);
+  assert.deepEqual(tail.map((candle) => Date.parse(candle.open_time)), candles.map(
+    (candle) => Date.parse(candle.open_time)
+  ));
+});
+
+test("consecutive candle tail returns empty when the expected latest candle is absent", () => {
+  const intervalSeconds = 300;
+  const startSeconds = 1_800_000_000;
+  const candles = makeCandles("TAIL_MISSING_USDT", startSeconds, 6, intervalSeconds);
+
+  assert.deepEqual(
+    getConsecutiveCandleTail(
+      candles,
+      (startSeconds + 6 * intervalSeconds) * 1000,
+      intervalSeconds * 1000
+    ),
+    []
+  );
 });
