@@ -830,10 +830,15 @@ function render(job){
     skipped=Number(job.progress.skipped)||0;
     scanErrors=job.progress.errors||[];
     scanErrorCounts=job.progress.errorCounts||{};
-    if(Array.isArray(job.progress.results)){
+    // Live progress carries only newly persisted rows. Keep the final-summary
+    // full-results path below for recovery after a missed status notification.
+    const progressResults=Array.isArray(job.progress.resultsDelta)
+      ? job.progress.resultsDelta
+      : (Array.isArray(job.progress.results)?job.progress.results:[]);
+    if(progressResults.length){
       const merged=new Map(latestResults.map(item=>[String(item.timeframe)+"|"+String(item.symbol).toUpperCase(),item]));
       let resultsChanged=false;
-      for(const item of job.progress.results){
+      for(const item of progressResults){
         const key=String(item.timeframe)+"|"+String(item.symbol).toUpperCase();
         const previous=merged.get(key);
         const changed=!previous
