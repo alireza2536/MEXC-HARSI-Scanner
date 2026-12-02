@@ -203,4 +203,5 @@ public class BackgroundScanPlugin extends Plugin {
                 call.reject("توقف سرویس اسکن ناموفق بود: " + error.getMessage(), error);
             }
         }
-    }}
+    }
+}
