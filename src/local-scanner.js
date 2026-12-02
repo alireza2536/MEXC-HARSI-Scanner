@@ -120,21 +120,33 @@ export function getConsecutiveCandleTail(candles, expectedLastOpenTime, interval
   // mergeCandleHistory normally supplies valid, chronological rows. Verify
   // that invariant once, then avoid allocating, filtering, and sorting a copy.
   let previousTime = -Infinity;
+  let lastOpenTime = -Infinity;
+  let consecutiveTailStart = 0;
   let alreadyOrderedAndValid = true;
-  for (const candle of candles) {
+  for (let index = 0; index < candles.length; index += 1) {
+    const candle = candles[index];
     const openTime = Date.parse(candle?.open_time);
     if (!Number.isFinite(openTime) || openTime <= previousTime || !hasValidCandleOhlc(candle)) {
       alreadyOrderedAndValid = false;
       break;
     }
+    if (index > 0 && openTime - previousTime !== intervalMs) {
+      consecutiveTailStart = index;
+    }
     previousTime = openTime;
+    lastOpenTime = openTime;
   }
 
-  const ordered = alreadyOrderedAndValid
-    ? candles
-    : [...candles]
-      .filter((candle) => Number.isFinite(Date.parse(candle.open_time)) && hasValidCandleOhlc(candle))
-      .sort((left, right) => Date.parse(left.open_time) - Date.parse(right.open_time));
+  // On the normal chronological path, the validation pass also identifies
+  // the latest uninterrupted tail. Avoid parsing timestamps a second time.
+  if (alreadyOrderedAndValid) {
+    if (lastOpenTime !== expectedLastOpenTime) return [];
+    return candles.slice(consecutiveTailStart);
+  }
+
+  const ordered = [...candles]
+    .filter((candle) => Number.isFinite(Date.parse(candle.open_time)) && hasValidCandleOhlc(candle))
+    .sort((left, right) => Date.parse(left.open_time) - Date.parse(right.open_time));
   if (ordered.length === 0) return [];
 
   let startIndex = ordered.length - 1;
