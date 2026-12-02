@@ -44,6 +44,12 @@ export function isCrossDown(previousClose, currentClose, vwap) {
  * Build two overlapping rolling 4-hour candles from exactly eight consecutive
  * 1-hour candles. The input may be in either order; output is oldest first.
  */
+function isValidAggregationPrice(value) {
+  return value !== null && value !== undefined
+    && !(typeof value === "string" && value.trim() === "")
+    && Number.isFinite(Number(value));
+}
+
 export function aggregateRollingFourHourCandles(candles) {
   if (!Array.isArray(candles) || candles.length !== 8) return [];
   const ordered = [...candles].sort((a, b) => timestampOf(a) - timestampOf(b));
@@ -69,16 +75,16 @@ export function aggregateRollingFourHourCandles(candles) {
       const high = candle?.high_price;
       const low = candle?.low_price;
       const close = candle?.close_price;
-      const validPrice = (value) => value !== null && value !== undefined
-        && !(typeof value === "string" && value.trim() === "")
-        && Number.isFinite(Number(value));
-      if (![open, high, low, close].every(validPrice)) return null;
+      if (!isValidAggregationPrice(open)
+          || !isValidAggregationPrice(high)
+          || !isValidAggregationPrice(low)
+          || !isValidAggregationPrice(close)) return null;
 
       const numericHigh = Number(high);
       const numericLow = Number(low);
       const volume = Number(candle.volume ?? 0);
       const amount = Number(candle.amount ?? 0);
-      if (![volume, amount].every(Number.isFinite)) return null;
+      if (!Number.isFinite(volume) || !Number.isFinite(amount)) return null;
 
       if (numericHigh > highest) highest = numericHigh;
       if (numericLow < lowest) lowest = numericLow;
