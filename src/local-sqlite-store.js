@@ -404,7 +404,11 @@ export function createLocalSqliteStore(sqliteConnection) {
         return rollingRows;
       }, signal);
     },
-    async commitScan({ timeframes = [], refreshEntries = [], serverNowIso = new Date().toISOString() } = {}, signal) {
+    async commitScan(
+      { timeframes = [], refreshEntries = [], serverNowIso = new Date().toISOString() } = {},
+      signal,
+      { onStage = null, onBeforeCommit = null } = {}
+    ) {
       throwIfAborted(signal);
       await initialize();
       if (!scanTransactionActive) throw new Error("No active scan transaction to commit.");
@@ -451,14 +455,19 @@ export function createLocalSqliteStore(sqliteConnection) {
       const totalOperationCount = harsiCleanupOperations.length
         + candleCleanupOperations.length + dailyVwapCleanupOperations.length + refreshOperations.length;
       await serializeWrite(async () => {
-        await executeTimedStage("پاک‌سازی نتایج HARSI", () =>
-          executeScanOperations(harsiCleanupOperations, signal));
-        await executeTimedStage("پاک‌سازی تاریخچه کندل‌ها", () =>
-          executeScanOperations(candleCleanupOperations, signal));
-        await executeTimedStage("پاک‌سازی تاریخچه VWAP روزانه", () =>
-          executeScanOperations(dailyVwapCleanupOperations, signal));
-        await executeTimedStage("ذخیره زمان‌های به‌روزرسانی", () =>
-          executeScanOperations(refreshOperations, signal));
+        const runFinalizationStage = async (name, operations) => {
+          throwIfAborted(signal);
+          onStage?.(name);
+          await executeTimedStage(name, () => executeScanOperations(operations, signal));
+        };
+        await runFinalizationStage("پاک‌سازی نتایج HARSI", harsiCleanupOperations);
+        await runFinalizationStage("پاک‌سازی تاریخچه کندل‌ها", candleCleanupOperations);
+        await runFinalizationStage("پاک‌سازی تاریخچه VWAP روزانه", dailyVwapCleanupOperations);
+        await runFinalizationStage("ذخیره زمان‌های به‌روزرسانی", refreshOperations);
+        throwIfAborted(signal);
+        // This is the single point after which rollback is no longer safe:
+        // all cancellable cleanup has completed and COMMIT is about to begin.
+        onBeforeCommit?.();
         throwIfAborted(signal);
         await executeTimedStage("COMMIT تراکنش", () => sqliteConnection.commitTransaction());
         scanTransactionActive = false;
