@@ -2,13 +2,21 @@ export const HARSI_LENGTH = 200;
 const OPEN_SMOOTHING = 1;
 const CALCULATION_VERSION = "jayrogers-pine-v4-length-200-smoothing-1";
 
-function rsiValues(values, length) {
-  const result = Array(values.length).fill(null);
+function rsiValuesFromCandles(candles, field, length) {
+  const result = Array(candles.length).fill(null);
   let previousAverageGain = null;
   let previousAverageLoss = null;
+  if (candles.length === 0) return result;
 
-  for (let index = 1; index < values.length; index += 1) {
-    const change = values[index] - values[index - 1];
+  let previousValue = toFiniteNumber(
+    candles[0][field], field, candles[0].symbol
+  );
+  for (let index = 1; index < candles.length; index += 1) {
+    const currentValue = toFiniteNumber(
+      candles[index][field], field, candles[index].symbol
+    );
+    const change = currentValue - previousValue;
+    previousValue = currentValue;
     const gain = Math.max(change, 0);
     const loss = Math.max(-change, 0);
 
@@ -17,10 +25,19 @@ function rsiValues(values, length) {
     if (index === length) {
       let gainTotal = 0;
       let lossTotal = 0;
+      // Preserve Wilder's initial average over exactly length changes.
+      // Values are read directly from candles instead of a temporary array.
+      let priorValue = toFiniteNumber(
+        candles[index - length][field], field, candles[index - length].symbol
+      );
       for (let offset = index - length + 1; offset <= index; offset += 1) {
-        const delta = values[offset] - values[offset - 1];
+        const value = toFiniteNumber(
+          candles[offset][field], field, candles[offset].symbol
+        );
+        const delta = value - priorValue;
         gainTotal += Math.max(delta, 0);
         lossTotal += Math.max(-delta, 0);
+        priorValue = value;
       }
       previousAverageGain = gainTotal / length;
       previousAverageLoss = lossTotal / length;
@@ -81,16 +98,11 @@ function calculateHarsiInternal(candles, targetOpenTime = null, onlyTarget = fal
   }
   if (ordered.length === 0) return [];
 
-  const highs = ordered.map((candle) => toFiniteNumber(candle.high_price, "high_price", candle.symbol));
-  const lows = ordered.map((candle) => toFiniteNumber(candle.low_price, "low_price", candle.symbol));
-  const closes = ordered.map((candle) => toFiniteNumber(candle.close_price, "close_price", candle.symbol));
-
-  // JayRogers Pine v4 derives HARSI open RSI from the previous close RSI.
-  // Keep the RSI arrays in their original 0..100 scale. Apply the HARSI
-  // offset only when reading each value, avoiding three extra mapped arrays.
-  const closeRsiValues = rsiValues(closes, HARSI_LENGTH);
-  const highRsiValues = rsiValues(highs, HARSI_LENGTH);
-  const lowRsiValues = rsiValues(lows, HARSI_LENGTH);
+  // Read OHLC values directly while calculating each RSI series. This avoids
+  // allocating three intermediate price arrays for every scanned symbol.
+  const closeRsiValues = rsiValuesFromCandles(ordered, "close_price", HARSI_LENGTH);
+  const highRsiValues = rsiValuesFromCandles(ordered, "high_price", HARSI_LENGTH);
+  const lowRsiValues = rsiValuesFromCandles(ordered, "low_price", HARSI_LENGTH);
 
   const output = onlyTarget ? null : [];
   // OPEN_SMOOTHING is fixed at 1, so only the immediately previous HA values
