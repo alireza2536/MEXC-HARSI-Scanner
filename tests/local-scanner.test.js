@@ -61,7 +61,7 @@ test("scanner prunes expired HARSI using MEXC server time rather than the device
 
 import test from "node:test";
 import assert from "node:assert/strict";
-import { getLocalHistoricalCandles, getSharedDailyVwap, runLocalHarsiScan } from "../src/local-scanner.js";
+import { createHistoricalCandleBatchLoader, getLocalHistoricalCandles, getSharedDailyVwap, runLocalHarsiScan } from "../src/local-scanner.js";
 import { aggregateRollingFourHourCandles } from "../src/vwap.js";
 import { calculateHarsi } from "../src/harsi.js";
 
@@ -682,4 +682,29 @@ test("HARSI calculation produces the last closed candle value with 201 candles, 
   assert.equal(typeof result201[0].ha_close, "number");
   assert.equal(typeof result201[0].ha_open, "number");
   assert.equal(typeof result201[0].rsi_close, "number");
+});
+
+
+test("historical candle loader groups reads into batches of at most 50 symbols", async () => {
+  const calls = [];
+  const store = {
+    async getHistoricalCandlesBatch(symbols, beforeOpenTime, limit, timeframe) {
+      calls.push({ symbols, beforeOpenTime, limit, timeframe });
+      return Object.fromEntries(symbols.map((symbol) => [
+        symbol,
+        [{ symbol, open_time: beforeOpenTime }]
+      ]));
+    }
+  };
+  const loader = createHistoricalCandleBatchLoader(
+    store, "2026-12-02T12:00:00.000Z", 500, "Min15"
+  );
+  const symbols = Array.from({ length: 53 }, (_, index) => `COIN${index}_USDT`);
+  const histories = await Promise.all(symbols.map((symbol) => loader(symbol)));
+
+  assert.deepEqual(calls.map((call) => call.symbols.length), [50, 3]);
+  assert.ok(calls.every((call) => call.limit === 500 && call.timeframe === "Min15"));
+  assert.equal(histories.length, 53);
+  assert.deepEqual(histories[0], [{ symbol: symbols[0], open_time: "2026-12-02T12:00:00.000Z" }]);
+  assert.deepEqual(histories[52], [{ symbol: symbols[52], open_time: "2026-12-02T12:00:00.000Z" }]);
 });
