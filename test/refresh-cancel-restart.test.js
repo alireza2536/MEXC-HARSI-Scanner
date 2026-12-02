@@ -212,3 +212,88 @@ test("cancelling one timeframe waits for native stop and permits a stale timefra
   assert.equal(context.activeJob, "completed", "the second scan must be allowed to complete");
   assert.equal(context.serviceStopUnconfirmed, false);
 });
+
+
+test("two completed timeframe refreshes can run consecutively", async () => {
+  const calls = [];
+  const context = {
+    state: null,
+    console: { info() {}, warn() {}, error() {} },
+    Date,
+    BackgroundScan: {
+      async start() {},
+      async stop() {},
+      async requestNotificationPermission() {},
+      async update() {}
+    },
+    running: false,
+    controller: null,
+    refreshInFlight: null,
+    serviceStopUnconfirmed: false,
+    cancelRequested: false,
+    commitStarted: false,
+    activeJob: "idle",
+    lastError: null,
+    currentProgress: null,
+    getStatus() { return { status: context.activeJob, error: context.lastError }; },
+    publish() {},
+    async runScan(timeframes) {
+      calls.push([...timeframes]);
+      context.activeJob = "completed";
+    }
+  };
+  context.state = context;
+
+  const harness = `
+    let { running, controller, refreshInFlight, serviceStopUnconfirmed,
+      cancelRequested, commitStarted, activeJob, lastError, currentProgress } = state;
+    const { BackgroundScan, getStatus, publish } = state;
+    const console = state.console;
+    const Date = state.Date;
+    const runScan = async (timeframes) => {
+      await state.runScan(timeframes);
+    };
+    const refreshNow = REFRESH_FUNCTION;
+    Object.defineProperty(state, "activeJob", { get: () => activeJob, set: value => { activeJob = value; } });
+    Object.defineProperty(state, "lastError", { get: () => lastError, set: value => { lastError = value; } });
+    Object.defineProperty(state, "currentProgress", { get: () => currentProgress, set: value => { currentProgress = value; } });
+    Object.defineProperty(state, "refreshInFlight", { get: () => refreshInFlight, set: value => { refreshInFlight = value; } });
+    Object.defineProperty(state, "serviceStopUnconfirmed", { get: () => serviceStopUnconfirmed, set: value => { serviceStopUnconfirmed = value; } });
+    Object.defineProperty(state, "cancelRequested", { get: () => cancelRequested, set: value => { cancelRequested = value; } });
+    Object.defineProperty(state, "commitStarted", { get: () => commitStarted, set: value => { commitStarted = value; } });
+    Object.defineProperty(state, "running", { get: () => running, set: value => { running = value; } });
+    Object.defineProperty(state, "controller", { get: () => controller, set: value => { controller = value; } });
+    state.invokeRefresh = refreshNow;
+  `.replace("REFRESH_FUNCTION", refreshFunction);
+
+  vm.runInNewContext(harness, context);
+  await context.invokeRefresh(["Min60"]);
+  assert.equal(context.activeJob, "completed");
+  await context.invokeRefresh(["Min5"]);
+
+  assert.deepEqual(calls, [["Min60"], ["Min5"]]);
+  assert.equal(context.activeJob, "completed");
+  assert.equal(context.refreshInFlight, null);
+});
+
+test("a refresh request reports a pending previous refresh lock instead of silently returning", async () => {
+  const context = {
+    state: null,
+    getStatus() { return { status: "completed" }; },
+    refreshInFlight: new Promise(() => {}),
+    running: false
+  };
+  context.state = context;
+  const harness = `
+    const { getStatus } = state;
+    let { refreshInFlight, running } = state;
+    const refreshNow = REFRESH_FUNCTION;
+    state.invokeRefresh = refreshNow;
+  `.replace("REFRESH_FUNCTION", refreshFunction);
+  vm.runInNewContext(harness, context);
+
+  await assert.rejects(
+    context.invokeRefresh(["Min5"]),
+    /بروزرسانی قبلی هنوز کاملاً پایان نیافته/
+  );
+});
