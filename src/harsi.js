@@ -88,15 +88,21 @@ function calculateHarsiInternal(candles, targetOpenTime = null, onlyTarget = fal
   const lowRsiValues = rsiValues(lows, HARSI_LENGTH).map((value) => value === null ? null : value - 50);
 
   const output = onlyTarget ? null : [];
-  const haOpen = Array(ordered.length).fill(null);
-  const haClose = Array(ordered.length).fill(null);
+  // OPEN_SMOOTHING is fixed at 1, so only the immediately previous HA values
+  // are needed. Reset both on an invalid RSI bar, matching the old null arrays.
+  let previousHaOpen = null;
+  let previousHaClose = null;
 
   for (let index = 0; index < ordered.length; index += 1) {
     if (
       highRsiValues[index] === null ||
       lowRsiValues[index] === null ||
       closeRsiValues[index] === null
-    ) continue;
+    ) {
+      previousHaOpen = null;
+      previousHaClose = null;
+      continue;
+    }
 
     // Pine: nz(_closeRSI[1], _closeRSI) — use current close RSI on the first valid bar.
     const openRsi = index > 0 && closeRsiValues[index - 1] !== null
@@ -107,24 +113,20 @@ function calculateHarsiInternal(candles, targetOpenTime = null, onlyTarget = fal
     const closeRsi = closeRsiValues[index];
     const closeValue = (openRsi + highRsiValue + lowRsiValue + closeRsi) / 4;
 
-    const priorOpenAtSmoothingOffset = index - OPEN_SMOOTHING >= 0
-      ? haOpen[index - OPEN_SMOOTHING]
-      : null;
-
     let openValue;
-    if (priorOpenAtSmoothingOffset === null) {
+    if (previousHaOpen === null) {
       openValue = (openRsi + closeRsi) / 2;
     } else {
       openValue = (
-        (haOpen[index - 1] * OPEN_SMOOTHING) + haClose[index - 1]
+        (previousHaOpen * OPEN_SMOOTHING) + previousHaClose
       ) / (OPEN_SMOOTHING + 1);
     }
 
     const highValue = Math.max(highRsiValue, openValue, closeValue);
     const lowValue = Math.min(lowRsiValue, openValue, closeValue);
 
-    haOpen[index] = openValue;
-    haClose[index] = closeValue;
+    previousHaOpen = openValue;
+    previousHaClose = closeValue;
 
     const row = {
       symbol: ordered[index].symbol,
