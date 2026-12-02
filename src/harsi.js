@@ -83,9 +83,11 @@ function calculateHarsiInternal(candles, targetOpenTime = null, onlyTarget = fal
   const closes = ordered.map((candle) => toFiniteNumber(candle.close_price, "close_price", candle.symbol));
 
   // JayRogers Pine v4 derives HARSI open RSI from the previous close RSI.
-  const closeRsiValues = rsiValues(closes, HARSI_LENGTH).map((value) => value === null ? null : value - 50);
-  const highRsiValues = rsiValues(highs, HARSI_LENGTH).map((value) => value === null ? null : value - 50);
-  const lowRsiValues = rsiValues(lows, HARSI_LENGTH).map((value) => value === null ? null : value - 50);
+  // Keep the RSI arrays in their original 0..100 scale. Apply the HARSI
+  // offset only when reading each value, avoiding three extra mapped arrays.
+  const closeRsiValues = rsiValues(closes, HARSI_LENGTH);
+  const highRsiValues = rsiValues(highs, HARSI_LENGTH);
+  const lowRsiValues = rsiValues(lows, HARSI_LENGTH);
 
   const output = onlyTarget ? null : [];
   // OPEN_SMOOTHING is fixed at 1, so only the immediately previous HA values
@@ -105,12 +107,16 @@ function calculateHarsiInternal(candles, targetOpenTime = null, onlyTarget = fal
     }
 
     // Pine: nz(_closeRSI[1], _closeRSI) — use current close RSI on the first valid bar.
-    const openRsi = index > 0 && closeRsiValues[index - 1] !== null
+    const closeRsiRaw = closeRsiValues[index];
+    const openRsiRaw = index > 0 && closeRsiValues[index - 1] !== null
       ? closeRsiValues[index - 1]
-      : closeRsiValues[index];
-    const highRsiValue = Math.max(highRsiValues[index], lowRsiValues[index]);
-    const lowRsiValue = Math.min(highRsiValues[index], lowRsiValues[index]);
-    const closeRsi = closeRsiValues[index];
+      : closeRsiRaw;
+    const highRsiRaw = highRsiValues[index];
+    const lowRsiRaw = lowRsiValues[index];
+    const openRsi = openRsiRaw - 50;
+    const highRsiValue = Math.max(highRsiRaw, lowRsiRaw) - 50;
+    const lowRsiValue = Math.min(highRsiRaw, lowRsiRaw) - 50;
+    const closeRsi = closeRsiRaw - 50;
     const closeValue = (openRsi + highRsiValue + lowRsiValue + closeRsi) / 4;
 
     let openValue;
