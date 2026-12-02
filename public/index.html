@@ -882,7 +882,7 @@ function render(job){
   const finishing=job.status==="running"&&job.progress?.stage==="committing";
   const activeRefresh=(job.status==="running"||starting)&&!finishing;
   button.disabled=cancelling||finishing;
-  button.textContent=cancelling?"در حال لغو...":finishing?"در حال تکمیل...":queued?"در حال شروع...":activeRefresh?"لغو بروزرسانی":"بروزرسانی";
+  button.textContent=cancelling?"در حال لغو...":queued?"در حال شروع...":activeRefresh||finishing?"لغو بروزرسانی":"بروزرسانی";
   button.classList.toggle("is-cancel",activeRefresh||cancelling);
   button.setAttribute("aria-label",button.textContent);
   let processed=0,total=0,failed=0,skipped=0;
