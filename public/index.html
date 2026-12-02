@@ -638,16 +638,20 @@ function renderRows(changedSymbols=null){
   const filterRangeTimeframes=activeRanges?Object.keys(activeRanges):[];
   const all=groupedResults();
   updateResultsUpdateTimes(all);
-  let results=activeRanges
-    ? all.filter(item=>filterRangeTimeframes.every(timeframe=>{
-        const range=activeRanges[timeframe],value=item[timeframe];
-        return range&&value!==null&&(range.min===null||value>=range.min)&&(range.max===null||value<=range.max);
-      }))
-    : all;
-  results=results.filter(vwapConditionMatches);
-  if(coinSearchTerm) results=results.filter(item=>item.symbol.includes(coinSearchTerm));
+  // Apply range, VWAP, and symbol-search filters in one pass to avoid
+  // allocating a separate intermediate array for each filter.
+  const results=[];
+  for(const item of all){
+    if(activeRanges&&!filterRangeTimeframes.every(timeframe=>{
+      const range=activeRanges[timeframe],value=item[timeframe];
+      return range&&value!==null&&(range.min===null||value>=range.min)&&(range.max===null||value<=range.max);
+    })) continue;
+    if(!vwapConditionMatches(item)) continue;
+    if(coinSearchTerm&&!item.symbol.includes(coinSearchTerm)) continue;
+    results.push(item);
+  }
   const direction=sortDirections[sortBy];
-  results=[...results].sort((a,b)=>{
+  results.sort((a,b)=>{
     const av=a[sortBy],bv=b[sortBy];
     if(av===null&&bv===null)return a.symbol.localeCompare(b.symbol);
     if(av===null)return 1;
