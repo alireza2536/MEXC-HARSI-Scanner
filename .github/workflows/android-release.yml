@@ -9,6 +9,11 @@ on:
 permissions:
   contents: write
 
+# Serialize builds that update the shared latest tag and release asset.
+concurrency:
+  group: android-latest-release
+  cancel-in-progress: false
+
 jobs:
   build-android-apk:
     runs-on: ubuntu-latest
