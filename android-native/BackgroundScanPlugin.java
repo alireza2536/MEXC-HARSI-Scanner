@@ -25,8 +25,11 @@ import com.getcapacitor.annotation.PermissionCallback;
     }
 )
 public class BackgroundScanPlugin extends Plugin {
-    // Remains true after a start timeout until the late-starting service is stopped.
+    // Tracks the native service lifecycle across asynchronous start/stop calls.
+    // startPending covers the gap before ACTION_STARTED; serviceStarted remains
+    // true until ACTION_STOPPED is actually received from onDestroy().
     private volatile boolean startPending = false;
+    private volatile boolean serviceStarted = false;
     @PluginMethod
     public void requestNotificationPermission(PluginCall call) {
         if (Build.VERSION.SDK_INT < 33 || getPermissionState("notifications") == PermissionState.GRANTED) {
@@ -54,6 +57,7 @@ public class BackgroundScanPlugin extends Plugin {
             @Override
             public void onReceive(android.content.Context context, Intent intent) {
                 startPending = false;
+                serviceStarted = true;
                 if (!finished.compareAndSet(false, true)) return;
                 handler.removeCallbacksAndMessages(null);
                 try { getContext().unregisterReceiver(this); } catch (Exception ignored) {}
@@ -151,6 +155,8 @@ public class BackgroundScanPlugin extends Plugin {
         final android.content.BroadcastReceiver stoppedReceiver = new android.content.BroadcastReceiver() {
             @Override
             public void onReceive(android.content.Context context, Intent intent) {
+                // onDestroy() is the authoritative stop acknowledgement.
+                serviceStarted = false;
                 startPending = false;
                 if (!finished.compareAndSet(false, true)) return;
                 handler.removeCallbacksAndMessages(null);
@@ -176,15 +182,19 @@ public class BackgroundScanPlugin extends Plugin {
                     stopRequested.set(true);
                     return; // Wait for ACTION_STOPPED.
                 }
-                if (!startPending) {
-                    if (finished.compareAndSet(false, true)) {
-                        handler.removeCallbacks(timeout);
-                        try { getContext().unregisterReceiver(stoppedReceiver); } catch (Exception ignored) {}
-                        call.resolve();
-                    }
+                // stopService(false) is not proof of shutdown: Android may
+                // already be processing onDestroy(). Keep waiting while either
+                // a start is pending or a started service has not acknowledged
+                // its destruction through ACTION_STOPPED.
+                if (startPending || serviceStarted) {
+                    handler.postDelayed(this, 100L);
                     return;
                 }
-                handler.postDelayed(this, 100L);
+                if (finished.compareAndSet(false, true)) {
+                    handler.removeCallbacks(timeout);
+                    try { getContext().unregisterReceiver(stoppedReceiver); } catch (Exception ignored) {}
+                    call.resolve();
+                }
             }
         };
         try {
