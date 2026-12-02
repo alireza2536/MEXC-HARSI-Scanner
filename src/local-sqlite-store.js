@@ -251,16 +251,40 @@ export function createLocalSqliteStore(sqliteConnection) {
       });
     },
     async getHistoricalCandles(symbol, beforeOpenTime, limit = HISTORY_CANDLES, timeframe = "Min15") {
-      await initialize();
-      const tables = tablesFor(timeframe);
-      const result = await sqliteConnection.query(
-        `SELECT ${CANDLE_COLUMNS.join(", ")}
-         FROM ${tables.candles}
-         WHERE symbol = ? AND open_time < ?
-         ORDER BY open_time DESC LIMIT ?`,
-        [symbol, beforeOpenTime, Math.min(HISTORY_CANDLES, limit)]
+      const histories = await this.getHistoricalCandlesBatch(
+        [symbol], beforeOpenTime, limit, timeframe
       );
-      return (result.values || []).reverse();
+      return histories[symbol] || [];
+    },
+    async getHistoricalCandlesBatch(symbols, beforeOpenTime, limit = HISTORY_CANDLES, timeframe = "Min15") {
+      await initialize();
+      const uniqueSymbols = [...new Set((symbols || []).filter((symbol) => typeof symbol === "string" && symbol))];
+      if (uniqueSymbols.length === 0) return Object.create(null);
+      const tables = tablesFor(timeframe);
+      const safeLimit = Math.max(1, Math.min(HISTORY_CANDLES, Math.floor(Number(limit) || HISTORY_CANDLES)));
+      const placeholders = uniqueSymbols.map(() => "?").join(", ");
+      const result = await sqliteConnection.query(
+        `WITH ranked_history AS (
+           SELECT ${CANDLE_COLUMNS.join(", ")},
+                  ROW_NUMBER() OVER (
+                    PARTITION BY symbol ORDER BY open_time DESC
+                  ) AS history_rank
+           FROM ${tables.candles}
+           WHERE symbol IN (${placeholders}) AND open_time < ?
+         )
+         SELECT ${CANDLE_COLUMNS.join(", ")}
+         FROM ranked_history
+         WHERE history_rank <= ?
+         ORDER BY symbol ASC, open_time DESC`,
+        [...uniqueSymbols, beforeOpenTime, safeLimit]
+      );
+      const histories = Object.create(null);
+      for (const symbol of uniqueSymbols) histories[symbol] = [];
+      for (const candle of result.values || []) {
+        histories[candle.symbol]?.push(candle);
+      }
+      for (const symbol of uniqueSymbols) histories[symbol].reverse();
+      return histories;
     },
     async upsertCandles(rows, timeframe = "Min15", signal) {
       throwIfAborted(signal);
