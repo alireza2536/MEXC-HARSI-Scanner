@@ -32,22 +32,44 @@ export async function getSharedDailyVwap({ mexc, symbol, serverNowMs, nowSeconds
       // candle for the UTC day is present and valid. Otherwise fall back to
       // the dedicated daily request so a gap can never silently skew VWAP.
       const expectedCount = Math.floor((lastClosed15mOpen - dayStartSeconds) / 900) + 1;
-      const expectedTimes = new Set(
-        Array.from({ length: expectedCount }, (_, index) => (dayStartSeconds + index * 900) * 1000)
-      );
-      const dayCandles = Array.isArray(cachedCandles)
-        ? cachedCandles.filter((candle) => {
-            const openTime = Date.parse(candle?.open_time);
-            return Number.isFinite(openTime)
-              && openTime >= dayStartSeconds * 1000
-              && openTime <= lastClosed15mOpen * 1000;
-          })
-        : [];
-      const cachedTimes = new Set(dayCandles.map((candle) => Date.parse(candle.open_time)));
-      const completeCachedDay = dayCandles.length === expectedCount
-        && cachedTimes.size === expectedCount
-        && [...expectedTimes].every((timestamp) => cachedTimes.has(timestamp))
-        && dayCandles.every(hasValidCandleOhlc);
+      const dayStartMs = dayStartSeconds * 1000;
+      const intervalMs = 900000;
+      // The 15m history is normally chronological, but place candles by their
+      // expected slot so gaps, duplicates, and out-of-order rows are handled
+      // without building temporary Sets or filtered arrays.
+      const dayCandles = new Array(expectedCount);
+      let cachedDayCount = 0;
+      let completeCachedDay = Array.isArray(cachedCandles);
+      if (completeCachedDay) {
+        for (const candle of cachedCandles) {
+          const openTime = Date.parse(candle?.open_time);
+          if (!Number.isFinite(openTime)
+              || openTime < dayStartMs
+              || openTime > lastClosed15mOpen * 1000) continue;
+
+          const offset = openTime - dayStartMs;
+          if (offset % intervalMs !== 0) {
+            completeCachedDay = false;
+            break;
+          }
+          const index = offset / intervalMs;
+          if (dayCandles[index] !== undefined) {
+            completeCachedDay = false;
+            break;
+          }
+          dayCandles[index] = candle;
+          cachedDayCount += 1;
+        }
+      }
+      completeCachedDay = completeCachedDay && cachedDayCount === expectedCount;
+      if (completeCachedDay) {
+        for (let index = 0; index < expectedCount; index += 1) {
+          if (!dayCandles[index] || !hasValidCandleOhlc(dayCandles[index])) {
+            completeCachedDay = false;
+            break;
+          }
+        }
+      }
 
       if (completeCachedDay) {
         return { utc_date: utcDate, ...calculateDailyVwap(dayCandles, serverNowMs) };
