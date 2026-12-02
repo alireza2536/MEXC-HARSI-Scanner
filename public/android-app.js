@@ -189,6 +189,54 @@ async function startAndroidLocalAppOnce({ onStatus } = {}) {
       const scanPerformanceStartedAt = Date.now();
       const dailyVwapCache = new Map();
       const progressByTimeframe = new Map();
+      let progressPublishTimer = null;
+      const pendingProgressResults = [];
+      let latestProgressUpdate = null;
+      function flushProgressPublish() {
+        if (progressPublishTimer !== null) {
+          clearTimeout(progressPublishTimer);
+          progressPublishTimer = null;
+        }
+        if (!latestProgressUpdate || controller?.signal.aborted) {
+          pendingProgressResults.length = 0;
+          return;
+        }
+        const { progress } = latestProgressUpdate;
+        const timeframeProgress = [...progressByTimeframe.values()];
+        // Both timeframes scan the same currency universe. Progress is a
+        // count of distinct currencies, not timeframe-currency tasks.
+        const combined = timeframeProgress.reduce((total, item) => ({
+          processed: Math.max(total.processed, Number(item.processed) || 0),
+          total: Math.max(total.total, Number(item.total) || 0),
+          remaining: Math.max(total.remaining, Number(item.remaining) || 0),
+          updated: total.updated + (Number(item.updated) || 0),
+          failed: Math.max(total.failed, Number(item.failed) || 0),
+          skipped: Math.max(total.skipped, Number(item.skipped) || 0),
+          errors: [...total.errors, ...(item.errors || [])],
+          errorCounts: Object.fromEntries([...new Set([...Object.keys(total.errorCounts), ...Object.keys(item.errorCounts || {})])]
+            .map((key) => [key, (total.errorCounts[key] || 0) + (Number(item.errorCounts?.[key]) || 0)]))
+        }), { processed: 0, total: 0, remaining: 0, updated: 0, failed: 0, skipped: 0, errors: [], errorCounts: {} });
+        const uniqueErrors = [...new Map(combined.errors.map((item) =>
+          [String(item.timeframe) + "|" + String(item.symbol).toUpperCase() + "|" + (item.stage || "scan"), item]
+        )).values()];
+        currentProgress = {
+          stage: "scanning",
+          ...combined,
+          errors: uniqueErrors,
+          results: [],
+          resultsDelta: pendingProgressResults.splice(0),
+          timeframes: [...progressByTimeframe.keys()]
+        };
+        onStatus?.(getStatus());
+        if (progress.processed === 1 || progress.processed % 5 === 0 || progress.processed === progress.total) {
+          void BackgroundScan.update({
+            message: `پردازش ${combined.processed} از ${combined.total} ارز`,
+            processed: combined.processed,
+            total: combined.total
+          }).catch(() => {});
+        }
+        latestProgressUpdate = null;
+      }
       const sharedMexc = new MexcClient({ signal: controller.signal, requestLimiter });
 
       // Report preparation, load the eligible market universe, then capture
@@ -255,40 +303,14 @@ async function startAndroidLocalAppOnce({ onStatus } = {}) {
           onProgress: (progress) => {
             if (controller?.signal.aborted) return;
             progressByTimeframe.set(timeframe, progress);
-            const timeframeProgress = [...progressByTimeframe.values()];
-            // Both timeframes scan the same currency universe. Progress is a
-            // count of distinct currencies, not timeframe-currency tasks.
-            const combined = timeframeProgress.reduce((total, item) => ({
-              processed: Math.max(total.processed, Number(item.processed) || 0),
-              total: Math.max(total.total, Number(item.total) || 0),
-              remaining: Math.max(total.remaining, Number(item.remaining) || 0),
-              updated: total.updated + (Number(item.updated) || 0),
-              failed: Math.max(total.failed, Number(item.failed) || 0),
-              skipped: Math.max(total.skipped, Number(item.skipped) || 0),
-              errors: [...total.errors, ...(item.errors || [])],
-              errorCounts: Object.fromEntries([...new Set([...Object.keys(total.errorCounts), ...Object.keys(item.errorCounts || {})])]
-                .map((key) => [key, (total.errorCounts[key] || 0) + (Number(item.errorCounts?.[key]) || 0)]))
-            }), { processed: 0, total: 0, remaining: 0, updated: 0, failed: 0, skipped: 0, errors: [], errorCounts: {} });
-            const uniqueErrors = [...new Map(combined.errors.map((item) =>
-              [String(item.timeframe) + "|" + String(item.symbol).toUpperCase() + "|" + (item.stage || "scan"), item]
-            )).values()];
-            currentProgress = {
-              stage: "scanning",
-              ...combined,
-              errors: uniqueErrors,
-              results: [],
-              resultsDelta: Array.isArray(progress.resultsDelta) ? progress.resultsDelta : [],
-              timeframes: [...progressByTimeframe.keys()]
-            };
-            onStatus?.(getStatus());
-            if (progress.processed === 1 || progress.processed % 5 === 0 || progress.processed === progress.total) {
-              void BackgroundScan.update({
-                message: `پردازش ${combined.processed} از ${combined.total} ارز`,
-                processed: combined.processed,
-                total: combined.total
-              }).catch(() => {});
+            if (Array.isArray(progress.resultsDelta) && progress.resultsDelta.length) {
+              pendingProgressResults.push(...progress.resultsDelta);
             }
-          }
+            latestProgressUpdate = { progress, timeframe };
+            if (progressPublishTimer === null) {
+              progressPublishTimer = setTimeout(flushProgressPublish, 120);
+            }
+          }}
           });
           outcomes.push({ status: "fulfilled", value });
           const metricsAfterTimeframe = requestLimiter.getMetrics?.() || null;
@@ -319,6 +341,7 @@ async function startAndroidLocalAppOnce({ onStatus } = {}) {
           }));
         }
       }
+      flushProgressPublish();
       // All selected timeframe scans have finished. Their completed batches are
       // already written inside the still-uncommitted SQLite transaction.
       currentProgress = currentProgress ? { ...currentProgress, stage: "finalizing", warning: null } : null;
@@ -408,6 +431,7 @@ async function startAndroidLocalAppOnce({ onStatus } = {}) {
       lastError = null;
       currentProgress = null;
     } catch (error) {
+      flushProgressPublish();
       let rollbackError = null;
       if (transactionOpen) {
         try {
@@ -437,6 +461,10 @@ async function startAndroidLocalAppOnce({ onStatus } = {}) {
         currentProgress = null;
       }
     } finally {
+      if (progressPublishTimer !== null) {
+        clearTimeout(progressPublishTimer);
+        progressPublishTimer = null;
+      }
       console.info("[Harsi performance] scan finished", JSON.stringify({
         durationMs: Date.now() - scanPerformanceStartedAt,
         requestMetrics: requestLimiter.getMetrics?.() || null,
