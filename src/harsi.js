@@ -6,6 +6,8 @@ function rsiValuesFromCandles(candles, field, length) {
   const result = Array(candles.length).fill(null);
   let previousAverageGain = null;
   let previousAverageLoss = null;
+  let initialGainTotal = 0;
+  let initialLossTotal = 0;
   if (candles.length === 0) return result;
 
   let previousValue = toFiniteNumber(
@@ -20,27 +22,16 @@ function rsiValuesFromCandles(candles, field, length) {
     const gain = Math.max(change, 0);
     const loss = Math.max(-change, 0);
 
+    if (index <= length) {
+      initialGainTotal += gain;
+      initialLossTotal += loss;
+    }
     if (index < length) continue;
 
     if (index === length) {
-      let gainTotal = 0;
-      let lossTotal = 0;
-      // Preserve Wilder's initial average over exactly length changes.
-      // Values are read directly from candles instead of a temporary array.
-      let priorValue = toFiniteNumber(
-        candles[index - length][field], field, candles[index - length].symbol
-      );
-      for (let offset = index - length + 1; offset <= index; offset += 1) {
-        const value = toFiniteNumber(
-          candles[offset][field], field, candles[offset].symbol
-        );
-        const delta = value - priorValue;
-        gainTotal += Math.max(delta, 0);
-        lossTotal += Math.max(-delta, 0);
-        priorValue = value;
-      }
-      previousAverageGain = gainTotal / length;
-      previousAverageLoss = lossTotal / length;
+      // The first Wilder average uses exactly the initial length changes.
+      previousAverageGain = initialGainTotal / length;
+      previousAverageLoss = initialLossTotal / length;
     } else {
       previousAverageGain = ((previousAverageGain * (length - 1)) + gain) / length;
       previousAverageLoss = ((previousAverageLoss * (length - 1)) + loss) / length;
