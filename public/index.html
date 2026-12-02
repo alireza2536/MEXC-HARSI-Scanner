@@ -342,8 +342,10 @@ function toggleTimeframe(value){
   }
   if(removing) selectedTimeframes.delete(value);
   else selectedTimeframes.add(value);
+  // Refresh selection does not change the result table: all three timeframe
+  // columns remain visible, so avoid regrouping, filtering, sorting and touching
+  // up to ~550 result rows for a button-state change.
   updateTimeframeButtons();
-  renderRows();
 }
 function updateTimeframeButtons(){
   for(const [element,value,label] of [[timeframe5m,"Min5","۵ دقیقه"],[timeframe15m,"Min15","۱۵ دقیقه"],[timeframe1h,"Min60","۱ ساعت"]]){
