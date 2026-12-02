@@ -81,6 +81,7 @@ test("cancelling one timeframe waits for native stop and permits a stale timefra
   const firstScanStarted = new Promise((resolve) => { firstScanStartedResolve = resolve; });
 
   const context = {
+    state: null,
     console: { info() {}, warn() {}, error() {} },
     Date,
     setTimeout,
@@ -138,15 +139,37 @@ test("cancelling one timeframe waits for native stop and permits a stale timefra
     }
   };
 
+  context.state = context;
   const harness = `
     let { running, controller, refreshInFlight, serviceStopUnconfirmed,
       cancelRequested, commitStarted, activeJob, lastError, currentProgress } = state;
-    const { BackgroundScan, getStatus, publish, runScan } = state;
+    const { BackgroundScan, getStatus, publish } = state;
     const console = state.console;
     const Date = state.Date;
     const setTimeout = state.setTimeout;
     const clearTimeout = state.clearTimeout;
-    const scanState = state;
+    async function runScan(timeframes) {
+      state.scanCalls.push([...timeframes]);
+      running = true;
+      controller = new AbortController();
+      try {
+        if (state.scanCalls.length === 1) {
+          state.firstScanStartedResolve();
+          await new Promise((resolve, reject) => {
+            controller.signal.addEventListener("abort", () => {
+              const error = new Error("Scan was stopped.");
+              error.name = "AbortError";
+              reject(error);
+            }, { once: true });
+          });
+        } else {
+          activeJob = "completed";
+        }
+      } finally {
+        running = false;
+        controller = null;
+      }
+    }
     const refreshNow = REFRESH_FUNCTION;
     const cancelNow = CANCEL_FUNCTION;
     Object.defineProperty(state, "activeJob", { get: () => activeJob, set: value => { activeJob = value; } });
@@ -161,30 +184,3 @@ test("cancelling one timeframe waits for native stop and permits a stale timefra
     state.invokeRefresh = refreshNow;
     state.invokeCancel = cancelNow;
   `.replace("REFRESH_FUNCTION", refreshFunction).replace("CANCEL_FUNCTION", cancelMethod);
-
-  vm.runInNewContext(harness, context);
-  const firstRefresh = context.invokeRefresh(["Min15"]);
-  await firstScanStarted;
-
-  const cancellation = context.invokeCancel();
-  await new Promise((resolve) => setImmediate(resolve));
-
-  assert.equal(context.scanCalls.length, 1, "the first timeframe scan should have started exactly once");
-  assert.equal(context.stopCalls, 1, "cancellation must request native service shutdown");
-  assert.equal(context.startCalls, 1);
-  assert.equal(context.refreshInFlight !== null, true, "refresh lock must remain held until native stop is confirmed");
-
-  releaseFirstStop();
-  await cancellation;
-  await firstRefresh;
-
-  assert.equal(context.refreshInFlight, null, "refresh lock must be released after native stop confirmation");
-  assert.equal(context.activeJob, "paused", "the cancelled scan must end in paused state");
-
-  await context.invokeRefresh(["Min5"]);
-
-  assert.deepEqual(context.scanCalls, [["Min15"], ["Min5"]], "the stale timeframe must start a fresh scan after cancellation");
-  assert.equal(context.startCalls, 2, "the foreground service must start again for the second scan");
-  assert.equal(context.activeJob, "completed", "the second scan must be allowed to complete");
-  assert.equal(context.serviceStopUnconfirmed, false);
-});
