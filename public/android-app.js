@@ -575,18 +575,46 @@ async function startAndroidLocalAppOnce({ onStatus } = {}) {
       // than leaving the UI permanently disabled.
       let stopError = null;
       try {
-        if (serviceStarted) await BackgroundScan.stop();
+        if (serviceStarted) {
+          // A native stop acknowledgement must not be able to hold the UI in
+          // "cancelling" forever. Race the plugin call against a bounded wait;
+          // the native service may still finish stopping after this UI timeout.
+          let stopTimeoutId = null;
+          try {
+            await Promise.race([
+              BackgroundScan.stop(),
+              new Promise((_, reject) => {
+                stopTimeoutId = setTimeout(
+                  () => reject(new Error("مهلت ۸ ثانیه‌ای توقف سرویس تمام شد.")),
+                  8000
+                );
+              })
+            ]);
+          } finally {
+            if (stopTimeoutId !== null) clearTimeout(stopTimeoutId);
+          }
+        }
       } catch (error) {
         stopError = error;
       } finally {
         if (refreshInFlight === thisRefresh) refreshInFlight = null;
         releaseRefresh();
         if (stopError) {
-          activeJob = "failed";
-          lastError = "توقف سرویس اسکن تأیید نشد: " + (stopError?.message || String(stopError));
-          currentProgress = null;
+          const stopMessage = "توقف سرویس اسکن تأیید نشد: " + (stopError?.message || String(stopError));
+          // The SQLite transaction may already be committed. Do not relabel a
+          // successful scan as failed merely because Android's service did not
+          // acknowledge shutdown; surface a warning while restoring the UI.
+          if (activeJob === "completed") {
+            lastError = stopMessage + " داده‌های اسکن با موفقیت ذخیره شده‌اند.";
+          } else {
+            activeJob = "failed";
+            lastError = stopMessage;
+            currentProgress = null;
+          }
         }
-        // Publish after lock release so the UI can recover from a missed stop event.
+        // Always publish a terminal snapshot after releasing the refresh lock.
+        // This guarantees that the cancel button is restored even if native
+        // ACTION_STOPPED is delayed or never delivered.
         if (!running) publish();
       }
     }
