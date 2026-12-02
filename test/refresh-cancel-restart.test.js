@@ -271,7 +271,7 @@ test("two completed timeframe refreshes can run consecutively", async () => {
   assert.equal(context.activeJob, "completed");
   await context.invokeRefresh(["Min5"]);
 
-  assert.deepEqual(calls, [["Min60"], ["Min5"]]);
+  assert.equal(JSON.stringify(calls), JSON.stringify([["Min60"], ["Min5"]]));
   assert.equal(context.activeJob, "completed");
   assert.equal(context.refreshInFlight, null);
 });
