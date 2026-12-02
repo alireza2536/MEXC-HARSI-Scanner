@@ -454,9 +454,6 @@ export async function runLocalHarsiScan({ mexc, store, maxPrice, nowMs, eligible
             }
             rows.push(row);
           }
-          for (const rows of fourHourRowsBySymbol.values()) {
-            rows.sort((a, b) => Date.parse(a.open_time) - Date.parse(b.open_time));
-          }
         }
         updatedContracts += batch.length;
         for (const item of batch) {
