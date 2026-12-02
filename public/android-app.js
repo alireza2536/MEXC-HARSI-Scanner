@@ -595,29 +595,14 @@ async function startAndroidLocalAppOnce({ onStatus } = {}) {
       publish();
       throw error;
     } finally {
-      // Bound native shutdown and always release the JS refresh lock, even when
-      // Android fails to acknowledge ACTION_STOPPED. Surface that failure rather
-      // than leaving the UI permanently disabled.
+      // Keep the refresh lock until Android confirms ACTION_STOPPED.
+      // BackgroundScan.stop() already has its own 15-second native timeout;
+      // an additional shorter JS timeout could release this lock while the
+      // previous foreground service is still shutting down.
       let stopError = null;
       try {
         if (serviceStarted) {
-          // A native stop acknowledgement must not be able to hold the UI in
-          // "cancelling" forever. Race the plugin call against a bounded wait;
-          // the native service may still finish stopping after this UI timeout.
-          let stopTimeoutId = null;
-          try {
-            await Promise.race([
-              BackgroundScan.stop(),
-              new Promise((_, reject) => {
-                stopTimeoutId = setTimeout(
-                  () => reject(new Error("مهلت ۸ ثانیه‌ای توقف سرویس تمام شد.")),
-                  8000
-                );
-              })
-            ]);
-          } finally {
-            if (stopTimeoutId !== null) clearTimeout(stopTimeoutId);
-          }
+          await BackgroundScan.stop();
         }
       } catch (error) {
         stopError = error;
