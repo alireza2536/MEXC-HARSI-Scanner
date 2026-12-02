@@ -63,6 +63,18 @@ test("a cached window is accepted only when it has the exact size and expected l
   );
 });
 
+test("a cached window rejects an empty zero-length window", () => {
+  assert.equal(hasCompleteCandleWindow([], 0, Date.UTC(2026, 0, 1, 0, 0), 15 * 60 * 1000), false);
+});
+
+test("a cached window rejects an invalid open timestamp", () => {
+  const invalidTimestamp = { ...candle(Date.UTC(2026, 0, 1, 0, 0), 1), open_time: "not-a-date" };
+  assert.equal(
+    hasCompleteCandleWindow([invalidTimestamp], 1, Date.UTC(2026, 0, 1, 0, 0), 15 * 60 * 1000),
+    false
+  );
+});
+
 test("a cached window with a missing interval is rejected", () => {
   const candles = [
     candle(Date.UTC(2026, 0, 1, 0, 0), 1),
