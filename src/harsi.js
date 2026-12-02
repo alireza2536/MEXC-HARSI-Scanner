@@ -60,9 +60,22 @@ function toFiniteNumber(value, field, symbol) {
 export function calculateHarsi(candles) {
   if (!Array.isArray(candles)) throw new TypeError("Candles must be an array.");
 
-  const ordered = [...candles].sort(
-    (left, right) => Date.parse(left.open_time) - Date.parse(right.open_time)
-  );
+  // Scanner history is already chronological. Reuse it directly to avoid an
+  // allocation and O(n log n) sort for every symbol; sort only out-of-order input.
+  let ordered = candles;
+  let previousOpenTime = ordered.length > 0
+    ? Date.parse(ordered[0].open_time)
+    : 0;
+  for (let index = 1; index < ordered.length; index += 1) {
+    const currentOpenTime = Date.parse(ordered[index].open_time);
+    if (currentOpenTime < previousOpenTime) {
+      ordered = [...candles].sort(
+        (left, right) => Date.parse(left.open_time) - Date.parse(right.open_time)
+      );
+      break;
+    }
+    previousOpenTime = currentOpenTime;
+  }
   if (ordered.length === 0) return [];
 
   const highs = ordered.map((candle) => toFiniteNumber(candle.high_price, "high_price", candle.symbol));
