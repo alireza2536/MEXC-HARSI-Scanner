@@ -288,3 +288,28 @@ test("real SQLite rolls back earlier 25-item batch writes when a later operation
   assert.equal(await count("mexc_futures_ohlcv_4h"), 1);
   assert.equal((await connection.query("SELECT symbol FROM mexc_futures_ohlcv_1h")).values[0].symbol, "BTC_USDT");
 });
+
+
+test("persistCurrentBatch flushes SQLite operations in bounded 500-entry chunks", async () => {
+  const db = fakeConnection();
+  const store = createLocalSqliteStore(db);
+  await store.initialize();
+  await store.beginScanTransaction();
+
+  const start = Date.parse("2026-11-24T00:00:00.000Z");
+  const historicalCandles = Array.from({ length: 501 }, (_, index) =>
+    candle("BTC_USDT", new Date(start - (501 - index) * 900000).toISOString(), 900000, index)
+  );
+  const current = candle("BTC_USDT", new Date(start).toISOString());
+  await store.persistCurrentBatch([{
+    current,
+    historicalCandles,
+    currentHarsi: harsiRow(current)
+  }], "Min15");
+
+  assert.deepEqual(db.sets.map(({ set }) => set.length), [500, 3]);
+  assert.ok(db.sets.every(({ transaction }) => transaction === false));
+  assert.deepEqual(db.events, ["begin"]);
+  await store.rollbackScanTransaction();
+  assert.deepEqual(db.events, ["begin", "rollback"]);
+});
