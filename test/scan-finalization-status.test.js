@@ -118,17 +118,17 @@ test("failed finalization cannot be reported as completed", () => {
 
 test("adaptive workers exit when the final contract has been claimed", () => {
   const workerStart = scanner.indexOf("async function worker(workerIndex)");
-  const workerEnd = scanner.indexOf("\\n  const workerPoolSize", workerStart);
+  const workerEnd = scanner.indexOf("\n  const workerPoolSize", workerStart);
   assert.ok(workerStart >= 0 && workerEnd > workerStart, "scanner worker loop must remain available");
   const workerLoop = scanner.slice(workerStart, workerEnd);
 
   assert.match(
     workerLoop,
-    /while \\(workerIndex >= targetConcurrency[\\s\\S]*?&& nextIndex < contracts\\.length\\)/
+    /while \(workerIndex >= targetConcurrency[\s\S]*?&& nextIndex < contracts\.length\)/
   );
   assert.match(
     workerLoop,
-    /if \\(nextIndex >= contracts\\.length\\) wakeWorkers\\(\\)/
+    /if \(nextIndex >= contracts\.length\) wakeWorkers\(\)/
   );
   assert.ok(
     workerLoop.indexOf("if (nextIndex >= contracts.length) wakeWorkers();")
