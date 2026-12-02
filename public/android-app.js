@@ -267,13 +267,19 @@ async function startAndroidLocalAppOnce({ onStatus } = {}) {
               skipped: Math.max(total.skipped, Number(item.skipped) || 0),
               errors: [...total.errors, ...(item.errors || [])],
               errorCounts: Object.fromEntries([...new Set([...Object.keys(total.errorCounts), ...Object.keys(item.errorCounts || {})])]
-                .map((key) => [key, (total.errorCounts[key] || 0) + (Number(item.errorCounts?.[key]) || 0)])),
-              results: [...total.results, ...(item.results || [])]
-            }), { processed: 0, total: 0, remaining: 0, updated: 0, failed: 0, skipped: 0, errors: [], errorCounts: {}, results: [] });
+                .map((key) => [key, (total.errorCounts[key] || 0) + (Number(item.errorCounts?.[key]) || 0)]))
+            }), { processed: 0, total: 0, remaining: 0, updated: 0, failed: 0, skipped: 0, errors: [], errorCounts: {} });
             const uniqueErrors = [...new Map(combined.errors.map((item) =>
               [String(item.timeframe) + "|" + String(item.symbol).toUpperCase() + "|" + (item.stage || "scan"), item]
             )).values()];
-            currentProgress = { stage: "scanning", ...combined, errors: uniqueErrors, timeframes: [...progressByTimeframe.keys()] };
+            currentProgress = {
+              stage: "scanning",
+              ...combined,
+              errors: uniqueErrors,
+              results: [],
+              resultsDelta: Array.isArray(progress.resultsDelta) ? progress.resultsDelta : [],
+              timeframes: [...progressByTimeframe.keys()]
+            };
             onStatus?.(getStatus());
             if (progress.processed === 1 || progress.processed % 5 === 0 || progress.processed === progress.total) {
               void BackgroundScan.update({
