@@ -518,12 +518,21 @@ export async function runLocalHarsiScan({ mexc, store, maxPrice, nowMs, eligible
 
   async function worker(workerIndex) {
     while (true) {
-      while (workerIndex >= targetConcurrency && !signal?.aborted && !persistenceError) {
+      // A worker above the adaptive concurrency target may wait only while
+      // unclaimed contracts remain. Otherwise it can sleep forever after the
+      // last contract has been assigned, keeping Promise.all from finalizing.
+      while (workerIndex >= targetConcurrency
+          && !signal?.aborted
+          && !persistenceError
+          && nextIndex < contracts.length) {
         await new Promise((resolve) => workerWaiters.add(resolve));
       }
       if (signal?.aborted || persistenceError) return;
       const index = nextIndex++;
       if (index >= contracts.length) return;
+      // Wake parked workers when the final contract is claimed so they can
+      // observe the exhausted queue and exit instead of blocking the scan.
+      if (nextIndex >= contracts.length) wakeWorkers();
       const contract = contracts[index];
       try {
         const history = await getLocalHistoricalCandles(
