@@ -47,43 +47,59 @@ export function isCrossDown(previousClose, currentClose, vwap) {
 export function aggregateRollingFourHourCandles(candles) {
   if (!Array.isArray(candles) || candles.length !== 8) return [];
   const ordered = [...candles].sort((a, b) => timestampOf(a) - timestampOf(b));
-  const timestamps = ordered.map(timestampOf);
-  if (timestamps.some((value) => !Number.isFinite(value))) return [];
-  for (let index = 1; index < timestamps.length; index += 1) {
-    if (timestamps[index] - timestamps[index - 1] !== 3600000) return [];
+  let previousTimestamp = NaN;
+  for (let index = 0; index < ordered.length; index += 1) {
+    const timestamp = timestampOf(ordered[index]);
+    if (!Number.isFinite(timestamp)) return [];
+    if (index > 0 && timestamp - previousTimestamp !== 3600000) return [];
+    previousTimestamp = timestamp;
   }
-  const aggregate = (window) => {
-    const hasRequiredPrices = window.every((candle) =>
-      ["open_price", "high_price", "low_price", "close_price"].every((field) => {
-        const value = candle?.[field];
-        return value !== null && value !== undefined
-          && !(typeof value === "string" && value.trim() === "")
-          && Number.isFinite(Number(value));
-      })
-    );
-    if (!hasRequiredPrices) return null;
-    const numeric = window.map((candle) => ({
-      open: Number(candle.open_price),
-      high: Number(candle.high_price),
-      low: Number(candle.low_price),
-      close: Number(candle.close_price),
-      volume: Number(candle.volume ?? 0),
-      amount: Number(candle.amount ?? 0)
-    }));
-    if (numeric.some((item) => ![item.open, item.high, item.low, item.close, item.volume, item.amount].every(Number.isFinite))) return null;
+
+  const aggregate = (startIndex) => {
+    const first = ordered[startIndex];
+    const last = ordered[startIndex + 3];
+    let highest = -Infinity;
+    let lowest = Infinity;
+    let totalVolume = 0;
+    let totalAmount = 0;
+
+    for (let offset = 0; offset < 4; offset += 1) {
+      const candle = ordered[startIndex + offset];
+      const open = candle?.open_price;
+      const high = candle?.high_price;
+      const low = candle?.low_price;
+      const close = candle?.close_price;
+      const validPrice = (value) => value !== null && value !== undefined
+        && !(typeof value === "string" && value.trim() === "")
+        && Number.isFinite(Number(value));
+      if (![open, high, low, close].every(validPrice)) return null;
+
+      const numericHigh = Number(high);
+      const numericLow = Number(low);
+      const volume = Number(candle.volume ?? 0);
+      const amount = Number(candle.amount ?? 0);
+      if (![volume, amount].every(Number.isFinite)) return null;
+
+      if (numericHigh > highest) highest = numericHigh;
+      if (numericLow < lowest) lowest = numericLow;
+      totalVolume += volume;
+      totalAmount += amount;
+    }
+
     return {
-      symbol: window[0].symbol,
-      open_time: window[0].open_time,
-      close_time: window[3].close_time,
-      open_price: numeric[0].open,
-      high_price: Math.max(...numeric.map((item) => item.high)),
-      low_price: Math.min(...numeric.map((item) => item.low)),
-      close_price: numeric[3].close,
-      volume: numeric.reduce((sum, item) => sum + item.volume, 0),
-      amount: numeric.reduce((sum, item) => sum + item.amount, 0)
+      symbol: first.symbol,
+      open_time: first.open_time,
+      close_time: last.close_time,
+      open_price: Number(first.open_price),
+      high_price: highest,
+      low_price: lowest,
+      close_price: Number(last.close_price),
+      volume: totalVolume,
+      amount: totalAmount
     };
   };
-  const first = aggregate(ordered.slice(0, 4));
-  const second = aggregate(ordered.slice(4, 8));
+
+  const first = aggregate(0);
+  const second = aggregate(4);
   return first && second ? [first, second] : [];
 }
