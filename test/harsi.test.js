@@ -20,24 +20,78 @@ function makeCandles(count, symbol = "TEST_USDT") {
   });
 }
 
-function referenceRsi(values, length) {
-  let gainTotal = 0;
-  let lossTotal = 0;
-  for (let index = 1; index <= length; index += 1) {
+function referenceRsiValues(values, length) {
+  const result = Array(values.length).fill(null);
+  let averageGain = null;
+  let averageLoss = null;
+  for (let index = 1; index < values.length; index += 1) {
     const change = values[index] - values[index - 1];
-    gainTotal += Math.max(change, 0);
-    lossTotal += Math.max(-change, 0);
+    const gain = Math.max(change, 0);
+    const loss = Math.max(-change, 0);
+    if (index < length) continue;
+    if (index === length) {
+      let gainTotal = 0;
+      let lossTotal = 0;
+      for (let offset = index - length + 1; offset <= index; offset += 1) {
+        const delta = values[offset] - values[offset - 1];
+        gainTotal += Math.max(delta, 0);
+        lossTotal += Math.max(-delta, 0);
+      }
+      averageGain = gainTotal / length;
+      averageLoss = lossTotal / length;
+    } else {
+      averageGain = ((averageGain * (length - 1)) + gain) / length;
+      averageLoss = ((averageLoss * (length - 1)) + loss) / length;
+    }
+    if (averageGain === 0 && averageLoss === 0) result[index] = null;
+    else if (averageLoss === 0) result[index] = 100;
+    else if (averageGain === 0) result[index] = 0;
+    else result[index] = 100 - (100 / (1 + averageGain / averageLoss));
   }
-  let averageGain = gainTotal / length;
-  let averageLoss = lossTotal / length;
-  for (let index = length + 1; index < values.length; index += 1) {
-    const change = values[index] - values[index - 1];
-    averageGain = ((averageGain * (length - 1)) + Math.max(change, 0)) / length;
-    averageLoss = ((averageLoss * (length - 1)) + Math.max(-change, 0)) / length;
+  return result;
+}
+
+// Independent copy of the pre-optimization array-based HA recurrence.
+function legacyArrayHarsi(candles) {
+  const closeRsi = referenceRsiValues(candles.map((c) => c.close_price), 200)
+    .map((value) => value === null ? null : value - 50);
+  const highRsi = referenceRsiValues(candles.map((c) => c.high_price), 200)
+    .map((value) => value === null ? null : value - 50);
+  const lowRsi = referenceRsiValues(candles.map((c) => c.low_price), 200)
+    .map((value) => value === null ? null : value - 50);
+  const haOpen = Array(candles.length).fill(null);
+  const haClose = Array(candles.length).fill(null);
+  const rows = [];
+  for (let index = 0; index < candles.length; index += 1) {
+    if (highRsi[index] === null || lowRsi[index] === null || closeRsi[index] === null) continue;
+    const openRsi = index > 0 && closeRsi[index - 1] !== null ? closeRsi[index - 1] : closeRsi[index];
+    const highValueRsi = Math.max(highRsi[index], lowRsi[index]);
+    const lowValueRsi = Math.min(highRsi[index], lowRsi[index]);
+    const closeValueRsi = closeRsi[index];
+    const haCloseValue = (openRsi + highValueRsi + lowValueRsi + closeValueRsi) / 4;
+    const priorOpen = index - 1 >= 0 ? haOpen[index - 1] : null;
+    const haOpenValue = priorOpen === null
+      ? (openRsi + closeValueRsi) / 2
+      : ((haOpen[index - 1] * 1) + haClose[index - 1]) / 2;
+    haOpen[index] = haOpenValue;
+    haClose[index] = haCloseValue;
+    rows.push({
+      symbol: candles[index].symbol,
+      open_time: candles[index].open_time,
+      close_time: candles[index].close_time,
+      rsi_open: openRsi,
+      rsi_high: highValueRsi,
+      rsi_low: lowValueRsi,
+      rsi_close: closeValueRsi,
+      ha_open: haOpenValue,
+      ha_high: Math.max(highValueRsi, haOpenValue, haCloseValue),
+      ha_low: Math.min(lowValueRsi, haOpenValue, haCloseValue),
+      ha_close: haCloseValue,
+      scan_match: null,
+      calculation_version: "jayrogers-pine-v4-length-200-smoothing-1"
+    });
   }
-  if (averageLoss === 0) return averageGain === 0 ? null : 100;
-  if (averageGain === 0) return 0;
-  return 100 - (100 / (1 + averageGain / averageLoss));
+  return rows;
 }
 
 test("HARSI waits for the 200-period RSI warm-up and returns subsequent candles", () => {
@@ -137,4 +191,22 @@ test("HARSI single-candle calculation returns null for an unavailable target can
 
 test("HARSI single-candle calculation requires a target open_time", () => {
   assert.throws(() => calculateHarsiForCandle(makeCandles(288)), /target candle open_time/);
+});
+
+
+test("scalar HA state exactly preserves the legacy array recurrence, including invalid RSI gaps", () => {
+  const candles = makeCandles(550);
+  for (let index = 0; index < 215; index += 1) {
+    const flat = 100;
+    candles[index].high_price = flat;
+    candles[index].low_price = flat;
+    candles[index].close_price = flat;
+  }
+  const expected = legacyArrayHarsi(candles);
+  assert.deepEqual(calculateHarsi(candles), expected);
+  const target = candles.at(-1).open_time;
+  assert.deepEqual(
+    calculateHarsiForCandle(candles, target),
+    expected.find((row) => row.open_time === target) ?? null
+  );
 });
