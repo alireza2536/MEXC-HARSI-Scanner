@@ -202,25 +202,27 @@ async function startAndroidLocalAppOnce({ onStatus } = {}) {
           return;
         }
         const { progress } = latestProgressUpdate;
+        // Scans run sequentially by timeframe. Use the latest timeframe's
+        // counters and stage; taking max(processed) across old timeframe
+        // snapshots falsely displays 523/523 while the next timeframe is
+        // still running, and forcing "scanning" hides SQLite finalization.
         const timeframeProgress = [...progressByTimeframe.values()];
-        // Both timeframes scan the same currency universe. Progress is a
-        // count of distinct currencies, not timeframe-currency tasks.
-        const combined = timeframeProgress.reduce((total, item) => ({
-          processed: Math.max(total.processed, Number(item.processed) || 0),
-          total: Math.max(total.total, Number(item.total) || 0),
-          remaining: Math.max(total.remaining, Number(item.remaining) || 0),
-          updated: total.updated + (Number(item.updated) || 0),
-          failed: Math.max(total.failed, Number(item.failed) || 0),
-          skipped: Math.max(total.skipped, Number(item.skipped) || 0),
-          errors: [...total.errors, ...(item.errors || [])],
-          errorCounts: Object.fromEntries([...new Set([...Object.keys(total.errorCounts), ...Object.keys(item.errorCounts || {})])]
-            .map((key) => [key, (total.errorCounts[key] || 0) + (Number(item.errorCounts?.[key]) || 0)]))
-        }), { processed: 0, total: 0, remaining: 0, updated: 0, failed: 0, skipped: 0, errors: [], errorCounts: {} });
+        const combined = {
+          stage: progress.stage || "scanning",
+          processed: Number(progress.processed) || 0,
+          total: Number(progress.total) || 0,
+          remaining: Number(progress.remaining) || 0,
+          updated: Number(progress.updated) || 0,
+          failed: Number(progress.failed) || 0,
+          skipped: Number(progress.skipped) || 0,
+          errors: timeframeProgress.flatMap((item) => item.errors || []),
+          errorCounts: Object.fromEntries([...new Set(timeframeProgress.flatMap((item) => Object.keys(item.errorCounts || {})))]
+            .map((key) => [key, timeframeProgress.reduce((sum, item) => sum + (Number(item.errorCounts?.[key]) || 0), 0)]))
+        };
         const uniqueErrors = [...new Map(combined.errors.map((item) =>
           [String(item.timeframe) + "|" + String(item.symbol).toUpperCase() + "|" + (item.stage || "scan"), item]
         )).values()];
         currentProgress = {
-          stage: "scanning",
           ...combined,
           errors: uniqueErrors,
           results: [],
