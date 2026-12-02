@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { calculateHarsi } from "../src/harsi.js";
+import { calculateHarsi, calculateHarsiForCandle } from "../src/harsi.js";
 
 function makeCandles(count, symbol = "TEST_USDT") {
   return Array.from({ length: count }, (_, index) => {
@@ -104,4 +104,34 @@ test("HARSI sorts out-of-order input without mutating the caller's array", () =>
   const result = calculateHarsi(shuffled);
   assert.deepEqual(result.map((row) => row.open_time), originalOrder.slice().reverse());
   assert.deepEqual(shuffled.map((candle) => candle.open_time), originalOrder);
+});
+
+
+test("HARSI single-candle calculation exactly matches the full series result", () => {
+  for (const count of [201, 202, 288, 500, 550]) {
+    const candles = makeCandles(count);
+    const fullRows = calculateHarsi(candles);
+    const targetOpenTime = candles.at(-1).open_time;
+    const expected = fullRows.find((row) => row.open_time === targetOpenTime);
+    assert.deepEqual(calculateHarsiForCandle(candles, targetOpenTime), expected);
+  }
+});
+
+test("HARSI single-candle calculation matches full result for out-of-order input", () => {
+  const candles = makeCandles(500);
+  const reversed = [...candles].reverse();
+  const targetOpenTime = candles.at(-1).open_time;
+  const expected = calculateHarsi(candles).find((row) => row.open_time === targetOpenTime);
+  assert.deepEqual(calculateHarsiForCandle(reversed, targetOpenTime), expected);
+  assert.deepEqual(reversed.map((candle) => candle.open_time), candles.slice().reverse().map((candle) => candle.open_time));
+});
+
+test("HARSI single-candle calculation returns null for an unavailable target candle", () => {
+  const candles = makeCandles(200);
+  assert.equal(calculateHarsiForCandle(candles, candles.at(-1).open_time), null);
+  assert.equal(calculateHarsiForCandle(makeCandles(288), "not-a-candle"), null);
+});
+
+test("HARSI single-candle calculation requires a target open_time", () => {
+  assert.throws(() => calculateHarsiForCandle(makeCandles(288)), /target candle open_time/);
 });
