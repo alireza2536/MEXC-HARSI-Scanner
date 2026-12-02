@@ -576,8 +576,11 @@ async function startAndroidLocalAppOnce({ onStatus } = {}) {
         return getStatus();
       }
       console.info("[Harsi startup] starting foreground service");
-      await BackgroundScan.start();
+      // Mark the start attempt before awaiting its native acknowledgement.
+      // If the acknowledgement times out, finally must still issue stop() so
+      // a late-starting Android service cannot be left running unnoticed.
       serviceStarted = true;
+      await BackgroundScan.start();
       console.info("[Harsi startup] foreground service started", {
         elapsedMs: Date.now() - startupStartedAt
       });
