@@ -1,12 +1,30 @@
 export function hasValidCandleOhlc(candle) {
-  const values = ["open_price", "high_price", "low_price", "close_price"].map((field) => {
-    const value = candle?.[field];
-    if (value === null || value === undefined || (typeof value === "string" && value.trim() === "")) return NaN;
-    return Number(value);
-  });
-  if (!values.every((value) => Number.isFinite(value) && value > 0)) return false;
-  const [open, high, low, close] = values;
-  return high >= Math.max(open, low, close) && low <= Math.min(open, high, close);
+  const openValue = candle?.open_price;
+  const highValue = candle?.high_price;
+  const lowValue = candle?.low_price;
+  const closeValue = candle?.close_price;
+
+  if (
+    openValue === null || openValue === undefined || (typeof openValue === "string" && openValue.trim() === "")
+    || highValue === null || highValue === undefined || (typeof highValue === "string" && highValue.trim() === "")
+    || lowValue === null || lowValue === undefined || (typeof lowValue === "string" && lowValue.trim() === "")
+    || closeValue === null || closeValue === undefined || (typeof closeValue === "string" && closeValue.trim() === "")
+  ) return false;
+
+  const open = Number(openValue);
+  const high = Number(highValue);
+  const low = Number(lowValue);
+  const close = Number(closeValue);
+
+  if (
+    !Number.isFinite(open) || open <= 0
+    || !Number.isFinite(high) || high <= 0
+    || !Number.isFinite(low) || low <= 0
+    || !Number.isFinite(close) || close <= 0
+  ) return false;
+
+  return high >= open && high >= low && high >= close
+    && low <= open && low <= high && low <= close;
 }
 
 export function mergeCandleHistory(existing, incoming, maxCandles) {
