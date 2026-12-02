@@ -286,6 +286,18 @@ async function startAndroidLocalAppOnce({ onStatus } = {}) {
         const metricsBeforeTimeframe = requestLimiter.getMetrics?.() || null;
         try {
           if (controller.signal.aborted) throw new DOMException("Scan was stopped.", "AbortError");
+          // Refresh the exchange clock before each sequential timeframe so a
+          // long earlier scan cannot leave the next timeframe using a stale
+          // candle-window anchor. The eligible contract universe is still
+          // fetched once and shared across all selected timeframes.
+          const timeframeServerTimeStartedAt = Date.now();
+          serverNowMs = await sharedMexc.getServerTimeMs();
+          serverTimeObservedAtMs = Date.now();
+          console.info("[Harsi startup] timeframe server time received", {
+            timeframe,
+            elapsedMs: Date.now() - timeframeServerTimeStartedAt
+          });
+          if (controller.signal.aborted) throw new DOMException("Scan was stopped.", "AbortError");
           const value = await runLocalHarsiScan({
           mexc: sharedMexc,
           store,
