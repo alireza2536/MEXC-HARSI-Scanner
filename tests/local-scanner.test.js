@@ -62,7 +62,7 @@ test("scanner prunes expired HARSI using MEXC server time rather than the device
 import test from "node:test";
 import assert from "node:assert/strict";
 import { createHistoricalCandleBatchLoader, getLocalHistoricalCandles, getSharedDailyVwap, runLocalHarsiScan } from "../src/local-scanner.js";
-import { aggregateRollingFourHourCandles } from "../src/vwap.js";
+import { aggregateRollingFourHourCandles, calculateDailyVwap } from "../src/vwap.js";
 import { calculateHarsi } from "../src/harsi.js";
 
 const INTERVAL_SECONDS = 900;
@@ -711,4 +711,39 @@ test("historical candle loader groups reads into batches of at most 50 symbols",
   assert.equal(histories.length, 53);
   assert.deepEqual(histories[0], [{ symbol: symbols[0], open_time: "2026-12-02T12:00:00.000Z" }]);
   assert.deepEqual(histories[52], [{ symbol: symbols[52], open_time: "2026-12-02T12:00:00.000Z" }]);
+});
+
+
+test("daily VWAP single pass preserves UTC-day count and excludes invalid or future candles", () => {
+  const nowMs = Date.parse("2026-12-02T03:05:00.000Z");
+  const make = (openTime, high, low, close, volume) => ({
+    open_time: openTime,
+    high_price: high,
+    low_price: low,
+    close_price: close,
+    volume
+  });
+  const candles = [
+    make("2026-12-02T02:45:00.000Z", 12, 9, 10, 2),
+    make("2026-12-01T23:45:00.000Z", 100, 90, 95, 10),
+    make("2026-12-02T03:15:00.000Z", 50, 40, 45, 10),
+    make("invalid-time", 20, 10, 15, 5),
+    make("2026-12-02T00:00:00.000Z", 8, 6, 7, 0),
+    make("2026-12-02T01:00:00.000Z", "bad", 6, 7, 3)
+  ];
+  const result = calculateDailyVwap(candles, nowMs);
+  assert.equal(result.daily_candle_count, 3);
+  assert.equal(result.vwap_daily, 10.333333333333334);
+});
+
+test("daily VWAP returns null when today's candles have no positive valid volume", () => {
+  const nowMs = Date.parse("2026-12-02T03:05:00.000Z");
+  const candles = [{
+    open_time: "2026-12-02T00:00:00.000Z",
+    high_price: 10, low_price: 8, close_price: 9, volume: 0
+  }];
+  assert.deepEqual(calculateDailyVwap(candles, nowMs), {
+    vwap_daily: null,
+    daily_candle_count: 1
+  });
 });
