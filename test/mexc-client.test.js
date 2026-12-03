@@ -160,7 +160,7 @@ test("MEXC client accepts Min5 and converts five-minute candle close times", asy
 });
 
 
-test("server-time ping fails instead of falling back to the device clock", async () => {
+test("server-time ping does not use the device clock when direct and proxy requests fail", async () => {
   const originalFetch = globalThis.fetch;
   const originalNow = Date.now;
   const originalTimeout = AbortSignal.timeout;
@@ -180,7 +180,7 @@ test("server-time ping fails instead of falling back to the device clock", async
   try {
     const client = new MexcClient();
     await assert.rejects(client.getServerTimeMs(), /MEXC request timed out after 15000 ms.*3 attempts/);
-    assert.equal(attempts, 3);
+    assert.equal(attempts, 4, "one direct attempt is followed by three proxy attempts");
   } finally {
     globalThis.fetch = originalFetch;
     Date.now = originalNow;
@@ -292,7 +292,7 @@ test("MEXC candle parsing retries null OHLC values instead of converting them to
   }
 });
 
-test("MEXC candle parsing rejects impossible OHLC and stops after three attempts", async () => {
+test("MEXC candle parsing falls back to proxy and stops after three proxy attempts for impossible OHLC", async () => {
   const originalFetch = globalThis.fetch;
   let attempts = 0;
   globalThis.fetch = async () => {
@@ -308,7 +308,7 @@ test("MEXC candle parsing rejects impossible OHLC and stops after three attempts
       client.getCandles("TEST_USDT", "Min15", 1_800_000_000, 1_800_000_900),
       /Invalid OHLC/
     );
-    assert.equal(attempts, 3);
+    assert.equal(attempts, 4, "one invalid direct response is followed by three invalid proxy attempts");
   } finally {
     globalThis.fetch = originalFetch;
   }
@@ -357,7 +357,7 @@ test("contract discovery retries and rejects an empty MEXC contract list", async
   try {
     const client = new MexcClient();
     await assert.rejects(client.getEligibleUsdtContracts(10), /invalid or empty contract list/i);
-    assert.equal(detailAttempts, 4);
+    assert.equal(detailAttempts, 5, "one invalid direct response is followed by four proxy attempts");
   } finally {
     globalThis.fetch = originalFetch;
   }
@@ -512,8 +512,9 @@ test("IP-scoped MEXC rate limits pause and retry only once", async () => {
     const { createMexcRequestLimiter } = await import("../src/mexc-client.js");
     const client = new MexcClient({ requestLimiter: createMexcRequestLimiter() });
     await assert.rejects(client.getServerTimeMs(), /scope: IP/);
-    assert.equal(attempts, 2);
+    assert.equal(attempts, 4, "direct and proxy each make one cautious retry for an IP-scoped rate limit");
     assert.ok(starts[1] - starts[0] >= 20);
+    assert.ok(starts[3] - starts[2] >= 20);
   } finally {
     config.rateLimitCooldownMs = originalCooldown;
     globalThis.fetch = originalFetch;
