@@ -180,9 +180,18 @@ function classifyScanError(error) {
 
 const HISTORICAL_READ_BATCH_SIZE = 50;
 
+function addScanTiming(metrics, key, elapsedMs, count = 1) {
+  if (!metrics) return;
+  metrics[key] = (metrics[key] || 0) + elapsedMs;
+  const countKey = `${key}Count`;
+  metrics[countKey] = (metrics[countKey] || 0) + count;
+}
+
+function scanTimer() { return Date.now(); }
+
 // Coalesce the active workers' history reads into bounded multi-symbol queries.
 // Each returned symbol keeps its own latest N candles; groups never mix histories.
-export function createHistoricalCandleBatchLoader(store, beforeOpenTime, limit = HISTORY_CANDLES, timeframe = "Min15") {
+export function createHistoricalCandleBatchLoader(store, beforeOpenTime, limit = HISTORY_CANDLES, timeframe = "Min15", timingMetrics = null) {
   const pending = [];
   let scheduled = false;
 
@@ -195,9 +204,14 @@ export function createHistoricalCandleBatchLoader(store, beforeOpenTime, limit =
       try {
         let histories;
         if (typeof store.getHistoricalCandlesBatch === "function") {
-          histories = await store.getHistoricalCandlesBatch(
-            symbols, beforeOpenTime, limit, timeframe
-          );
+          const readStartedAt = scanTimer();
+          try {
+            histories = await store.getHistoricalCandlesBatch(
+              symbols, beforeOpenTime, limit, timeframe
+            );
+          } finally {
+            addScanTiming(timingMetrics, "sqliteHistoryReadMs", scanTimer() - readStartedAt, symbols.length);
+          }
         } else {
           histories = Object.create(null);
           const values = await Promise.all(symbols.map((symbol) =>
@@ -225,7 +239,7 @@ export function createHistoricalCandleBatchLoader(store, beforeOpenTime, limit =
   });
 }
 
-export async function getLocalHistoricalCandles(store, mexc, symbol, currentOpen, signal, timeframe, candleSeconds, historicalLoader = null) {
+export async function getLocalHistoricalCandles(store, mexc, symbol, currentOpen, signal, timeframe, candleSeconds, historicalLoader = null, timingMetrics = null) {
   if (signal?.aborted) throw new DOMException("Scan was stopped.", "AbortError");
   const cached = historicalLoader
     ? await historicalLoader(symbol)
@@ -282,7 +296,13 @@ export async function getLocalHistoricalCandles(store, mexc, symbol, currentOpen
           const retryEndSeconds = Math.floor((missingRange.endOpenTime + intervalMs - 1000) / 1000);
           try {
             historyRequestMade = true;
-            const response = await mexc.getCandles(symbol, timeframe, retryStartSeconds, retryEndSeconds);
+            const requestStartedAt = scanTimer();
+            let response;
+            try {
+              response = await mexc.getCandles(symbol, timeframe, retryStartSeconds, retryEndSeconds);
+            } finally {
+              addScanTiming(timingMetrics, "mexcCandleRequestMs", scanTimer() - requestStartedAt);
+            }
             if (signal?.aborted) throw new DOMException("Scan was stopped.", "AbortError");
             chunkCandles = mergeCandleHistory(chunkCandles, response.filter((candle) => {
               const openTime = Date.parse(candle.open_time);
@@ -386,11 +406,13 @@ export async function runLocalHarsiScan({ mexc, store, maxPrice, nowMs, eligible
     currentCandleOpen: currentOpen
   });
 
+  const timingMetrics = { startedAt: scanTimer() };
   const historicalLoader = createHistoricalCandleBatchLoader(
     store,
     new Date(currentOpen * 1000).toISOString(),
     HISTORY_CANDLES,
-    timeframe
+    timeframe,
+    timingMetrics
   );
 
   let nextIndex = 0;
@@ -462,7 +484,13 @@ export async function runLocalHarsiScan({ mexc, store, maxPrice, nowMs, eligible
       if (signal?.aborted) throw new DOMException("Scan was stopped.", "AbortError");
       if (persistenceError) throw persistenceError;
       try {
-        const rollingFourHourRows = await store.persistCurrentBatch(batch, timeframe, signal);
+        const persistenceStartedAt = scanTimer();
+        let rollingFourHourRows;
+        try {
+          rollingFourHourRows = await store.persistCurrentBatch(batch, timeframe, signal);
+        } finally {
+          addScanTiming(timingMetrics, "sqlitePersistenceMs", scanTimer() - persistenceStartedAt, batch.length);
+        }
         if (signal?.aborted) throw new DOMException("Scan was stopped.", "AbortError");
         // Rolling 4h rows follow batch order; each symbol contributes
         // either two consecutive rows or none when aggregation is invalid.
@@ -537,7 +565,8 @@ export async function runLocalHarsiScan({ mexc, store, maxPrice, nowMs, eligible
       try {
         const history = await getLocalHistoricalCandles(
           store, mexc, contract.symbol, currentOpen, signal, timeframe, candleSeconds,
-          historicalLoader
+          historicalLoader,
+          timingMetrics
         );
         throwIfAborted();
         if (history.cacheHit) historyCacheHits += 1;
@@ -557,7 +586,12 @@ export async function runLocalHarsiScan({ mexc, store, maxPrice, nowMs, eligible
           throw new Error("The last two closed candles are unavailable.");
         }
 
-        currentHarsi = calculateHarsiForOrderedCandle(history.candles, current.open_time);
+        const harsiStartedAt = scanTimer();
+        try {
+          currentHarsi = calculateHarsiForOrderedCandle(history.candles, current.open_time);
+        } finally {
+          addScanTiming(timingMetrics, "harsiCalculationMs", scanTimer() - harsiStartedAt);
+        }
         if (!currentHarsi) throw new Error("HARSI value is not ready for the last closed candle.");
 
         validCurrentCandles += 1;
@@ -668,6 +702,7 @@ export async function runLocalHarsiScan({ mexc, store, maxPrice, nowMs, eligible
 
   // Retention cleanup and refresh timestamps are finalized together by the
   // Android lifecycle before committing the scan-wide SQLite transaction.
+  timingMetrics.totalScanMs = scanTimer() - timingMetrics.startedAt;
   const summary = {
     eligibleContracts: contracts.length,
     updatedContracts,
@@ -683,7 +718,8 @@ export async function runLocalHarsiScan({ mexc, store, maxPrice, nowMs, eligible
     completedAt: new Date().toISOString(),
     results,
     timeframe,
-    serverNowIso: new Date(serverNowMs).toISOString()
+    serverNowIso: new Date(serverNowMs).toISOString(),
+    timingMetrics: { ...timingMetrics }
   };
   log("local_scan_completed", {
     timeframe,
@@ -694,7 +730,8 @@ export async function runLocalHarsiScan({ mexc, store, maxPrice, nowMs, eligible
     historyBackfills: summary.historyBackfills,
     candleOpenTime: summary.candleOpenTime,
     candleCloseTime: summary.candleCloseTime,
-    validCurrentCandles: summary.validCurrentCandles
+    validCurrentCandles: summary.validCurrentCandles,
+    timingMetrics: summary.timingMetrics
   });
   return summary;
 }
