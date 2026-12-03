@@ -129,42 +129,42 @@ test("Android history requests the full window only when SQLite is empty", async
   assert.equal(result.newCandles.length, 2323);
 });
 
-test("Min60 history splits a 2323-candle backfill into 2000 and 323 candle requests", async () => {
-  const symbol = "HOURLY_USDT";
-  const intervalSeconds = 3600;
-  const startSeconds = 1_800_000_000;
-  const currentOpen = startSeconds + 2323 * intervalSeconds;
-  const complete = makeCandles(symbol, startSeconds, 2323, intervalSeconds);
-  const store = createStore([]);
-  const requests = [];
-  const mexc = {
-    async getCandles(requestSymbol, timeframe, start, end) {
-      requests.push({ requestSymbol, timeframe, start, end });
-      return complete.filter((row) => {
-        const open = Date.parse(row.open_time) / 1000;
-        return open >= start && open <= end;
-      });
+for (const [timeframe, intervalSeconds] of Object.entries(INTERVALS)) {
+  test(`${timeframe} history splits a 2323-candle backfill into 2000 and 323 candle requests`, async () => {
+    const symbol = `${timeframe}_USDT`;
+    const startSeconds = 1_800_000_000;
+    const currentOpen = startSeconds + 2323 * intervalSeconds;
+    const complete = makeCandles(symbol, startSeconds, 2323, intervalSeconds);
+    const store = createStore([]);
+    const requests = [];
+    const mexc = {
+      async getCandles(requestSymbol, requestTimeframe, start, end) {
+        requests.push({ requestSymbol, requestTimeframe, start, end });
+        return complete.filter((row) => {
+          const open = Date.parse(row.open_time) / 1000;
+          return open >= start && open <= end;
+        });
+      }
+    };
+
+    const result = await getLocalHistoricalCandles(
+      store, mexc, symbol, currentOpen, undefined, timeframe, intervalSeconds
+    );
+
+    assert.equal(result.candles.length, 2323);
+    assert.equal(store.state.length, 0);
+    assert.equal(result.newCandles.length, 2323);
+    assert.equal(store.writes.length, 0);
+    assert.equal(requests.length, 2);
+    assert.deepEqual(requests.map(({ end, start }) => Math.floor((end - start + 1) / intervalSeconds)), [2000, 323]);
+    assert.ok(requests.every(({ end, start }) => end - start < 2000 * intervalSeconds));
+    assert.equal(requests[0].start, startSeconds);
+    assert.equal(requests.at(-1).end, currentOpen - 1);
+    for (let index = 1; index < requests.length; index += 1) {
+      assert.equal(requests[index].start, requests[index - 1].end + 1);
     }
-  };
-
-  const result = await getLocalHistoricalCandles(
-    store, mexc, symbol, currentOpen, undefined, "Min60", intervalSeconds
-  );
-
-  assert.equal(result.candles.length, 2323);
-  assert.equal(store.state.length, 0);
-  assert.equal(result.newCandles.length, 2323);
-  assert.equal(store.writes.length, 0);
-  assert.equal(requests.length, 2);
-  assert.deepEqual(requests.map(({ end, start }) => Math.floor((end - start + 1) / intervalSeconds)), [2000, 323]);
-  assert.ok(requests.every(({ end, start }) => end - start < 2000 * intervalSeconds));
-  assert.equal(requests[0].start, startSeconds);
-  assert.equal(requests.at(-1).end, currentOpen - 1);
-  for (let index = 1; index < requests.length; index += 1) {
-    assert.equal(requests[index].start, requests[index - 1].end + 1);
-  }
-});
-
+  });
+}
 test("Android history reports a backfill attempt even when MEXC returns no missing candles", async () => {
   const symbol = "EMPTY_BACKFILL_USDT";
   const intervalSeconds = 900;
@@ -189,7 +189,7 @@ test("Android history reports a backfill attempt even when MEXC returns no missi
   assert.equal(result.candles.length, 201);
   assert.equal(result.candles.at(-1).open_time, complete.at(-1).open_time);
   assert.equal(result.cacheHit, false);
-  assert.equal(requests, 2);
+  assert.equal(requests, 6, "two missing chunks are each retried up to three times");
   assert.equal(store.writes.length, 0);
 });
 
