@@ -381,7 +381,7 @@ test("contract discovery retries and rejects malformed MEXC contract records", a
   try {
     const client = new MexcClient();
     await assert.rejects(client.getEligibleUsdtContracts(10), /invalid or empty contract list/i);
-    assert.equal(detailAttempts, 4);
+    assert.equal(detailAttempts, 5, "one malformed direct response is followed by four proxy attempts");
   } finally {
     globalThis.fetch = originalFetch;
   }
