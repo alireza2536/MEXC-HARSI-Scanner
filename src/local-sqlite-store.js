@@ -427,18 +427,26 @@ export function createLocalSqliteStore(sqliteConnection) {
           }
 
           if (timeframe === "Min60") {
-            let previousCandles = Array.isArray(item.previousCandles) ? item.previousCandles : null;
-            if (!previousCandles) {
-              const previousResult = await sqliteConnection.query(
-                `SELECT ${CANDLE_COLUMNS.join(", ")}
-                 FROM mexc_futures_ohlcv_1h
-                 WHERE symbol = ? AND open_time < ?
-                 ORDER BY open_time DESC LIMIT 7`,
-                [item.current.symbol, item.current.open_time]
-              );
-              previousCandles = (previousResult.values || []).reverse();
+            // The scanner supplies the newest eight fully closed 1h candles;
+            // current is already included, so never append it a second time.
+            let rollingCandles = Array.isArray(item.rollingCandles) ? item.rollingCandles : null;
+            if (!rollingCandles) {
+              // Compatibility fallback for callers that still provide the
+              // seven preceding candles separately.
+              let previousCandles = Array.isArray(item.previousCandles) ? item.previousCandles : null;
+              if (!previousCandles) {
+                const previousResult = await sqliteConnection.query(
+                  `SELECT ${CANDLE_COLUMNS.join(", ")}
+                   FROM mexc_futures_ohlcv_1h
+                   WHERE symbol = ? AND open_time < ?
+                   ORDER BY open_time DESC LIMIT 7`,
+                  [item.current.symbol, item.current.open_time]
+                );
+                previousCandles = (previousResult.values || []).reverse();
+              }
+              rollingCandles = [...previousCandles, item.current];
             }
-            const aggregates = aggregateRollingFourHourCandles([...previousCandles, item.current]);
+            const aggregates = aggregateRollingFourHourCandles(rollingCandles);
             rollingRows.push(...aggregates);
             for (const row of aggregates) {
               await queueOperation({
