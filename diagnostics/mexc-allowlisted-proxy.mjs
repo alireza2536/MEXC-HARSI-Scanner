@@ -1,4 +1,5 @@
 import http from "node:http";
+import { validateKlineRange } from "./mexc-kline-validation.mjs";
 
 const PORT = Number(process.env.PORT || 10000);
 const UPSTREAM = "https://api.mexc.com";
@@ -106,13 +107,7 @@ function validateQuery(url, path) {
     const interval = url.searchParams.get("interval");
     const start = Number(url.searchParams.get("start"));
     const end = Number(url.searchParams.get("end"));
-    if (!["Min5", "Min15", "Min60"].includes(interval)) return "Invalid kline interval";
-    if (!Number.isSafeInteger(start) || !Number.isSafeInteger(end)) return "Invalid kline time range";
-    const intervalSeconds = { Min5: 5 * 60, Min15: 15 * 60, Min60: 60 * 60 }[interval];
-    const maxRangeSeconds = (2000 - 1) * intervalSeconds;
-    if (start <= 0 || end <= start || end - start > maxRangeSeconds) {
-      return "Kline range exceeds the 2000-candle request limit";
-    }
+    return validateKlineRange(interval, start, end);
   }
 
   return null;
