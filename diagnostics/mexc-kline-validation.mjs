@@ -8,7 +8,9 @@ export function validateKlineRange(interval, start, end) {
   if (!Object.hasOwn(INTERVAL_SECONDS, interval)) return "Invalid kline interval";
   if (!Number.isSafeInteger(start) || !Number.isSafeInteger(end)) return "Invalid kline time range";
 
-  const maxRangeSeconds = (2000 - 1) * INTERVAL_SECONDS[interval];
+  // MEXC's end parameter is inclusive through the candle's final second.
+  // Thus 2000 candles span 2000 * intervalSeconds - 1 seconds.
+  const maxRangeSeconds = 2000 * INTERVAL_SECONDS[interval] - 1;
   if (start <= 0 || end <= start || end - start > maxRangeSeconds) {
     return "Kline range exceeds the 2000-candle request limit";
   }
