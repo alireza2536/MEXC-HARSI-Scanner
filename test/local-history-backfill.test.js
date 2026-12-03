@@ -156,7 +156,7 @@ test("Min60 history splits a 2323-candle backfill into 2000 and 323 candle reque
   assert.equal(result.newCandles.length, 2323);
   assert.equal(store.writes.length, 0);
   assert.equal(requests.length, 2);
-  assert.deepEqual(requests.map(({ end, start }) => Math.floor((end - start + 1) / intervalSeconds) + 1), [2000, 323]);
+  assert.deepEqual(requests.map(({ end, start }) => Math.floor((end - start + 1) / intervalSeconds)), [2000, 323]);
   assert.ok(requests.every(({ end, start }) => end - start < 2000 * intervalSeconds));
   assert.equal(requests[0].start, startSeconds);
   assert.equal(requests.at(-1).end, currentOpen - 1);
