@@ -386,6 +386,7 @@ export async function runLocalHarsiScan({ mexc, store, maxPrice, nowMs, eligible
   const candleSeconds = TIMEFRAME_SECONDS[timeframe];
   if (!candleSeconds) throw new TypeError(`Unsupported timeframe: ${timeframe}`);
 
+  const timingMetrics = { startedAt: scanTimer() };
   const throwIfAborted = () => {
     if (signal?.aborted) throw new DOMException("Scan was stopped.", "AbortError");
   };
@@ -393,15 +394,19 @@ export async function runLocalHarsiScan({ mexc, store, maxPrice, nowMs, eligible
   await store.initialize();
   throwIfAborted();
 
+  const serverTimeStartedAt = scanTimer();
   const serverNowMs = Number.isFinite(nowMs) ? nowMs : await mexc.getServerTimeMs();
+  addScanTiming(timingMetrics, "mexcServerTimeMs", scanTimer() - serverTimeStartedAt);
   throwIfAborted();
   await store.pruneExpiredHarsi(new Date(serverNowMs), timeframe, signal);
   throwIfAborted();
   const liveWindow = getLiveCandleWindow(serverNowMs, timeframe, HISTORY_CANDLES);
   const { nowSeconds, currentOpen, candleCloseTime } = liveWindow;
+  const contractsStartedAt = scanTimer();
   const contracts = Array.isArray(suppliedContracts)
     ? suppliedContracts
     : await mexc.getEligibleUsdtContracts(maxPrice);
+  addScanTiming(timingMetrics, "mexcContractListMs", scanTimer() - contractsStartedAt);
   throwIfAborted();
 
   log("local_scan_started", {
@@ -412,8 +417,7 @@ export async function runLocalHarsiScan({ mexc, store, maxPrice, nowMs, eligible
     currentCandleOpen: currentOpen
   });
 
-  const timingMetrics = { startedAt: scanTimer() };
-  const historicalLoader = createHistoricalCandleBatchLoader(
+  const historicalLoader = createHistoricalCandleBatchLoader,
     store,
     new Date(currentOpen * 1000).toISOString(),
     HISTORY_CANDLES,
