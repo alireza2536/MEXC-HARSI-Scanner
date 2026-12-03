@@ -104,7 +104,7 @@ test("HARSI waits for the 210-period RSI warm-up and returns subsequent candles"
 
 test("RSI open follows the previous close RSI with Pine nz fallback on the first valid bar", () => {
   const rows = calculateHarsi(makeCandles(288));
-  assert.equal(rows.length, 88);
+  assert.equal(rows.length, 78);
 
   // The first valid RSI bar falls back to its own close RSI via nz(closeRSI[1], closeRSI).
   assert.ok(Math.abs(rows[0].rsi_open - rows[0].rsi_close) < 1e-10);
