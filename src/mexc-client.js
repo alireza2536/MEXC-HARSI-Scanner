@@ -286,7 +286,7 @@ export class MexcClient {
     await this.waitForRequestSlot(this.signal, path);
   }
 
-  async #get(path, params = {}, { timeoutMs: requestedTimeoutMs, maxAttempts = 4, validateData } = {}) {
+  async #get(path, params = {}, { timeoutMs: requestedTimeoutMs, maxAttempts = 4, validateData, transformData } = {}) {
     const url = new URL(`${config.mexcBaseUrl}${path}`);
     for (const [key, value] of Object.entries(params)) {
       if (value !== undefined && value !== null) url.searchParams.set(key, String(value));
@@ -369,8 +369,9 @@ export class MexcClient {
         const data = body?.data;
         requestStage = "response_validation";
         if (validateData) validateData(data);
+        const result = transformData ? transformData(data) : data;
         this.waitForRequestSlot.recordSuccess?.();
-        return data;
+        return result;
       } catch (error) {
         if (!responseTimeRecorded) {
           this.waitForRequestSlot.recordResponseTime?.(Date.now() - attemptStartedAt);
@@ -519,10 +520,10 @@ export class MexcClient {
       { interval, start: startSeconds, end: endSeconds },
       {
         maxAttempts: 3,
-        validateData: (payload) => { parseCandlePayload(payload, symbol, intervalSeconds); }
+        transformData: (payload) => parseCandlePayload(payload, symbol, intervalSeconds)
       }
     );
-    return parseCandlePayload(data, symbol, intervalSeconds);
+    return data;
   }
 
   async get5mCandles(symbol, startSeconds, endSeconds) {
