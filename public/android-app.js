@@ -411,7 +411,7 @@ async function startAndroidLocalAppOnce({ onStatus } = {}) {
 
       // Keep cancellation enabled throughout cleanup. The store marks the
       // operation non-cancellable only immediately before SQLite COMMIT.
-      await store.commitScan({
+      const finalizationResult = await store.commitScan({
         timeframes: summaries.map((summary) => summary.timeframe),
         refreshEntries: completedRefreshTimes,
         serverNowIso: new Date(serverNowMs).toISOString()
@@ -441,6 +441,11 @@ async function startAndroidLocalAppOnce({ onStatus } = {}) {
         }
       });
       transactionOpen = false;
+      const scanLifecycleTotalMs = Date.now() - scanPerformanceStartedAt;
+      console.info("[Harsi performance] finalization completed", JSON.stringify({
+        scanLifecycleTotalMs,
+        finalizationTimingMetrics: finalizationResult.timingMetrics
+      }));
       for (const item of completedRefreshTimes) {
         timeframeRefreshTimes[item.timeframe] = item.candleCloseTime;
       }
@@ -473,6 +478,8 @@ async function startAndroidLocalAppOnce({ onStatus } = {}) {
           return counts;
         }, {}),
         completedAt: new Date().toISOString(),
+        scanLifecycleTotalMs,
+        finalizationTimingMetrics: finalizationResult.timingMetrics,
         results: [...mergedResults.values()]
       };
       completedAt = lastSummary.completedAt;
