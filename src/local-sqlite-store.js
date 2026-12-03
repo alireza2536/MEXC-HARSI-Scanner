@@ -302,8 +302,7 @@ export function createLocalSqliteStore(sqliteConnection) {
         );
         result = await sqliteConnection.query(
           `SELECT ${CANDLE_COLUMNS.join(", ")}
-           FROM (${perSymbolQueries.join("\nUNION ALL\n")}) AS recent_history
-           ORDER BY symbol ASC, open_time DESC`,
+           FROM (${perSymbolQueries.join("\nUNION ALL\n")}) AS recent_history`,
           uniqueSymbols.flatMap((symbol) => [symbol, beforeOpenTime, safeLimit])
         );
       } else {
@@ -329,7 +328,15 @@ export function createLocalSqliteStore(sqliteConnection) {
       for (const candle of result.values || []) {
         histories[candle.symbol]?.push(candle);
       }
-      for (const symbol of uniqueSymbols) histories[symbol].reverse();
+      for (const symbol of uniqueSymbols) {
+        if (timeframe === "Min60") {
+          // UNION ALL does not guarantee row order. Sort each symbol's bounded
+          // history locally instead of sorting the entire multi-symbol result in SQLite.
+          histories[symbol].sort((a, b) => a.open_time.localeCompare(b.open_time));
+        } else {
+          histories[symbol].reverse();
+        }
+      }
       return histories;
     },
     async upsertCandles(rows, timeframe = "Min15", signal) {
