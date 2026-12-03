@@ -216,6 +216,18 @@ test("final cleanup and refresh metadata commit the scan transaction exactly onc
   assert.deepEqual(vwapCleanup[0].values, ["2026-11-17"]);
   assert.match(refreshSql, /mexc_timeframe_refresh_state/);
   assert.deepEqual(result.timeframes, ["Min15"]);
+  assert.ok(result.timingMetrics);
+  for (const key of [
+    "harsiCleanupMs",
+    "candleCleanupMs",
+    "dailyVwapCleanupMs",
+    "refreshStateWriteMs",
+    "sqliteCommitMs",
+    "totalFinalizationMs"
+  ]) {
+    assert.equal(typeof result.timingMetrics[key], "number", key);
+    assert.ok(result.timingMetrics[key] >= 0, key);
+  }
 });
 
 test("Min60 batch persists rolling 4h rows in the same open transaction", async () => {
