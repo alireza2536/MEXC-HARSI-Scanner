@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { createLocalSqliteStore } from "../src/local-sqlite-store.js";
+import { createLocalSqliteStore, LOCAL_STORE_LIMITS } from "../src/local-sqlite-store.js";
 
 function fakeConnection() {
   return {
@@ -44,6 +44,28 @@ function harsiRow(current) {
     scan_match: null, calculation_version: "test"
   };
 }
+
+test("SQLite history limit is 2323 candles for HARSI warmup and retention", async () => {
+  assert.equal(LOCAL_STORE_LIMITS.historyCandles, 2323);
+  const db = fakeConnection();
+  const store = createLocalSqliteStore(db);
+  await store.initialize();
+
+  await store.getHistoricalCandlesBatch(
+    ["BTC_USDT"], "2026-12-03T00:00:00.000Z", 9999, "Min15"
+  );
+  assert.equal(db.queries.at(-1).values.at(-1), 2323);
+
+  await store.beginScanTransaction();
+  await store.commitScan({
+    timeframes: ["Min15"],
+    refreshEntries: [],
+    serverNowIso: "2026-12-03T00:00:00.000Z"
+  });
+  const cleanup = db.sets.flatMap(({ set }) => set)
+    .find(({ statement }) => /DELETE FROM mexc_futures_ohlcv_15m/.test(statement));
+  assert.match(cleanup.statement, /OFFSET 2322/);
+});
 
 test("scan batches write directly inside one open SQLite transaction", async () => {
   const db = fakeConnection();
