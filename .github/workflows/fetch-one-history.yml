@@ -49,7 +49,7 @@ jobs:
 
           function csvCell(value) {
             const s = String(value ?? '');
-            return /[",\\n]/.test(s) ? '"' + s.replaceAll('"', '""') + '"' : s;
+            return /[",\n]/.test(s) ? '"' + s.replaceAll('"', '""') + '"' : s;
           }
 
           (async () => {
@@ -90,7 +90,7 @@ jobs:
                 r.open, r.high, r.low, r.close, r.volume
               ].map(csvCell).join(','));
               const filename = `ONE_USDT_${tf.name}_2323.csv`;
-              fs.writeFileSync(filename, header + '\\n' + lines.join('\\n') + '\\n');
+              fs.writeFileSync(filename, header + '\n' + lines.join('\n') + '\n');
               report.push({ timeframe: tf.name, count: rows.length, first: rows[0].time, last: rows.at(-1).time, file: filename });
               console.log(JSON.stringify(report.at(-1)));
             }
