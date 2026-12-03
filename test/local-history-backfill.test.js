@@ -171,9 +171,9 @@ test("Android history reports a backfill attempt even when MEXC returns no missi
   const startSeconds = 1_800_000_000;
   const currentOpen = startSeconds + 2323 * intervalSeconds;
   const complete = makeCandles(symbol, startSeconds, 2323, intervalSeconds);
-  // The latest 201 closed candles are cached, but the older part of the
-  // requested 2323-candle window is missing.
-  const store = createStore(complete.slice(2122));
+  // The latest 211 closed candles are cached, but the older part of the
+  // requested 2323-candle window is missing. HARSI(210) needs 211 candles.
+  const store = createStore(complete.slice(2112));
   let requests = 0;
   const mexc = {
     async getCandles() {
@@ -186,7 +186,7 @@ test("Android history reports a backfill attempt even when MEXC returns no missi
     store, mexc, symbol, currentOpen, undefined, "Min15", intervalSeconds
   );
 
-  assert.equal(result.candles.length, 201);
+  assert.equal(result.candles.length, 211);
   assert.equal(result.candles.at(-1).open_time, complete.at(-1).open_time);
   assert.equal(result.cacheHit, false);
   assert.equal(requests, 6, "two missing chunks are each retried up to three times");
