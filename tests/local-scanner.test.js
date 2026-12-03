@@ -627,7 +627,7 @@ test("historical backfill retries a missing candle and completes the window", as
     const openSeconds = currentOpen - (2323 - index) * intervalSeconds;
     return candle(symbol, openSeconds, index);
   }).filter((item, index) => index !== 1161);
-  const missing = candle(symbol, currentOpen - (2323 - 1161) * intervalSeconds, 250);
+  const missing = candle(symbol, currentOpen - (2323 - 1161) * intervalSeconds, 1161);
   let attempts = 0;
   const store = {
     async getHistoricalCandles() { return history; },
