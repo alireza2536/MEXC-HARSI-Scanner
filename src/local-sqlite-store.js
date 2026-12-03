@@ -2,7 +2,7 @@ import { aggregateRollingFourHourCandles } from "./vwap.js";
 
 const DATABASE_NAME = "harsi_local";
 const DATABASE_VERSION = 1;
-const HISTORY_CANDLES = 500;
+const HISTORY_CANDLES = 2323;
 const RESULT_RETENTION_DAYS = 7;
 
 const SCHEMA = [
@@ -219,7 +219,7 @@ export function createLocalSqliteStore(sqliteConnection) {
           FROM ${table} AS keep
           WHERE keep.symbol = old.symbol
           ORDER BY keep.open_time DESC
-          LIMIT 1 OFFSET ${HISTORY_CANDLES}
+          LIMIT 1 OFFSET ${HISTORY_CANDLES - 1}
         )
       )`;
   }
