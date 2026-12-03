@@ -121,15 +121,15 @@ test("Android history requests the full window only when SQLite is empty", async
   );
 
   assert.equal(result.candles.length, 2323);
-  assert.equal(requests.length, 4);
+  assert.equal(requests.length, 2);
   assert.equal(requests[0].start, startSeconds);
   assert.equal(requests.at(-1).end, currentOpen - 1);
-  assert.ok(requests.every(({ end, start }) => end - start <= 7 * 24 * 60 * 60));
+  assert.ok(requests.every(({ end, start }) => end - start < 2000 * intervalSeconds));
   assert.equal(store.state.length, 0, "SQLite must remain untouched until final commit");
   assert.equal(result.newCandles.length, 2323);
 });
 
-test("Min60 history splits a 2323-candle backfill into requests no longer than seven days", async () => {
+test("Min60 history splits a 2323-candle backfill into 2000 and 323 candle requests", async () => {
   const symbol = "HOURLY_USDT";
   const intervalSeconds = 3600;
   const startSeconds = 1_800_000_000;
@@ -155,8 +155,9 @@ test("Min60 history splits a 2323-candle backfill into requests no longer than s
   assert.equal(store.state.length, 0);
   assert.equal(result.newCandles.length, 2323);
   assert.equal(store.writes.length, 0);
-  assert.equal(requests.length, 14);
-  assert.ok(requests.every(({ end, start }) => end - start <= 7 * 24 * 60 * 60));
+  assert.equal(requests.length, 2);
+  assert.deepEqual(requests.map(({ end, start }) => Math.floor((end - start + 1) / intervalSeconds) + 1), [2000, 323]);
+  assert.ok(requests.every(({ end, start }) => end - start < 2000 * intervalSeconds));
   assert.equal(requests[0].start, startSeconds);
   assert.equal(requests.at(-1).end, currentOpen - 1);
   for (let index = 1; index < requests.length; index += 1) {
@@ -188,7 +189,7 @@ test("Android history reports a backfill attempt even when MEXC returns no missi
   assert.equal(result.candles.length, 201);
   assert.equal(result.candles.at(-1).open_time, complete.at(-1).open_time);
   assert.equal(result.cacheHit, false);
-  assert.equal(requests, 12);
+  assert.equal(requests, 2);
   assert.equal(store.writes.length, 0);
 });
 
