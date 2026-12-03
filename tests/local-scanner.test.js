@@ -587,7 +587,7 @@ test("HARSI scanner rejects exactly 210 closed candles because RSI(210) needs 21
   );
 });
 
-test("HARSI scanner still rejects a new listing with only 101 candles because RSI(200) is not ready", async () => {
+test("HARSI scanner still rejects a new listing with only 101 candles because RSI(210) is not ready", async () => {
   const symbol = "FIONA_USDT";
   const intervalSeconds = 3600;
   const currentOpen = 1_800_000_000;
@@ -614,7 +614,7 @@ test("HARSI scanner still rejects a new listing with only 101 candles because RS
 
   await assert.rejects(
     getLocalHistoricalCandles(store, mexc, symbol, currentOpen, undefined, "Min60", intervalSeconds),
-    /expected at least 201 consecutive closed candles for HARSI, received 101 valid candles/
+    /expected at least 211 consecutive closed candles for HARSI, received 101 valid candles/
   );
 });
 
