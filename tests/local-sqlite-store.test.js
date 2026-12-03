@@ -224,24 +224,30 @@ test("Min60 batch persists rolling 4h rows in the same open transaction", async 
   await store.initialize();
   await store.beginScanTransaction();
   const start = Date.parse("2026-11-24T00:00:00.000Z");
-  const previousCandles = Array.from({ length: 7 }, (_, index) =>
+  const rollingCandles = Array.from({ length: 8 }, (_, index) =>
     candle("BTC_USDT", new Date(start + index * 3600000).toISOString(), 3600000, index)
   );
-  const current = candle("BTC_USDT", new Date(start + 7 * 3600000).toISOString(), 3600000, 7);
-  const secondCurrent = candle("ETH_USDT", new Date(start + 7 * 3600000).toISOString(), 3600000, 8);
+  const current = rollingCandles.at(-1);
+  const secondRollingCandles = rollingCandles.map((row) => ({ ...row, symbol: "ETH_USDT" }));
+  const secondCurrent = secondRollingCandles.at(-1);
   const rows = await store.persistCurrentBatch([
     {
-      current, previousCandles, currentHarsi: harsiRow(current),
+      current, rollingCandles, currentHarsi: harsiRow(current),
       currentVwap: { vwap_daily: 103.5, daily_candle_count: 20 }
     },
     {
       current: secondCurrent,
-      previousCandles: previousCandles.map((row) => ({ ...row, symbol: "ETH_USDT" })),
+      rollingCandles: secondRollingCandles,
       currentHarsi: harsiRow(secondCurrent)
     }
   ], "Min60");
 
   assert.equal(rows.length, 4);
+  assert.deepEqual(rows.slice(0, 2).map((row) => row.open_time), [
+    new Date(start).toISOString(),
+    new Date(start + 4 * 3600000).toISOString()
+  ]);
+  assert.deepEqual(rows.slice(0, 2).map((row) => row.open_price), [100, 104]);
   const operations = db.sets[0].set;
   const deletes = operations.filter((operation) => /DELETE FROM mexc_futures_ohlcv_4h/.test(operation.statement));
   assert.equal(deletes.length, 1, "one grouped delete is issued for the whole batch");
