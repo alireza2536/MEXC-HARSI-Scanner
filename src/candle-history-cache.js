@@ -50,6 +50,33 @@ export function mergeCandleHistory(existing, incoming, maxCandles) {
     .slice(-maxCandles);
 }
 
+export const MAX_CANDLES_PER_REQUEST = 2000;
+
+export function splitCandleRangeIntoChunks(startOpenTime, endOpenTime, intervalMs, maxCandles = MAX_CANDLES_PER_REQUEST) {
+  if (!Number.isSafeInteger(startOpenTime) || !Number.isSafeInteger(endOpenTime)
+      || endOpenTime < startOpenTime) {
+    throw new RangeError("Candle range timestamps must be valid ordered integers.");
+  }
+  if (!Number.isSafeInteger(intervalMs) || intervalMs <= 0
+      || (endOpenTime - startOpenTime) % intervalMs !== 0) {
+    throw new RangeError("Candle range must align to a positive interval.");
+  }
+  if (!Number.isInteger(maxCandles) || maxCandles < 1) {
+    throw new RangeError("maxCandles must be a positive integer.");
+  }
+
+  const chunks = [];
+  for (let chunkStart = startOpenTime; chunkStart <= endOpenTime;) {
+    const chunkEnd = Math.min(
+      endOpenTime,
+      chunkStart + (maxCandles - 1) * intervalMs
+    );
+    chunks.push({ startOpenTime: chunkStart, endOpenTime: chunkEnd });
+    chunkStart = chunkEnd + intervalMs;
+  }
+  return chunks;
+}
+
 export function getMissingCandleRanges(candles, expectedStartOpenTime, expectedCount, intervalMs) {
   if (!Array.isArray(candles)) {
     throw new TypeError("candles must be an array.");
