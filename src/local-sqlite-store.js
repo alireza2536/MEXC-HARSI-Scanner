@@ -209,7 +209,31 @@ export function createLocalSqliteStore(sqliteConnection) {
     }
   }
 
-  function candleRetentionStatement(table) {
+  function candleRetentionStatement(table, timeframe) {
+    if (timeframe === "Min15") {
+      // Materialize one retention boundary per symbol. The previous correlated
+      // DELETE recalculated the 2323rd-newest timestamp for every old candle.
+      return `WITH retention_cutoffs AS MATERIALIZED (
+        SELECT symbols.symbol,
+          (
+            SELECT keep.open_time
+            FROM ${table} AS keep
+            WHERE keep.symbol = symbols.symbol
+            ORDER BY keep.open_time DESC
+            LIMIT 1 OFFSET ${HISTORY_CANDLES - 1}
+          ) AS cutoff
+        FROM (SELECT DISTINCT symbol FROM ${table}) AS symbols
+      )
+      DELETE FROM ${table}
+      WHERE EXISTS (
+        SELECT 1
+        FROM retention_cutoffs AS cutoff
+        WHERE cutoff.symbol = ${table}.symbol
+          AND cutoff.cutoff IS NOT NULL
+          AND ${table}.open_time < cutoff.cutoff
+      )`;
+    }
+
     return `DELETE FROM ${table}
       WHERE rowid IN (
         SELECT old.rowid
@@ -448,7 +472,7 @@ export function createLocalSqliteStore(sqliteConnection) {
           values: [cutoff]
         });
         candleCleanupOperations.push({
-          statement: candleRetentionStatement(tables.candles),
+          statement: candleRetentionStatement(tables.candles, timeframe),
           values: []
         });
         // Shared daily VWAP is cleaned once below, not once per scanner timeframe.
