@@ -262,24 +262,44 @@ export function createLocalSqliteStore(sqliteConnection) {
       if (uniqueSymbols.length === 0) return Object.create(null);
       const tables = tablesFor(timeframe);
       const safeLimit = Math.max(1, Math.min(HISTORY_CANDLES, Math.floor(Number(limit) || HISTORY_CANDLES)));
-      // Run one bounded primary-key range scan per symbol inside a single
-      // UNION ALL query. The 50-symbol history loader keeps this well below
-      // SQLite's compound-SELECT limit while avoiding a full partition ranking.
-      const perSymbolQueries = uniqueSymbols.map(() =>
-        `SELECT * FROM (
+      let result;
+      if (timeframe === "Min60") {
+        // Keep this optimization scoped to the one-hour scan being tuned.
+        // Each symbol gets a bounded primary-key range scan in one UNION ALL
+        // query; the 50-symbol loader stays below SQLite's compound-SELECT limit.
+        const perSymbolQueries = uniqueSymbols.map(() =>
+          `SELECT * FROM (
+             SELECT ${CANDLE_COLUMNS.join(", ")}
+             FROM ${tables.candles}
+             WHERE symbol = ? AND open_time < ?
+             ORDER BY open_time DESC
+             LIMIT ?
+           )`
+        );
+        result = await sqliteConnection.query(
+          `SELECT ${CANDLE_COLUMNS.join(", ")}
+           FROM (${perSymbolQueries.join("\nUNION ALL\n")}) AS recent_history
+           ORDER BY symbol ASC, open_time DESC`,
+          uniqueSymbols.flatMap((symbol) => [symbol, beforeOpenTime, safeLimit])
+        );
+      } else {
+        const placeholders = uniqueSymbols.map(() => "?").join(", ");
+        result = await sqliteConnection.query(
+          `WITH ranked_history AS (
+             SELECT ${CANDLE_COLUMNS.join(", ")},
+                    ROW_NUMBER() OVER (
+                      PARTITION BY symbol ORDER BY open_time DESC
+                    ) AS history_rank
+             FROM ${tables.candles}
+             WHERE symbol IN (${placeholders}) AND open_time < ?
+           )
            SELECT ${CANDLE_COLUMNS.join(", ")}
-           FROM ${tables.candles}
-           WHERE symbol = ? AND open_time < ?
-           ORDER BY open_time DESC
-           LIMIT ?
-         )`
-      );
-      const result = await sqliteConnection.query(
-        `SELECT ${CANDLE_COLUMNS.join(", ")}
-         FROM (${perSymbolQueries.join("\nUNION ALL\n")}) AS recent_history
-         ORDER BY symbol ASC, open_time DESC`,
-        uniqueSymbols.flatMap((symbol) => [symbol, beforeOpenTime, safeLimit])
-      );
+           FROM ranked_history
+           WHERE history_rank <= ?
+           ORDER BY symbol ASC, open_time DESC`,
+          [...uniqueSymbols, beforeOpenTime, safeLimit]
+        );
+      }
       const histories = Object.create(null);
       for (const symbol of uniqueSymbols) histories[symbol] = [];
       for (const candle of result.values || []) {
