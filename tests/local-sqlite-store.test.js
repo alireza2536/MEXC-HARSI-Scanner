@@ -605,3 +605,90 @@ test("batched history reads return each symbol's latest 2323 candles in chronolo
   const plan = query.all("BTC_USDT", beforeOpenTime, 2323).map((row) => row.detail).join("\\n");
   assert.match(plan, /SEARCH .* USING INDEX/);
 });
+
+
+test("real SQLite replaces stale 4h rows with exactly two fresh rolling aggregates", async (t) => {
+  const { DatabaseSync } = await import("node:sqlite");
+  const database = new DatabaseSync(":memory:");
+  const connection = {
+    async execute(statement) { database.exec(statement); },
+    async query(statement, values = []) {
+      return { values: database.prepare(statement).all(...values) };
+    },
+    async run(statement, values = []) {
+      const result = database.prepare(statement).run(...values);
+      return { changes: { changes: Number(result.changes) } };
+    },
+    async executeSet(operations, transaction) {
+      if (transaction) database.exec("BEGIN");
+      try {
+        for (const operation of operations) {
+          database.prepare(operation.statement).run(...(operation.values || []));
+        }
+        if (transaction) database.exec("COMMIT");
+        return { changes: { changes: operations.length } };
+      } catch (error) {
+        if (transaction) database.exec("ROLLBACK");
+        throw error;
+      }
+    },
+    async beginTransaction() { database.exec("BEGIN"); },
+    async commitTransaction() { database.exec("COMMIT"); },
+    async rollbackTransaction() { database.exec("ROLLBACK"); }
+  };
+  t.after(() => database.close());
+
+  const store = createLocalSqliteStore(connection);
+  await store.initialize();
+  const insert4h = database.prepare(`INSERT INTO mexc_futures_ohlcv_4h
+    (symbol, open_time, close_time, open_price, high_price, low_price,
+     close_price, volume, amount)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`);
+  insert4h.run("BTC_USDT", "2026-11-23T12:00:00.000Z", "2026-11-23T16:00:00.000Z", 80, 90, 75, 85, 40, 3400);
+  insert4h.run("BTC_USDT", "2026-11-23T16:00:00.000Z", "2026-11-23T20:00:00.000Z", 85, 95, 80, 90, 40, 3500);
+  insert4h.run("ETH_USDT", "2026-11-23T12:00:00.000Z", "2026-11-23T16:00:00.000Z", 50, 55, 45, 52, 20, 1000);
+
+  const start = Date.parse("2026-11-24T00:00:00.000Z");
+  const rollingCandles = Array.from({ length: 8 }, (_, index) =>
+    candle("BTC_USDT", new Date(start + index * 3600000).toISOString(), 3600000, index)
+  );
+  const current = rollingCandles.at(-1);
+
+  await store.beginScanTransaction();
+  const aggregates = await store.persistCurrentBatch([{
+    current,
+    rollingCandles,
+    currentHarsi: harsiRow(current)
+  }], "Min60");
+  await store.commitScan({
+    timeframes: ["Min60"],
+    refreshEntries: [],
+    serverNowIso: "2026-11-25T00:00:00.000Z"
+  });
+
+  assert.equal(aggregates.length, 2);
+  const btcRows = database.prepare(
+    "SELECT * FROM mexc_futures_ohlcv_4h WHERE symbol = ? ORDER BY open_time"
+  ).all("BTC_USDT");
+  assert.equal(btcRows.length, 2, "old BTC 4h rows must be replaced, not retained");
+  assert.deepEqual(btcRows.map((row) => row.open_time), [
+    new Date(start).toISOString(),
+    new Date(start + 4 * 3600000).toISOString()
+  ]);
+  assert.deepEqual(btcRows.map((row) => row.close_time), [
+    new Date(start + 4 * 3600000).toISOString(),
+    new Date(start + 8 * 3600000).toISOString()
+  ]);
+  assert.deepEqual(btcRows.map((row) => [
+    row.open_price, row.high_price, row.low_price, row.close_price, row.volume, row.amount
+  ]), [
+    [100, 108, 95, 105, 40, 4000],
+    [104, 112, 99, 109, 40, 4160]
+  ]);
+
+  const ethRows = database.prepare(
+    "SELECT * FROM mexc_futures_ohlcv_4h WHERE symbol = ?"
+  ).all("ETH_USDT");
+  assert.equal(ethRows.length, 1, "other symbols must remain untouched");
+  assert.equal(ethRows[0].open_time, "2026-11-23T12:00:00.000Z");
+});
