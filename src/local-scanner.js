@@ -417,7 +417,7 @@ export async function runLocalHarsiScan({ mexc, store, maxPrice, nowMs, eligible
     currentCandleOpen: currentOpen
   });
 
-  const historicalLoader = createHistoricalCandleBatchLoader,
+  const historicalLoader = createHistoricalCandleBatchLoader(
     store,
     new Date(currentOpen * 1000).toISOString(),
     HISTORY_CANDLES,
