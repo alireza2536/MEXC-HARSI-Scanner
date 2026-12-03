@@ -404,6 +404,72 @@ test("persistCurrentBatch flushes SQLite operations in bounded 500-entry chunks"
 });
 
 
+test("Min60 final retention computes one cutoff per symbol and keeps exactly 2323 candles", async (t) => {
+  const { DatabaseSync } = await import("node:sqlite");
+  const database = new DatabaseSync(":memory:");
+  const connection = {
+    async execute(statement) { database.exec(statement); },
+    async query(statement, values = []) {
+      return { values: database.prepare(statement).all(...values) };
+    },
+    async run(statement, values = []) {
+      const result = database.prepare(statement).run(...values);
+      return { changes: { changes: Number(result.changes) } };
+    },
+    async executeSet(operations, transaction) {
+      if (transaction) database.exec("BEGIN");
+      try {
+        for (const operation of operations) {
+          database.prepare(operation.statement).run(...(operation.values || []));
+        }
+        if (transaction) database.exec("COMMIT");
+        return { changes: { changes: operations.length } };
+      } catch (error) {
+        if (transaction) database.exec("ROLLBACK");
+        throw error;
+      }
+    },
+    async beginTransaction() { database.exec("BEGIN"); },
+    async commitTransaction() { database.exec("COMMIT"); },
+    async rollbackTransaction() { database.exec("ROLLBACK"); }
+  };
+  t.after(() => database.close());
+
+  const store = createLocalSqliteStore(connection);
+  await store.initialize();
+  const insert = database.prepare(`INSERT INTO mexc_futures_ohlcv_1h
+    (symbol, open_time, close_time, open_price, high_price, low_price, close_price, volume, amount)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`);
+  const symbols = ["BTC_USDT", "ONE_USDT"];
+  const base = Date.parse("2026-01-01T00:00:00.000Z");
+  database.exec("BEGIN");
+  for (const symbol of symbols) {
+    for (let index = 0; index < 2326; index += 1) {
+      const openTime = new Date(base + index * 3600000).toISOString();
+      const closeTime = new Date(base + (index + 1) * 3600000).toISOString();
+      insert.run(symbol, openTime, closeTime, index, index + 2, index - 1, index + 1, 10, 100);
+    }
+  }
+  database.exec("COMMIT");
+
+  await store.beginScanTransaction();
+  await store.commitScan({
+    timeframes: ["Min60"],
+    refreshEntries: [],
+    serverNowIso: "2026-02-01T00:00:00.000Z"
+  });
+
+  for (const symbol of symbols) {
+    const rows = database.prepare(
+      "SELECT open_time FROM mexc_futures_ohlcv_1h WHERE symbol = ? ORDER BY open_time"
+    ).all(symbol);
+    assert.equal(rows.length, 2323);
+    assert.equal(rows[0].open_time, new Date(base + 3 * 3600000).toISOString());
+    assert.equal(rows.at(-1).open_time, new Date(base + 2325 * 3600000).toISOString());
+  }
+});
+
+
 test("Min15 final retention computes one cutoff per symbol and keeps exactly 2323 candles", async (t) => {
   const { DatabaseSync } = await import("node:sqlite");
   const database = new DatabaseSync(":memory:");
