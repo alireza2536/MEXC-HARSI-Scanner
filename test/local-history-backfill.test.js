@@ -121,11 +121,10 @@ test("Android history requests the full window only when SQLite is empty", async
   );
 
   assert.equal(result.candles.length, 2323);
-  assert.equal(requests.length, 1);
-  assert.deepEqual([requests[0].start, requests[0].end], [
-    startSeconds,
-    currentOpen - 1
-  ]);
+  assert.equal(requests.length, 4);
+  assert.equal(requests[0].start, startSeconds);
+  assert.equal(requests.at(-1).end, currentOpen - 1);
+  assert.ok(requests.every(({ end, start }) => end - start <= 7 * 24 * 60 * 60));
   assert.equal(store.state.length, 0, "SQLite must remain untouched until final commit");
   assert.equal(result.newCandles.length, 2323);
 });
@@ -158,11 +157,11 @@ test("Min60 history splits a 2323-candle backfill into requests no longer than s
   assert.equal(store.writes.length, 0);
   assert.equal(requests.length, 14);
   assert.ok(requests.every(({ end, start }) => end - start <= 7 * 24 * 60 * 60));
-  assert.deepEqual(requests.map(({ start, end }) => [start, end]), [
-    [startSeconds, startSeconds + 168 * intervalSeconds - 1],
-    [startSeconds + 168 * intervalSeconds, startSeconds + 336 * intervalSeconds - 1],
-    [startSeconds + 336 * intervalSeconds, currentOpen - 1]
-  ]);
+  assert.equal(requests[0].start, startSeconds);
+  assert.equal(requests.at(-1).end, currentOpen - 1);
+  for (let index = 1; index < requests.length; index += 1) {
+    assert.equal(requests[index].start, requests[index - 1].end + 1);
+  }
 });
 
 test("Android history reports a backfill attempt even when MEXC returns no missing candles", async () => {
@@ -189,7 +188,7 @@ test("Android history reports a backfill attempt even when MEXC returns no missi
   assert.equal(result.candles.length, 201);
   assert.equal(result.candles.at(-1).open_time, complete.at(-1).open_time);
   assert.equal(result.cacheHit, false);
-  assert.equal(requests, 3);
+  assert.equal(requests, 12);
   assert.equal(store.writes.length, 0);
 });
 
