@@ -1,0 +1,114 @@
+name: Fetch MEXC ONE futures history
+
+on:
+  push:
+    branches:
+      - tmp/mexc-one-history-fetch
+
+permissions:
+  contents: read
+
+jobs:
+  fetch:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Download 2323 closed candles for each timeframe
+        shell: bash
+        run: |
+          node <<'NODE'
+          const fs = require('node:fs');
+          const N = 2323;
+          const symbol = 'ONE_USDT';
+          const intervals = [
+            { name: '5m', api: 'Min5', seconds: 300 },
+            { name: '15m', api: 'Min15', seconds: 900 },
+            { name: '1h', api: 'Min60', seconds: 3600 },
+          ];
+
+          async function getJson(url) {
+            let lastError;
+            for (let attempt = 1; attempt <= 4; attempt++) {
+              try {
+                const response = await fetch(url, {
+                  headers: { 'User-Agent': 'MEXC-HARSI-Scanner-history-check' }
+                });
+                if (!response.ok) throw new Error(`HTTP ${response.status}: ${await response.text()}`);
+                const json = await response.json();
+                if (json.success !== true || !json.data || !Array.isArray(json.data.time)) {
+                  throw new Error('Unexpected MEXC response: ' + JSON.stringify(json).slice(0, 700));
+                }
+                return json.data;
+              } catch (error) {
+                lastError = error;
+                if (attempt < 4) await new Promise(resolve => setTimeout(resolve, attempt * 1500));
+              }
+            }
+            throw lastError;
+          }
+
+          function csvCell(value) {
+            const s = String(value ?? '');
+            return /[",\\n]/.test(s) ? '"' + s.replaceAll('"', '""') + '"' : s;
+          }
+
+          (async () => {
+            const report = [];
+            for (const tf of intervals) {
+              const end = Math.floor(Date.now() / 1000 / tf.seconds) * tf.seconds - tf.seconds;
+              const start = end - (N - 1) * tf.seconds;
+              const ranges = [
+                [start, start + 1999 * tf.seconds],
+                [start + 2000 * tf.seconds, end],
+              ];
+              const all = [];
+              for (const [from, to] of ranges) {
+                const url = new URL(`https://contract.mexc.com/api/v1/contract/kline/${symbol}`);
+                url.searchParams.set('interval', tf.api);
+                url.searchParams.set('start', String(from));
+                url.searchParams.set('end', String(to));
+                const data = await getJson(url);
+                for (let i = 0; i < data.time.length; i++) {
+                  all.push({
+                    time: Number(data.time[i]),
+                    open: data.open[i],
+                    high: data.high[i],
+                    low: data.low[i],
+                    close: data.close[i],
+                    volume: data.vol?.[i] ?? ''
+                  });
+                }
+              }
+              const unique = new Map(all.map(row => [row.time, row]));
+              const rows = [...unique.values()].sort((a, b) => a.time - b.time).slice(-N);
+              if (rows.length !== N) {
+                throw new Error(`${tf.name}: received ${rows.length}/${N} candles; API response incomplete.`);
+              }
+              const header = 'time_utc,unix_seconds,open,high,low,close,volume';
+              const lines = rows.map(r => [
+                new Date(r.time * 1000).toISOString(), r.time,
+                r.open, r.high, r.low, r.close, r.volume
+              ].map(csvCell).join(','));
+              const filename = `ONE_USDT_${tf.name}_2323.csv`;
+              fs.writeFileSync(filename, header + '\\n' + lines.join('\\n') + '\\n');
+              report.push({ timeframe: tf.name, count: rows.length, first: rows[0].time, last: rows.at(-1).time, file: filename });
+              console.log(JSON.stringify(report.at(-1)));
+            }
+            fs.writeFileSync('fetch-report.json', JSON.stringify(report, null, 2));
+          })().catch(error => {
+            console.error(error);
+            process.exit(1);
+          });
+          NODE
+
+      - name: Upload candle CSV files
+        uses: actions/upload-artifact@v4
+        with:
+          name: mexc-one-usdt-2323-candles
+          path: |
+            ONE_USDT_5m_2323.csv
+            ONE_USDT_15m_2323.csv
+            ONE_USDT_1h_2323.csv
+            fetch-report.json
+          if-no-files-found: error
+          retention-days: 3
