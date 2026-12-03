@@ -347,8 +347,8 @@ export async function getLocalHistoricalCandles(store, mexc, symbol, currentOpen
   }
 
   const merged = mergeCandleHistory(cached, downloaded, HISTORY_CANDLES);
-  // A full 2323-candle warmup is used to closely match TradingView; HARSI RSI(200) requires
-  // 201 consecutive closed candles (200 price changes). Use the latest uninterrupted run.
+  // A full 2323-candle warmup is used to closely match TradingView; HARSI RSI(210) requires
+  // 211 consecutive closed candles (210 price changes). Use the latest uninterrupted run.
   const consecutiveHistory = getConsecutiveCandleTail(merged, expectedLastOpen, intervalMs);
   if (consecutiveHistory.length < MIN_HARSI_HISTORY_CANDLES) {
     const latestEight = consecutiveHistory.slice(-8);
