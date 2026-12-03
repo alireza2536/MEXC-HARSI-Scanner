@@ -286,8 +286,15 @@ export class MexcClient {
     await this.waitForRequestSlot(this.signal, path);
   }
 
-  async #get(path, params = {}, { timeoutMs: requestedTimeoutMs, maxAttempts = 4, validateData, transformData } = {}) {
-    const url = new URL(`${config.mexcBaseUrl}${path}`);
+  async #get(path, params = {}, {
+    timeoutMs: requestedTimeoutMs,
+    maxAttempts = 4,
+    validateData,
+    transformData,
+    useProxyFallback = true
+  } = {}) {
+    const baseUrl = useProxyFallback ? config.mexcDirectBaseUrl : config.mexcProxyBaseUrl;
+    const url = new URL(`${baseUrl}${path}`);
     for (const [key, value] of Object.entries(params)) {
       if (value !== undefined && value !== null) url.searchParams.set(key, String(value));
     }
@@ -382,6 +389,22 @@ export class MexcClient {
         }
         if (this.signal?.aborted) {
           throw new DOMException("Scan was stopped.", "AbortError");
+        }
+        // Direct MEXC is always primary. Any exhausted/invalid direct response
+        // is retried through the proxy; proxy failures never recurse back.
+        if (useProxyFallback && config.mexcDirectBaseUrl !== config.mexcProxyBaseUrl) {
+          try {
+            return await this.#get(path, params, {
+              timeoutMs: requestedTimeoutMs,
+              maxAttempts,
+              validateData,
+              transformData,
+              useProxyFallback: false
+            });
+          } catch (proxyError) {
+            proxyError.message = `Direct MEXC request failed (${error?.message || String(error)}); proxy fallback failed: ${proxyError?.message || String(proxyError)}`;
+            throw proxyError;
+          }
         }
         if (error?.retryableMexcResponse && attempt < maxAttempts - 1) {
           await sleep(500 * (2 ** attempt), this.signal);
