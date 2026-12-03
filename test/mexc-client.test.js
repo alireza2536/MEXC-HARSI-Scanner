@@ -112,6 +112,37 @@ test("MEXC client accepts Min60 and converts hourly candle close times", async (
 });
 
 
+test("MEXC Min60 candle parsing preserves the complete legacy output shape", async () => {
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async () => new Response(JSON.stringify({ success: true, data: {
+    time: [1_800_000_000, 1_800_003_600],
+    open: ["100", 101], high: [102, "103"], low: ["99", 100],
+    close: [101.5, "102.5"], vol: ["10", 20], amount: [1015, "2050"]
+  }}), { status: 200, headers: { "content-type": "application/json" } });
+  try {
+    const client = new MexcClient({ requestLimiter: async () => {} });
+    const candles = await client.getCandles("TEST_USDT", "Min60", 1_800_000_000, 1_800_007_200);
+    assert.deepEqual(candles, [
+      {
+        symbol: "TEST_USDT",
+        open_time: new Date(1_800_000_000_000).toISOString(),
+        close_time: new Date(1_800_003_600_000).toISOString(),
+        open_price: 100, high_price: 102, low_price: 99,
+        close_price: 101.5, volume: 10, amount: 1015
+      },
+      {
+        symbol: "TEST_USDT",
+        open_time: new Date(1_800_003_600_000).toISOString(),
+        close_time: new Date(1_800_007_200_000).toISOString(),
+        open_price: 101, high_price: 103, low_price: 100,
+        close_price: 102.5, volume: 20, amount: 2050
+      }
+    ]);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
 test("MEXC client accepts Min5 and converts five-minute candle close times", async () => {
   const originalFetch = globalThis.fetch;
   globalThis.fetch = async (url) => {
