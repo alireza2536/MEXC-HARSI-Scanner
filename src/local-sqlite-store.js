@@ -210,9 +210,9 @@ export function createLocalSqliteStore(sqliteConnection) {
   }
 
   function candleRetentionStatement(table, timeframe) {
-    if (timeframe === "Min15") {
-      // Materialize one retention boundary per symbol. The previous correlated
-      // DELETE recalculated the 2323rd-newest timestamp for every old candle.
+    if (timeframe === "Min15" || timeframe === "Min60") {
+      // Materialize one retention boundary per symbol. This avoids recalculating
+      // the 2323rd-newest timestamp for every old candle in either scan.
       return `WITH retention_cutoffs AS MATERIALIZED (
         SELECT symbols.symbol,
           (
