@@ -577,7 +577,7 @@ export async function runLocalHarsiScan({ mexc, store, maxPrice, nowMs, eligible
         pending.push({
           contract, current, previous, currentHarsi, currentVwap,
           historicalCandles: history.newCandles || [],
-          previousCandles: timeframe === "Min60" ? history.candles.slice(-7) : undefined
+          rollingCandles: timeframe === "Min60" ? history.candles.slice(-8) : undefined
         });
         if (pending.length >= PERSISTENCE_BATCH_SIZE) {
           const batch = pending.splice(0, PERSISTENCE_BATCH_SIZE);
