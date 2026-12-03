@@ -108,7 +108,11 @@ function validateQuery(url, path) {
     const end = Number(url.searchParams.get("end"));
     if (!["Min5", "Min15", "Min60"].includes(interval)) return "Invalid kline interval";
     if (!Number.isSafeInteger(start) || !Number.isSafeInteger(end)) return "Invalid kline time range";
-    if (start <= 0 || end <= start || end - start > 7 * 24 * 60 * 60) return "Kline range exceeds allowed limits";
+    const intervalSeconds = { Min5: 5 * 60, Min15: 15 * 60, Min60: 60 * 60 }[interval];
+    const maxRangeSeconds = (2000 - 1) * intervalSeconds;
+    if (start <= 0 || end <= start || end - start > maxRangeSeconds) {
+      return "Kline range exceeds the 2000-candle request limit";
+    }
   }
 
   return null;
