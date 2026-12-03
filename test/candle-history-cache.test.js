@@ -4,7 +4,8 @@ import { getConsecutiveCandleTail } from "../src/local-scanner.js";
 import {
   getMissingCandleRanges,
   hasCompleteCandleWindow,
-  mergeCandleHistory
+  mergeCandleHistory,
+  splitCandleRangeIntoChunks
 } from "../src/candle-history-cache.js";
 
 function candle(openTime, closePrice) {
@@ -193,4 +194,24 @@ test("consecutive candle tail returns empty when the expected latest candle is a
   const candles = [tailCandle(start, 1), tailCandle(start + interval, 2)];
 
   assert.deepEqual(getConsecutiveCandleTail(candles, start + 2 * interval, interval), []);
+});
+
+
+test("2323 Min60 history candles split into exactly 2000 and 323 without gaps or duplicates", () => {
+  const intervalMs = 60 * 60 * 1000;
+  const start = Date.UTC(2026, 0, 1, 0, 0);
+  const end = start + (2323 - 1) * intervalMs;
+  const chunks = splitCandleRangeIntoChunks(start, end, intervalMs);
+
+  assert.deepEqual(
+    chunks.map((chunk) => Math.floor((chunk.endOpenTime - chunk.startOpenTime) / intervalMs) + 1),
+    [2000, 323]
+  );
+  assert.equal(chunks[0].startOpenTime, start);
+  assert.equal(chunks[0].endOpenTime + intervalMs, chunks[1].startOpenTime);
+  assert.equal(chunks[1].endOpenTime, end);
+  assert.equal(
+    chunks.reduce((sum, chunk) => sum + Math.floor((chunk.endOpenTime - chunk.startOpenTime) / intervalMs) + 1, 0),
+    2323
+  );
 });
