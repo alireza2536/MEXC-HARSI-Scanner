@@ -1,6 +1,6 @@
-export const HARSI_LENGTH = 200;
+export const HARSI_LENGTH = 210;
 const OPEN_SMOOTHING = 1;
-const CALCULATION_VERSION = "jayrogers-pine-v4-length-200-smoothing-1";
+const CALCULATION_VERSION = "jayrogers-pine-v4-length-210-smoothing-1";
 
 function createRsiState() {
   return {
@@ -61,7 +61,7 @@ function toFiniteNumber(value, field, symbol) {
 
 /**
  * Reproduces JayRogers' Pine v4 f_rsiHeikinAshi() for the fixed scanner
- * settings: HARSI RSI length 200 and Open Smoothing 1.
+ * settings: HARSI RSI length 210 and Open Smoothing 1.
  * Inputs must be chronological, closed OHLCV candles.
  */
 function calculateHarsiInternal(candles, targetOpenTime = null, onlyTarget = false, assumeChronological = false) {
