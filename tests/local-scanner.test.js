@@ -513,13 +513,13 @@ test("rolling 4-hour aggregation rejects missing or non-consecutive hourly candl
 });
 
 
-test("HARSI scanner accepts exactly 201 consecutive closed candles for RSI(200)", async () => {
+test("HARSI scanner accepts exactly 211 consecutive closed candles for RSI(210)", async () => {
   const symbol = "NEW_LISTING_USDT";
   const intervalSeconds = 3600;
   const currentOpen = 1_800_000_000;
   const expectedLastOpen = currentOpen - intervalSeconds;
-  const history = Array.from({ length: 201 }, (_, index) => {
-    const openSeconds = expectedLastOpen - (200 - index) * intervalSeconds;
+  const history = Array.from({ length: 211 }, (_, index) => {
+    const openSeconds = expectedLastOpen - (210 - index) * intervalSeconds;
     return {
       symbol,
       open_time: new Date(openSeconds * 1000).toISOString(),
@@ -546,18 +546,18 @@ test("HARSI scanner accepts exactly 201 consecutive closed candles for RSI(200)"
   const result = await getLocalHistoricalCandles(
     store, mexc, symbol, currentOpen, undefined, "Min60", intervalSeconds
   );
-  assert.equal(result.candles.length, 201);
+  assert.equal(result.candles.length, 211);
   assert.equal(result.candles.at(-1).open_time, new Date(expectedLastOpen * 1000).toISOString());
   assert.equal(result.cacheHit, false);
 });
 
-test("HARSI scanner rejects exactly 200 closed candles because RSI(200) needs 201", async () => {
+test("HARSI scanner rejects exactly 210 closed candles because RSI(210) needs 211", async () => {
   const symbol = "EDGE_200_USDT";
   const intervalSeconds = 3600;
   const currentOpen = 1_800_000_000;
   const expectedLastOpen = currentOpen - intervalSeconds;
-  const history = Array.from({ length: 200 }, (_, index) => {
-    const openSeconds = expectedLastOpen - (199 - index) * intervalSeconds;
+  const history = Array.from({ length: 210 }, (_, index) => {
+    const openSeconds = expectedLastOpen - (209 - index) * intervalSeconds;
     return {
       symbol,
       open_time: new Date(openSeconds * 1000).toISOString(),
@@ -583,7 +583,7 @@ test("HARSI scanner rejects exactly 200 closed candles because RSI(200) needs 20
 
   await assert.rejects(
     getLocalHistoricalCandles(store, mexc, symbol, currentOpen, undefined, "Min60", intervalSeconds),
-    /expected at least 201 consecutive closed candles for HARSI, received 200 valid candles/
+    /expected at least 211 consecutive closed candles for HARSI, received 210 valid candles/
   );
 });
 
@@ -655,7 +655,7 @@ test("historical backfill retries a missing candle and completes the window", as
 
 
 
-test("HARSI calculation produces the last closed candle value with 201 candles, but not 200", () => {
+test("HARSI calculation produces the last closed candle value with 211 candles, but not 210", () => {
   const symbol = "HARSI_WARMUP_USDT";
   const intervalSeconds = 3600;
   const startSeconds = 1_800_000_000;
@@ -677,19 +677,19 @@ test("HARSI calculation produces the last closed candle value with 201 candles, 
     };
   });
 
-  const candles200 = makeCandles(200);
-  const candles201 = makeCandles(201);
+  const candles210 = makeCandles(210);
+  const candles211 = makeCandles(211);
 
-  const result200 = calculateHarsi(candles200);
-  const result201 = calculateHarsi(candles201);
+  const result210 = calculateHarsi(candles210);
+  const result211 = calculateHarsi(candles211);
 
-  assert.equal(result200.length, 0);
+  assert.equal(result210.length, 0);
 
-  assert.equal(result201.length, 1);
-  assert.equal(result201[0].open_time, candles201.at(-1).open_time);
-  assert.equal(typeof result201[0].ha_close, "number");
-  assert.equal(typeof result201[0].ha_open, "number");
-  assert.equal(typeof result201[0].rsi_close, "number");
+  assert.equal(result211.length, 1);
+  assert.equal(result211[0].open_time, candles211.at(-1).open_time);
+  assert.equal(typeof result211[0].ha_close, "number");
+  assert.equal(typeof result211[0].ha_open, "number");
+  assert.equal(typeof result211[0].rsi_close, "number");
 });
 
 
