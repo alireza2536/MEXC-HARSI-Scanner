@@ -515,25 +515,45 @@ export function createLocalSqliteStore(sqliteConnection) {
       });
       const totalOperationCount = harsiCleanupOperations.length
         + candleCleanupOperations.length + dailyVwapCleanupOperations.length + refreshOperations.length;
-      await serializeWrite(async () => {
-        const runFinalizationStage = async (name, operations) => {
+      const finalizationStartedAt = Date.now();
+      const timingMetrics = {};
+      try {
+        await serializeWrite(async () => {
+          const runFinalizationStage = async (name, metricKey, operations) => {
+            throwIfAborted(signal);
+            onStage?.(name);
+            const stageStartedAt = Date.now();
+            try {
+              await executeTimedStage(name, () => executeScanOperations(operations, signal));
+            } finally {
+              timingMetrics[metricKey] = Date.now() - stageStartedAt;
+            }
+          };
+          await runFinalizationStage("پاک‌سازی نتایج HARSI", "harsiCleanupMs", harsiCleanupOperations);
+          await runFinalizationStage("پاک‌سازی تاریخچه کندل‌ها", "candleCleanupMs", candleCleanupOperations);
+          await runFinalizationStage("پاک‌سازی تاریخچه VWAP روزانه", "dailyVwapCleanupMs", dailyVwapCleanupOperations);
+          await runFinalizationStage("ذخیره زمان‌های به‌روزرسانی", "refreshStateWriteMs", refreshOperations);
           throwIfAborted(signal);
-          onStage?.(name);
-          await executeTimedStage(name, () => executeScanOperations(operations, signal));
-        };
-        await runFinalizationStage("پاک‌سازی نتایج HARSI", harsiCleanupOperations);
-        await runFinalizationStage("پاک‌سازی تاریخچه کندل‌ها", candleCleanupOperations);
-        await runFinalizationStage("پاک‌سازی تاریخچه VWAP روزانه", dailyVwapCleanupOperations);
-        await runFinalizationStage("ذخیره زمان‌های به‌روزرسانی", refreshOperations);
-        throwIfAborted(signal);
-        // This is the single point after which rollback is no longer safe:
-        // all cancellable cleanup has completed and COMMIT is about to begin.
-        onBeforeCommit?.();
-        throwIfAborted(signal);
-        await executeTimedStage("COMMIT تراکنش", () => sqliteConnection.commitTransaction());
-        scanTransactionActive = false;
-      }, signal);
-      return { operationCount: totalOperationCount, timeframes: [...touchedTimeframes] };
+          // This is the single point after which rollback is no longer safe:
+          // all cancellable cleanup has completed and COMMIT is about to begin.
+          onBeforeCommit?.();
+          throwIfAborted(signal);
+          const commitStartedAt = Date.now();
+          try {
+            await executeTimedStage("COMMIT تراکنش", () => sqliteConnection.commitTransaction());
+          } finally {
+            timingMetrics.sqliteCommitMs = Date.now() - commitStartedAt;
+          }
+          scanTransactionActive = false;
+        }, signal);
+      } finally {
+        timingMetrics.totalFinalizationMs = Date.now() - finalizationStartedAt;
+      }
+      return {
+        operationCount: totalOperationCount,
+        timeframes: [...touchedTimeframes],
+        timingMetrics: { ...timingMetrics }
+      };
     },
     async invalidateRollingFourHour(symbol, signal) {
       throwIfAborted(signal);
