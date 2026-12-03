@@ -11,9 +11,11 @@ const numberFromEnv = (name, fallback) => {
 };
 
 export const config = {
-  // Android and web clients use the isolated allowlisted Render proxy by default.
-  // MEXC_BASE_URL / VITE_MEXC_BASE_URL can still override it for diagnostics.
-  mexcBaseUrl: (runtimeEnv.MEXC_BASE_URL || runtimeEnv.VITE_MEXC_BASE_URL || "https://mexc-harsi-proxy.onrender.com").replace(/\/$/, ""),
+  // Query MEXC directly first. The allowlisted Render proxy is a fallback only.
+  mexcDirectBaseUrl: (runtimeEnv.MEXC_DIRECT_BASE_URL || runtimeEnv.VITE_MEXC_DIRECT_BASE_URL || "https://contract.mexc.com").replace(/\/$/, ""),
+  mexcProxyBaseUrl: (runtimeEnv.MEXC_PROXY_BASE_URL || runtimeEnv.VITE_MEXC_PROXY_BASE_URL || runtimeEnv.MEXC_BASE_URL || runtimeEnv.VITE_MEXC_BASE_URL || "https://mexc-harsi-proxy.onrender.com").replace(/\/$/, ""),
+  // Backward-compatible alias for diagnostics that used the previous config key.
+  mexcBaseUrl: (runtimeEnv.MEXC_PROXY_BASE_URL || runtimeEnv.VITE_MEXC_PROXY_BASE_URL || runtimeEnv.MEXC_BASE_URL || runtimeEnv.VITE_MEXC_BASE_URL || "https://mexc-harsi-proxy.onrender.com").replace(/\/$/, ""),
   maxPrice: numberFromEnv("MAX_PRICE_USDT", numberFromEnv("VITE_MAX_PRICE_USDT", 10)),
   requestSpacingMs: numberFromEnv("MEXC_REQUEST_SPACING_MS", 110),
   minRequestSpacingMs: 100,
