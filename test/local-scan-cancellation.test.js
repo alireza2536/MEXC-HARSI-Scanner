@@ -151,8 +151,8 @@ test("SQLite scan rollback discards completed batches and permits the next scan 
 test("cancelling runLocalHarsiScan rolls back its SQLite batch and allows the next scan", async () => {
   const serverNowMs = Date.parse("2026-01-01T12:07:00.000Z");
   const currentOpenSeconds = Math.floor(serverNowMs / 1000 / 900) * 900;
-  const history = Array.from({ length: 500 }, (_, index) => {
-    const openMs = (currentOpenSeconds - (500 - index) * 900) * 1000;
+  const history = Array.from({ length: 2323 }, (_, index) => {
+    const openMs = (currentOpenSeconds - (2323 - index) * 900) * 1000;
     const base = 100 + index * 0.01;
     return {
       symbol: "",
