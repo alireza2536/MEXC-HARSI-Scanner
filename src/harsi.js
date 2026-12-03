@@ -2,56 +2,55 @@ export const HARSI_LENGTH = 200;
 const OPEN_SMOOTHING = 1;
 const CALCULATION_VERSION = "jayrogers-pine-v4-length-200-smoothing-1";
 
-function rsiValuesFromCandles(candles, field, length) {
-  const result = Array(candles.length).fill(null);
-  let previousAverageGain = null;
-  let previousAverageLoss = null;
-  let initialGainTotal = 0;
-  let initialLossTotal = 0;
-  if (candles.length === 0) return result;
-
-  let previousValue = toFiniteNumber(
-    candles[0][field], field, candles[0].symbol
-  );
-  for (let index = 1; index < candles.length; index += 1) {
-    const currentValue = toFiniteNumber(
-      candles[index][field], field, candles[index].symbol
-    );
-    const change = currentValue - previousValue;
-    previousValue = currentValue;
-    const gain = Math.max(change, 0);
-    const loss = Math.max(-change, 0);
-
-    if (index <= length) {
-      initialGainTotal += gain;
-      initialLossTotal += loss;
-    }
-    if (index < length) continue;
-
-    if (index === length) {
-      // The first Wilder average uses exactly the initial length changes.
-      previousAverageGain = initialGainTotal / length;
-      previousAverageLoss = initialLossTotal / length;
-    } else {
-      previousAverageGain = ((previousAverageGain * (length - 1)) + gain) / length;
-      previousAverageLoss = ((previousAverageLoss * (length - 1)) + loss) / length;
-    }
-
-    if (previousAverageGain === 0 && previousAverageLoss === 0) {
-      result[index] = null;
-    } else if (previousAverageLoss === 0) {
-      result[index] = 100;
-    } else if (previousAverageGain === 0) {
-      result[index] = 0;
-    } else {
-      const relativeStrength = previousAverageGain / previousAverageLoss;
-      result[index] = 100 - (100 / (1 + relativeStrength));
-    }
-  }
-
-  return result;
+function createRsiState() {
+  return {
+    previousValue: null,
+    previousAverageGain: null,
+    previousAverageLoss: null,
+    initialGainTotal: 0,
+    initialLossTotal: 0
+  };
 }
 
+function updateRsiState(state, value, index, length) {
+  if (index === 0) {
+    state.previousValue = value;
+    return null;
+  }
+
+  const change = value - state.previousValue;
+  state.previousValue = value;
+  const gain = Math.max(change, 0);
+  const loss = Math.max(-change, 0);
+
+  if (index <= length) {
+    state.initialGainTotal += gain;
+    state.initialLossTotal += loss;
+  }
+  if (index < length) return null;
+
+  if (index === length) {
+    // The first Wilder average uses exactly the initial length changes.
+    state.previousAverageGain = state.initialGainTotal / length;
+    state.previousAverageLoss = state.initialLossTotal / length;
+  } else {
+    state.previousAverageGain = (
+      (state.previousAverageGain * (length - 1)) + gain
+    ) / length;
+    state.previousAverageLoss = (
+      (state.previousAverageLoss * (length - 1)) + loss
+    ) / length;
+  }
+
+  if (state.previousAverageGain === 0 && state.previousAverageLoss === 0) {
+    return null;
+  }
+  if (state.previousAverageLoss === 0) return 100;
+  if (state.previousAverageGain === 0) return 0;
+
+  const relativeStrength = state.previousAverageGain / state.previousAverageLoss;
+  return 100 - (100 / (1 + relativeStrength));
+}
 function toFiniteNumber(value, field, symbol) {
   const number = Number(value);
   if (!Number.isFinite(number)) {
@@ -89,36 +88,48 @@ function calculateHarsiInternal(candles, targetOpenTime = null, onlyTarget = fal
   }
   if (ordered.length === 0) return [];
 
-  // Read OHLC values directly while calculating each RSI series. This avoids
-  // allocating three intermediate price arrays for every scanned symbol.
-  const closeRsiValues = rsiValuesFromCandles(ordered, "close_price", HARSI_LENGTH);
-  const highRsiValues = rsiValuesFromCandles(ordered, "high_price", HARSI_LENGTH);
-  const lowRsiValues = rsiValuesFromCandles(ordered, "low_price", HARSI_LENGTH);
-
+  // Keep only rolling Wilder RSI state for close/high/low. This removes
+  // three 2323-element RSI arrays and lets HARSI consume each bar immediately.
+  const closeState = createRsiState();
+  const highState = createRsiState();
+  const lowState = createRsiState();
   const output = onlyTarget ? null : [];
-  // OPEN_SMOOTHING is fixed at 1, so only the immediately previous HA values
-  // are needed. Reset both on an invalid RSI bar, matching the old null arrays.
+  let previousCloseRsi = null;
   let previousHaOpen = null;
   let previousHaClose = null;
 
   for (let index = 0; index < ordered.length; index += 1) {
-    if (
-      highRsiValues[index] === null ||
-      lowRsiValues[index] === null ||
-      closeRsiValues[index] === null
-    ) {
+    const candle = ordered[index];
+    const closeRsiRaw = updateRsiState(
+      closeState,
+      toFiniteNumber(candle.close_price, "close_price", candle.symbol),
+      index,
+      HARSI_LENGTH
+    );
+    const highRsiRaw = updateRsiState(
+      highState,
+      toFiniteNumber(candle.high_price, "high_price", candle.symbol),
+      index,
+      HARSI_LENGTH
+    );
+    const lowRsiRaw = updateRsiState(
+      lowState,
+      toFiniteNumber(candle.low_price, "low_price", candle.symbol),
+      index,
+      HARSI_LENGTH
+    );
+
+    if (closeRsiRaw === null || highRsiRaw === null || lowRsiRaw === null) {
+      previousCloseRsi = closeRsiRaw;
       previousHaOpen = null;
       previousHaClose = null;
       continue;
     }
 
     // Pine: nz(_closeRSI[1], _closeRSI) — use current close RSI on the first valid bar.
-    const closeRsiRaw = closeRsiValues[index];
-    const openRsiRaw = index > 0 && closeRsiValues[index - 1] !== null
-      ? closeRsiValues[index - 1]
-      : closeRsiRaw;
-    const highRsiRaw = highRsiValues[index];
-    const lowRsiRaw = lowRsiValues[index];
+    const openRsiRaw = previousCloseRsi === null
+      ? closeRsiRaw
+      : previousCloseRsi;
     const openRsi = openRsiRaw - 50;
     const highRsiValue = Math.max(highRsiRaw, lowRsiRaw) - 50;
     const lowRsiValue = Math.min(highRsiRaw, lowRsiRaw) - 50;
@@ -136,14 +147,13 @@ function calculateHarsiInternal(candles, targetOpenTime = null, onlyTarget = fal
 
     const highValue = Math.max(highRsiValue, openValue, closeValue);
     const lowValue = Math.min(lowRsiValue, openValue, closeValue);
-
     previousHaOpen = openValue;
     previousHaClose = closeValue;
 
     const row = {
-      symbol: ordered[index].symbol,
-      open_time: ordered[index].open_time,
-      close_time: ordered[index].close_time,
+      symbol: candle.symbol,
+      open_time: candle.open_time,
+      close_time: candle.close_time,
       rsi_open: openRsi,
       rsi_high: highRsiValue,
       rsi_low: lowRsiValue,
@@ -160,6 +170,7 @@ function calculateHarsiInternal(candles, targetOpenTime = null, onlyTarget = fal
     } else {
       output.push(row);
     }
+    previousCloseRsi = closeRsiRaw;
   }
 
   return output;
