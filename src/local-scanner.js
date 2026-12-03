@@ -220,11 +220,16 @@ export function createHistoricalCandleBatchLoader(store, beforeOpenTime, limit =
           }
         } else {
           histories = Object.create(null);
-          const values = await Promise.all(symbols.map((symbol) =>
-            store.getHistoricalCandles(symbol, beforeOpenTime, limit, timeframe)
-          ));
-          for (let index = 0; index < symbols.length; index += 1) {
-            histories[symbols[index]] = values[index];
+          const readStartedAt = scanTimer();
+          try {
+            const values = await Promise.all(symbols.map((symbol) =>
+              store.getHistoricalCandles(symbol, beforeOpenTime, limit, timeframe)
+            ));
+            for (let index = 0; index < symbols.length; index += 1) {
+              histories[symbols[index]] = values[index];
+            }
+          } finally {
+            addScanTiming(timingMetrics, "sqliteHistoryReadMs", scanTimer() - readStartedAt, symbols.length);
           }
         }
         for (const request of group) {
@@ -391,14 +396,24 @@ export async function runLocalHarsiScan({ mexc, store, maxPrice, nowMs, eligible
     if (signal?.aborted) throw new DOMException("Scan was stopped.", "AbortError");
   };
   throwIfAborted();
-  await store.initialize();
+  const sqliteInitializeStartedAt = scanTimer();
+  try {
+    await store.initialize();
+  } finally {
+    addScanTiming(timingMetrics, "sqliteInitializeMs", scanTimer() - sqliteInitializeStartedAt);
+  }
   throwIfAborted();
 
   const serverTimeStartedAt = scanTimer();
   const serverNowMs = Number.isFinite(nowMs) ? nowMs : await mexc.getServerTimeMs();
   addScanTiming(timingMetrics, "mexcServerTimeMs", scanTimer() - serverTimeStartedAt);
   throwIfAborted();
-  await store.pruneExpiredHarsi(new Date(serverNowMs), timeframe, signal);
+  const pruneStartedAt = scanTimer();
+  try {
+    await store.pruneExpiredHarsi(new Date(serverNowMs), timeframe, signal);
+  } finally {
+    addScanTiming(timingMetrics, "sqliteHarsiPruneMs", scanTimer() - pruneStartedAt);
+  }
   throwIfAborted();
   const liveWindow = getLiveCandleWindow(serverNowMs, timeframe, HISTORY_CANDLES);
   const { nowSeconds, currentOpen, candleCloseTime } = liveWindow;
