@@ -8,7 +8,7 @@ import {
 } from "./candle-history-cache.js";
 import { aggregateRollingFourHourCandles, calculateDailyVwap } from "./vwap.js";
 
-export async function getSharedDailyVwap({ mexc, symbol, serverNowMs, nowSeconds, cache = new Map(), cachedCandles = null }) {
+export async function getSharedDailyVwap({ mexc, symbol, serverNowMs, nowSeconds, cache = new Map(), cachedCandles = null, timingMetrics = null }) {
   const utcDayStart = new Date(serverNowMs);
   utcDayStart.setUTCHours(0, 0, 0, 0);
   const utcDate = utcDayStart.toISOString().slice(0, 10);
@@ -75,12 +75,18 @@ export async function getSharedDailyVwap({ mexc, symbol, serverNowMs, nowSeconds
         return { utc_date: utcDate, ...calculateDailyVwap(dayCandles, serverNowMs) };
       }
 
-      const response = await mexc.getCandles(
-        symbol,
-        "Min15",
-        dayStartSeconds,
-        lastClosed15mOpen
-      );
+      const requestStartedAt = scanTimer();
+      let response;
+      try {
+        response = await mexc.getCandles(
+          symbol,
+          "Min15",
+          dayStartSeconds,
+          lastClosed15mOpen
+        );
+      } finally {
+        addScanTiming(timingMetrics, "mexcCandleRequestMs", scanTimer() - requestStartedAt);
+      }
       // Apply the closed-candle cutoff locally too, even if the API returns
       // a forming candle despite the requested end timestamp.
       const closedCandles = response.filter((candle) => {
@@ -600,7 +606,8 @@ export async function runLocalHarsiScan({ mexc, store, maxPrice, nowMs, eligible
           currentVwap = await getSharedDailyVwap({
             mexc, symbol: contract.symbol,
             serverNowMs, nowSeconds, cache: dailyVwapCache,
-            cachedCandles: history.candles
+            cachedCandles: history.candles,
+            timingMetrics
           });
         } else {
           // Min5 and Min60 do not request, calculate, read, or use VWAP.
