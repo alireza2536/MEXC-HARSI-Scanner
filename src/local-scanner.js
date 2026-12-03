@@ -100,7 +100,7 @@ export async function getSharedDailyVwap({ mexc, symbol, serverNowMs, nowSeconds
 }
 
 const TIMEFRAME_SECONDS = Object.freeze({ Min5: 300, Min15: 900, Min60: 3600 });
-const HISTORY_CANDLES = 500;
+const HISTORY_CANDLES = 2323;
 // RSI(200) needs 200 price changes, so 201 consecutive closed candles.
 const MIN_HARSI_HISTORY_CANDLES = HARSI_LENGTH + 1;
 const PERSISTENCE_BATCH_SIZE = 50;
@@ -316,7 +316,7 @@ export async function getLocalHistoricalCandles(store, mexc, symbol, currentOpen
   }
 
   const merged = mergeCandleHistory(cached, downloaded, HISTORY_CANDLES);
-  // A full 500-candle warmup is preferred, but HARSI RSI(200) requires
+  // A full 2323-candle warmup is used to closely match TradingView; HARSI RSI(200) requires
   // 201 consecutive closed candles (200 price changes). Use the latest uninterrupted run.
   const consecutiveHistory = getConsecutiveCandleTail(merged, expectedLastOpen, intervalMs);
   if (consecutiveHistory.length < MIN_HARSI_HISTORY_CANDLES) {
