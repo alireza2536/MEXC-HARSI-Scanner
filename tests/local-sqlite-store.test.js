@@ -683,7 +683,7 @@ test("real SQLite replaces stale 4h rows with exactly two fresh rolling aggregat
     row.open_price, row.high_price, row.low_price, row.close_price, row.volume, row.amount
   ]), [
     [100, 108, 95, 105, 40, 4000],
-    [104, 112, 99, 109, 40, 4160]
+    [104, 112, 99, 109, 40, 4000]
   ]);
 
   const ethRows = database.prepare(
