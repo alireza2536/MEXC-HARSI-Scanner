@@ -4,7 +4,7 @@ const TIMEFRAME_SECONDS = Object.freeze({
   Min60: 3600
 });
 
-export function getLiveCandleWindow(serverNowMs, timeframe, historyCandles = 500) {
+export function getLiveCandleWindow(serverNowMs, timeframe, historyCandles = 2323) {
   if (!Number.isFinite(serverNowMs)) {
     throw new TypeError("A valid server timestamp in milliseconds is required.");
   }
