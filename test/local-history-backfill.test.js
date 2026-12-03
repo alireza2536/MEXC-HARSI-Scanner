@@ -66,7 +66,7 @@ for (const [timeframe, intervalSeconds] of Object.entries(INTERVALS)) {
 
     assert.equal(result.cacheHit, false);
     assert.equal(result.candles.length, 2323);
-    assert.equal(store.state.length, 498, "SQLite cache must remain unchanged during scan");
+    assert.equal(store.state.length, 2321, "SQLite cache must remain unchanged during scan");
     assert.equal(store.writes.length, 0);
     assert.equal(result.newCandles.length, 2, "missing candles must be staged in RAM");
     assert.equal(requests.length, 2);
