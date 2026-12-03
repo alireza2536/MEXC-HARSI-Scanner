@@ -4,7 +4,8 @@ import {
   getMissingCandleRanges,
   hasCompleteCandleWindow,
   hasValidCandleOhlc,
-  mergeCandleHistory
+  mergeCandleHistory,
+  splitCandleRangeIntoChunks
 } from "./candle-history-cache.js";
 import { aggregateRollingFourHourCandles, calculateDailyVwap } from "./vwap.js";
 
@@ -279,18 +280,18 @@ export async function getLocalHistoricalCandles(store, mexc, symbol, currentOpen
   const downloaded = [];
   let historyRequestMade = false;
 
-  // The proxy permits at most seven days per kline request. Split each
-  // missing interval on candle boundaries so the full local history can
-  // still be backfilled without exceeding that limit.
-  const maxCandlesPerRequest = Math.max(1, Math.floor((7 * 24 * 60 * 60) / candleSeconds));
+  // MEXC allows up to 2000 candles per kline request. Keep every
+  // chunk aligned to candle opens so adjacent chunks neither overlap nor gap.
   for (const range of missingRanges) {
-    let chunkStartOpen = range.startOpenTime;
-    while (chunkStartOpen <= range.endOpenTime) {
+    const chunks = splitCandleRangeIntoChunks(
+      range.startOpenTime,
+      range.endOpenTime,
+      intervalMs
+    );
+    for (const chunk of chunks) {
+      let chunkStartOpen = chunk.startOpenTime;
+      const chunkEndOpen = chunk.endOpenTime;
       if (signal?.aborted) throw new DOMException("Scan was stopped.", "AbortError");
-      const chunkEndOpen = Math.min(
-        range.endOpenTime,
-        chunkStartOpen + (maxCandlesPerRequest - 1) * intervalMs
-      );
       const startSeconds = Math.floor(chunkStartOpen / 1000);
       const endSeconds = Math.floor((chunkEndOpen + intervalMs - 1000) / 1000);
       const expectedChunkCount = Math.floor((chunkEndOpen - chunkStartOpen) / intervalMs) + 1;
@@ -342,7 +343,6 @@ export async function getLocalHistoricalCandles(store, mexc, symbol, currentOpen
         }
       }
       downloaded.push(...chunkCandles);
-      chunkStartOpen = chunkEndOpen + intervalMs;
     }
   }
 
