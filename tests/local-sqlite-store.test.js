@@ -432,16 +432,15 @@ test("batched history reads return each symbol's latest 2323 candles in chronolo
     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`);
   const symbols = ["BTC_USDT", "ETH_USDT", "ONE_USDT"];
   const base = Date.parse("2026-01-01T00:00:00.000Z");
-  const insertMany = database.transaction(() => {
-    for (const symbol of symbols) {
-      for (let index = 0; index < 2326; index += 1) {
-        const openTime = new Date(base + index * 3600000).toISOString();
-        const closeTime = new Date(base + (index + 1) * 3600000).toISOString();
-        insert.run(symbol, openTime, closeTime, index, index + 2, index - 1, index + 1, 10, 100);
-      }
+  database.exec("BEGIN");
+  for (const symbol of symbols) {
+    for (let index = 0; index < 2326; index += 1) {
+      const openTime = new Date(base + index * 3600000).toISOString();
+      const closeTime = new Date(base + (index + 1) * 3600000).toISOString();
+      insert.run(symbol, openTime, closeTime, index, index + 2, index - 1, index + 1, 10, 100);
     }
-  });
-  insertMany();
+  }
+  database.exec("COMMIT");
 
   const beforeOpenTime = new Date(base + 2325 * 3600000).toISOString();
   const histories = await store.getHistoricalCandlesBatch(
