@@ -402,8 +402,14 @@ export class MexcClient {
               useProxyFallback: false
             });
           } catch (proxyError) {
-            proxyError.message = `Direct MEXC request failed (${error?.message || String(error)}); proxy fallback failed: ${proxyError?.message || String(proxyError)}`;
-            throw proxyError;
+            if (this.signal?.aborted || proxyError?.name === "AbortError") {
+              throw new DOMException("Scan was stopped.", "AbortError");
+            }
+            const fallbackError = new Error(
+              `Direct MEXC request failed (${error?.message || String(error)}); proxy fallback failed: ${proxyError?.message || String(proxyError)}`,
+              { cause: proxyError }
+            );
+            throw fallbackError;
           }
         }
         if (error?.retryableMexcResponse && attempt < maxAttempts - 1) {
