@@ -45,8 +45,8 @@ for (const [timeframe, intervalSeconds] of Object.entries(INTERVALS)) {
   test(`${timeframe} Android history backfills only missing candles`, async () => {
     const symbol = "TEST_USDT";
     const startSeconds = 1_800_000_000;
-    const currentOpen = startSeconds + 500 * intervalSeconds;
-    const complete = makeCandles(symbol, startSeconds, 500, intervalSeconds);
+    const currentOpen = startSeconds + 2323 * intervalSeconds;
+    const complete = makeCandles(symbol, startSeconds, 2323, intervalSeconds);
     const cached = complete.filter((_, index) => index !== 100 && index !== 400);
     const store = createStore(cached);
     const requests = [];
@@ -65,7 +65,7 @@ for (const [timeframe, intervalSeconds] of Object.entries(INTERVALS)) {
     );
 
     assert.equal(result.cacheHit, false);
-    assert.equal(result.candles.length, 500);
+    assert.equal(result.candles.length, 2323);
     assert.equal(store.state.length, 498, "SQLite cache must remain unchanged during scan");
     assert.equal(store.writes.length, 0);
     assert.equal(result.newCandles.length, 2, "missing candles must be staged in RAM");
@@ -79,8 +79,8 @@ for (const [timeframe, intervalSeconds] of Object.entries(INTERVALS)) {
   test(`${timeframe} Android history cache hit makes no MEXC history request`, async () => {
     const symbol = "TEST_USDT";
     const startSeconds = 1_800_000_000;
-    const currentOpen = startSeconds + 500 * intervalSeconds;
-    const complete = makeCandles(symbol, startSeconds, 500, intervalSeconds);
+    const currentOpen = startSeconds + 2323 * intervalSeconds;
+    const complete = makeCandles(symbol, startSeconds, 2323, intervalSeconds);
     const store = createStore(complete);
     let requests = 0;
     const mexc = {
@@ -95,7 +95,7 @@ for (const [timeframe, intervalSeconds] of Object.entries(INTERVALS)) {
     );
 
     assert.equal(result.cacheHit, true);
-    assert.equal(result.candles.length, 500);
+    assert.equal(result.candles.length, 2323);
     assert.equal(requests, 0);
     assert.equal(store.writes.length, 0);
   });
@@ -105,8 +105,8 @@ test("Android history requests the full window only when SQLite is empty", async
   const symbol = "EMPTY_USDT";
   const intervalSeconds = 900;
   const startSeconds = 1_800_000_000;
-  const currentOpen = startSeconds + 500 * intervalSeconds;
-  const complete = makeCandles(symbol, startSeconds, 500, intervalSeconds);
+  const currentOpen = startSeconds + 2323 * intervalSeconds;
+  const complete = makeCandles(symbol, startSeconds, 2323, intervalSeconds);
   const store = createStore([]);
   const requests = [];
   const mexc = {
@@ -120,22 +120,22 @@ test("Android history requests the full window only when SQLite is empty", async
     store, mexc, symbol, currentOpen, undefined, "Min15", intervalSeconds
   );
 
-  assert.equal(result.candles.length, 500);
+  assert.equal(result.candles.length, 2323);
   assert.equal(requests.length, 1);
   assert.deepEqual([requests[0].start, requests[0].end], [
     startSeconds,
     currentOpen - 1
   ]);
   assert.equal(store.state.length, 0, "SQLite must remain untouched until final commit");
-  assert.equal(result.newCandles.length, 500);
+  assert.equal(result.newCandles.length, 2323);
 });
 
-test("Min60 history splits a 500-candle backfill into requests no longer than seven days", async () => {
+test("Min60 history splits a 2323-candle backfill into requests no longer than seven days", async () => {
   const symbol = "HOURLY_USDT";
   const intervalSeconds = 3600;
   const startSeconds = 1_800_000_000;
-  const currentOpen = startSeconds + 500 * intervalSeconds;
-  const complete = makeCandles(symbol, startSeconds, 500, intervalSeconds);
+  const currentOpen = startSeconds + 2323 * intervalSeconds;
+  const complete = makeCandles(symbol, startSeconds, 2323, intervalSeconds);
   const store = createStore([]);
   const requests = [];
   const mexc = {
@@ -152,11 +152,11 @@ test("Min60 history splits a 500-candle backfill into requests no longer than se
     store, mexc, symbol, currentOpen, undefined, "Min60", intervalSeconds
   );
 
-  assert.equal(result.candles.length, 500);
+  assert.equal(result.candles.length, 2323);
   assert.equal(store.state.length, 0);
-  assert.equal(result.newCandles.length, 500);
+  assert.equal(result.newCandles.length, 2323);
   assert.equal(store.writes.length, 0);
-  assert.equal(requests.length, 3);
+  assert.equal(requests.length, 14);
   assert.ok(requests.every(({ end, start }) => end - start <= 7 * 24 * 60 * 60));
   assert.deepEqual(requests.map(({ start, end }) => [start, end]), [
     [startSeconds, startSeconds + 168 * intervalSeconds - 1],
@@ -169,11 +169,11 @@ test("Android history reports a backfill attempt even when MEXC returns no missi
   const symbol = "EMPTY_BACKFILL_USDT";
   const intervalSeconds = 900;
   const startSeconds = 1_800_000_000;
-  const currentOpen = startSeconds + 500 * intervalSeconds;
-  const complete = makeCandles(symbol, startSeconds, 500, intervalSeconds);
+  const currentOpen = startSeconds + 2323 * intervalSeconds;
+  const complete = makeCandles(symbol, startSeconds, 2323, intervalSeconds);
   // The latest 201 closed candles are cached, but the older part of the
-  // requested 500-candle window is missing.
-  const store = createStore(complete.slice(299));
+  // requested 2323-candle window is missing.
+  const store = createStore(complete.slice(2122));
   let requests = 0;
   const mexc = {
     async getCandles() {
@@ -196,8 +196,8 @@ test("Android history reports a backfill attempt even when MEXC returns no missi
 test("Android history fails rather than accepting an incomplete backfill", async () => {
   const intervalSeconds = 300;
   const startSeconds = 1_800_000_000;
-  const currentOpen = startSeconds + 500 * intervalSeconds;
-  const complete = makeCandles("GAP_USDT", startSeconds, 500, intervalSeconds);
+  const currentOpen = startSeconds + 2323 * intervalSeconds;
+  const complete = makeCandles("GAP_USDT", startSeconds, 2323, intervalSeconds);
   const store = createStore([]);
   const mexc = {
     async getCandles() {
