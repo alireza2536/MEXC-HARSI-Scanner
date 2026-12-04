@@ -559,6 +559,8 @@ test("shared MEXC limiter exposes request, rate-limit, response-time and wait me
 
 test("endpoint-specific request pacing enforces ticker and contract-detail limits", async () => {
   const { createMexcRequestLimiter } = await import("../src/mexc-client.js");
+  const originalSpacing = config.requestSpacingMs;
+  config.requestSpacingMs = 100;
   const limiter = createMexcRequestLimiter();
   const originalNow = Date.now;
   let now = 1_900_000_000_000;
@@ -586,6 +588,7 @@ test("endpoint-specific request pacing enforces ticker and contract-detail limit
     assert.equal(now - firstDetailAt, 5000);
   } finally {
     Date.now = originalNow;
+    config.requestSpacingMs = originalSpacing;
   }
 });
 
