@@ -109,3 +109,33 @@ test("MEXC reports proxy failure while a failed direct probe remains independent
     globalThis.fetch = originalFetch;
   }
 });
+
+
+test("MEXC falls back from a failed proxy request to a working direct route", async () => {
+  const originalFetch = globalThis.fetch;
+  const originalDirectBaseUrl = config.mexcDirectBaseUrl;
+  const originalProxyBaseUrl = config.mexcProxyBaseUrl;
+  config.mexcDirectBaseUrl = "https://direct-fallback-test.mexc.invalid";
+  config.mexcProxyBaseUrl = "https://proxy-fallback-test.mexc.invalid";
+  const urls = [];
+  const requestLimiter = createMexcRequestLimiter();
+  globalThis.fetch = async (url) => {
+    const origin = new URL(url).origin;
+    urls.push(origin);
+    if (origin === config.mexcProxyBaseUrl) throw new TypeError("Failed to fetch proxy");
+    return serverTimeResponse();
+  };
+
+  try {
+    const client = new MexcClient({ requestLimiter });
+    assert.equal(await client.getServerTimeMs(), 1_800_000_000_000);
+    assert.ok(urls.includes(config.mexcProxyBaseUrl), "the initial route must include Proxy");
+    assert.ok(urls.includes(config.mexcDirectBaseUrl), "a failed Proxy request must fall back to Direct");
+    assert.equal(requestLimiter.getPreferredRoute("server_time"), "direct");
+    assert.equal(requestLimiter.isDirectRouteHealthy("server_time"), true);
+  } finally {
+    globalThis.fetch = originalFetch;
+    config.mexcDirectBaseUrl = originalDirectBaseUrl;
+    config.mexcProxyBaseUrl = originalProxyBaseUrl;
+  }
+});
