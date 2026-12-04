@@ -197,7 +197,13 @@ export function createMexcRequestLimiter() {
     cooldownWaitTotalMs: 0,
     cooldownWaitMaxMs: 0,
     cooldownWaitCount: 0,
-    cooldownEvents: 0
+    cooldownEvents: 0,
+    limiterPlannedWaitTotalMs: 0,
+    limiterPlannedWaitMaxMs: 0,
+    limiterPlannedWaitCount: 0,
+    unattributedWaitTotalMs: 0,
+    unattributedWaitMaxMs: 0,
+    unattributedWaitCount: 0
   };
 
   const endpointPolicy = (requestPath) => {
@@ -252,6 +258,9 @@ export function createMexcRequestLimiter() {
       nextEndpointRequestAt.set(endpoint.key, scheduledAt + endpoint.spacingMs);
       const wait = scheduledAt - now;
       if (wait > 0) {
+        metrics.limiterPlannedWaitTotalMs += wait;
+        metrics.limiterPlannedWaitMaxMs = Math.max(metrics.limiterPlannedWaitMaxMs, wait);
+        metrics.limiterPlannedWaitCount += 1;
         const waitStartedAt = Date.now();
         let actualWaitMs = 0;
         try {
@@ -280,6 +289,11 @@ export function createMexcRequestLimiter() {
             metrics[maxKey] = Math.max(metrics[maxKey], duration);
             metrics[countKey] += 1;
             remainingWaitMs -= duration;
+          }
+          if (remainingWaitMs > 0) {
+            metrics.unattributedWaitTotalMs += remainingWaitMs;
+            metrics.unattributedWaitMaxMs = Math.max(metrics.unattributedWaitMaxMs, remainingWaitMs);
+            metrics.unattributedWaitCount += 1;
           }
           console.info(JSON.stringify({
             event: "mexc_limiter_wait_diagnostic",
