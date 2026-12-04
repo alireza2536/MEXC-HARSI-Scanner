@@ -345,6 +345,8 @@ export class MexcClient {
         : timeoutSignal;
       let requestStage = "fetch";
       const attemptStartedAt = Date.now();
+      const requestRoute = useProxyFallback ? "direct" : "proxy";
+      const isServerTimePing = path.includes("/api/v1/contract/ping");
       let responseTimeRecorded = false;
       let failureRecorded = false;
       this.waitForRequestSlot.recordAttempt?.();
@@ -353,8 +355,18 @@ export class MexcClient {
           headers: { accept: "application/json" },
           signal: requestSignal
         });
-        this.waitForRequestSlot.recordResponseTime?.(Date.now() - attemptStartedAt);
+        const requestElapsedMs = Date.now() - attemptStartedAt;
+        this.waitForRequestSlot.recordResponseTime?.(requestElapsedMs);
         responseTimeRecorded = true;
+        if (isServerTimePing) {
+          console.info(JSON.stringify({
+            event: "mexc_server_time_attempt",
+            route: requestRoute,
+            attempt: attempt + 1,
+            elapsedMs: requestElapsedMs,
+            httpStatus: response.status
+          }));
+        }
         requestStage = "http_response";
         if (!response.ok) {
           this.waitForRequestSlot.recordFailure?.();
@@ -417,6 +429,15 @@ export class MexcClient {
         this.waitForRequestSlot.recordSuccess?.();
         return result;
       } catch (error) {
+        if (isServerTimePing) {
+          console.warn(JSON.stringify({
+            event: "mexc_server_time_attempt_failed",
+            route: requestRoute,
+            attempt: attempt + 1,
+            elapsedMs: Math.max(0, Date.now() - attemptStartedAt),
+            error: error?.message || String(error)
+          }));
+        }
         if (!responseTimeRecorded) {
           this.waitForRequestSlot.recordResponseTime?.(Date.now() - attemptStartedAt);
         }
@@ -455,9 +476,10 @@ export class MexcClient {
         }
         if (timeoutSignal.aborted) {
           if (attempt < maxAttempts - 1) {
-            // MEXC endpoints can occasionally stall even when connectivity is
-            // available. Retry timed-out requests with a short bounded backoff.
-            await sleep(750 * (2 ** attempt), this.signal);
+            // Server-time retries already have a strict one-second timeout;
+            // do not add another backoff delay before the second ping attempt.
+            const retryDelayMs = isServerTimePing ? 0 : 750 * (2 ** attempt);
+            if (retryDelayMs > 0) await sleep(retryDelayMs, this.signal);
             continue;
           }
           throw new Error(`MEXC request timed out after ${timeoutMs} ms for ${path} (${maxAttempts} attempts)`);
