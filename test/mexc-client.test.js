@@ -164,6 +164,10 @@ test("server-time ping does not use the device clock when direct and proxy reque
   const originalFetch = globalThis.fetch;
   const originalNow = Date.now;
   const originalTimeout = AbortSignal.timeout;
+  const originalDirectBaseUrl = config.mexcDirectBaseUrl;
+  const originalProxyBaseUrl = config.mexcProxyBaseUrl;
+  config.mexcDirectBaseUrl = "https://direct-test.mexc.invalid";
+  config.mexcProxyBaseUrl = "https://proxy-test.mexc.invalid";
   const deviceNow = 1_800_000_000_000;
   let attempts = 0;
   Date.now = () => deviceNow;
@@ -185,6 +189,8 @@ test("server-time ping does not use the device clock when direct and proxy reque
     globalThis.fetch = originalFetch;
     Date.now = originalNow;
     AbortSignal.timeout = originalTimeout;
+    config.mexcDirectBaseUrl = originalDirectBaseUrl;
+    config.mexcProxyBaseUrl = originalProxyBaseUrl;
   }
 });
 
