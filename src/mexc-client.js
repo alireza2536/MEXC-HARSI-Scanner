@@ -157,6 +157,7 @@ function isDirectConnectivityFailure(error, timeoutSignal, requestStage, httpSta
 
 export function createMexcRequestLimiter() {
   let nextRequestAt = 0;
+  let nextProbeRequestAt = 0;
   let cooldownUntil = 0;
   let currentGlobalSpacingMs = Math.max(100, Number(config.requestSpacingMs) || 110);
   let stableWindows = 0;
@@ -170,6 +171,7 @@ export function createMexcRequestLimiter() {
     if (!directRouteHealth.has(group)) {
       directRouteHealth.set(group, {
         directHealthy: false,
+        preferredRoute: "proxy",
         nextProbeAt: 0,
         probeInFlight: false
       });
@@ -296,6 +298,15 @@ export function createMexcRequestLimiter() {
       if (Date.now() >= cooldownUntil) return;
     }
   };
+  waitForRequestSlot.waitForProbeSlot = async (signal) => {
+    if (signal?.aborted) throw new DOMException("Scan was stopped.", "AbortError");
+    const now = Date.now();
+    const scheduledAt = Math.max(now, nextProbeRequestAt);
+    nextProbeRequestAt = scheduledAt + 1000;
+    const wait = scheduledAt - now;
+    if (wait > 0) await sleep(wait, signal);
+    if (signal?.aborted) throw new DOMException("Scan was stopped.", "AbortError");
+  };
   waitForRequestSlot.deferFor = (milliseconds) => {
     const duration = Math.max(0, Number(milliseconds) || 0);
     const until = Date.now() + duration;
@@ -339,6 +350,10 @@ export function createMexcRequestLimiter() {
     stableWindows = 0;
   };
   waitForRequestSlot.isDirectRouteHealthy = (group) => routeHealthFor(group).directHealthy;
+  waitForRequestSlot.getPreferredRoute = (group) => routeHealthFor(group).preferredRoute;
+  waitForRequestSlot.setPreferredRoute = (group, route) => {
+    if (route === "direct" || route === "proxy") routeHealthFor(group).preferredRoute = route;
+  };
   waitForRequestSlot.isDirectRouteProbeInFlight = (group) => routeHealthFor(group).probeInFlight;
   waitForRequestSlot.beginDirectRouteProbe = (group) => {
     const state = routeHealthFor(group);
@@ -382,7 +397,11 @@ export class MexcClient {
     this.waitForRequestSlot = requestLimiter || createMexcRequestLimiter();
   }
 
-  async #waitForRequestSlot(path) {
+  async #waitForRequestSlot(path, routeProbe = false) {
+    if (routeProbe) {
+      await this.waitForRequestSlot.waitForProbeSlot?.(this.signal, path);
+      return;
+    }
     await this.waitForRequestSlot(this.signal, path);
   }
 
@@ -398,25 +417,30 @@ export class MexcClient {
     const routeGroup = getMexcRouteGroup(path);
     if (routeMode === "auto") {
       const directHealthy = this.waitForRequestSlot.isDirectRouteHealthy?.(routeGroup) === true;
-      if (directHealthy && config.mexcDirectBaseUrl !== config.mexcProxyBaseUrl) {
+      const preferredRoute = this.waitForRequestSlot.getPreferredRoute?.(routeGroup);
+      if ((directHealthy || preferredRoute === "direct")
+          && config.mexcDirectBaseUrl !== config.mexcProxyBaseUrl) {
         return this.#get(path, params, {
           timeoutMs: requestedTimeoutMs,
           maxAttempts,
           validateData,
           transformData,
           routeMode: "direct",
-          fallbackToProxy: true
+          fallbackToProxy: true,
+          fallbackToDirect: false
         });
       }
 
-      // Reserve the ordinary proxy request first so a health probe cannot
-      // delay the scan's primary request in the shared pacing queue.
+      // The probe uses its own low-priority pacing lane and cannot reserve a
+      // slot in the main scan queue.
       const proxyRequest = this.#get(path, params, {
         timeoutMs: requestedTimeoutMs,
         maxAttempts,
         validateData,
         transformData,
-        routeMode: "proxy"
+        routeMode: "proxy",
+        fallbackToProxy: false,
+        fallbackToDirect: true
       });
       if (config.mexcDirectBaseUrl !== config.mexcProxyBaseUrl
           && this.waitForRequestSlot.beginDirectRouteProbe?.(routeGroup)) {
@@ -431,6 +455,7 @@ export class MexcClient {
           fallbackToProxy: false
         }).then(() => {
           this.waitForRequestSlot.finishDirectRouteProbe?.(routeGroup, true);
+          this.waitForRequestSlot.setPreferredRoute?.(routeGroup, "direct");
           console.info(JSON.stringify({
             event: "mexc_route_health_probe",
             group: routeGroup,
@@ -469,7 +494,7 @@ export class MexcClient {
     for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
       const attemptTotalStartedAt = Date.now();
       const limiterWaitStartedAt = Date.now();
-      await this.#waitForRequestSlot(path);
+      await this.#waitForRequestSlot(path, routeProbe);
       const limiterWaitElapsedMs = Math.max(0, Date.now() - limiterWaitStartedAt);
       const timeoutSignal = AbortSignal.timeout(timeoutMs);
       const requestSignal = this.signal
@@ -585,6 +610,7 @@ export class MexcClient {
         if (!routeProbe) this.waitForRequestSlot.recordSuccess?.();
         if (routeMode === "direct" && !routeProbe) {
           this.waitForRequestSlot.markDirectRouteHealthy?.(routeGroup);
+          this.waitForRequestSlot.setPreferredRoute?.(routeGroup, "direct");
         }
         attemptOutcome = "success";
         return result;
@@ -625,10 +651,37 @@ export class MexcClient {
         if (routeMode === "direct" && isDirectConnectivityFailure(error, timeoutSignal, requestStage, httpStatus)) {
           this.waitForRequestSlot.markDirectRouteUnhealthy?.(routeGroup);
         }
-        // Direct is used only after a successful health probe. If it later fails,
-        // fall back to the proxy; proxy failures never recurse to direct.
+        // If the proxy has a transport/server failure, try Direct once. The
+        // fallback cannot recurse, so both unavailable routes remain bounded.
+        if (routeMode === "proxy" && fallbackToDirect
+            && isDirectConnectivityFailure(error, timeoutSignal, requestStage, httpStatus)
+            && config.mexcDirectBaseUrl !== config.mexcProxyBaseUrl) {
+          this.waitForRequestSlot.setPreferredRoute?.(routeGroup, "direct");
+          try {
+            return await this.#get(path, params, {
+              timeoutMs: requestedTimeoutMs,
+              maxAttempts,
+              validateData,
+              transformData,
+              routeMode: "direct",
+              fallbackToProxy: false,
+              fallbackToDirect: false
+            });
+          } catch (directError) {
+            if (this.signal?.aborted || directError?.name === "AbortError") {
+              throw new DOMException("Scan was stopped.", "AbortError");
+            }
+            throw new Error(
+              `Proxy MEXC request failed (${error?.message || String(error)}); direct fallback failed: ${directError?.message || String(directError)}`,
+              { cause: directError }
+            );
+          }
+        }
+        // Direct failures fall back to Proxy. The fallback is one-way for this
+        // request; when both routes fail, the next request starts on the other route.
         if (routeMode === "direct" && fallbackToProxy
             && config.mexcDirectBaseUrl !== config.mexcProxyBaseUrl) {
+          this.waitForRequestSlot.setPreferredRoute?.(routeGroup, "proxy");
           try {
             return await this.#get(path, params, {
               timeoutMs: requestedTimeoutMs,
