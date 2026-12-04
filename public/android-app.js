@@ -464,6 +464,28 @@ async function startAndroidLocalAppOnce({ onStatus } = {}) {
       }
       publish();
 
+      // Min5 does not read daily VWAP per symbol during scanning. After
+      // commit, retrieve the saved values with one indexed bulk JOIN so the
+      // Cross Up / Cross Down filter still works even when enabled later.
+      const min5Summary = summaries.find((summary) => summary.timeframe === "Min5");
+      if (min5Summary) {
+        try {
+          const utcDate = new Date(serverNowMs).toISOString().slice(0, 10);
+          const savedMin5Rows = await store.getLatestHarsiResults(2000, "Min5", utcDate);
+          const dailyVwapBySymbol = new Map((savedMin5Rows || []).map((row) => [
+            String(row.symbol).toUpperCase(),
+            row.vwap_daily === null || row.vwap_daily === undefined ? null : Number(row.vwap_daily)
+          ]));
+          min5Summary.results = min5Summary.results.map((item) => ({
+            ...item,
+            vwapDaily: dailyVwapBySymbol.get(String(item.symbol).toUpperCase()) ?? null
+          }));
+        } catch (error) {
+          console.warn("[Harsi VWAP] bulk Min5 result lookup failed", error);
+          min5Summary.results = min5Summary.results.map((item) => ({ ...item, vwapDaily: null }));
+        }
+      }
+
       // Keep the latest saved value for every symbol/timeframe pair. A scan
       // of 15m must not discard previously saved 1h or 5m values from the UI.
       const mergedResults = new Map(
