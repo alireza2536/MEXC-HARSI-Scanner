@@ -448,6 +448,11 @@ export class MexcClient {
         if (this.signal?.aborted) {
           throw new DOMException("Scan was stopped.", "AbortError");
         }
+        // Server-time ping gets both configured direct attempts before proxy fallback.
+        // Other direct failures continue to fall back immediately as before.
+        if (isServerTimePing && timeoutSignal.aborted && attempt < maxAttempts - 1) {
+          continue;
+        }
         // Direct MEXC is always primary. Any exhausted/invalid direct response
         // is retried through the proxy; proxy failures never recurse back.
         if (useProxyFallback && config.mexcDirectBaseUrl !== config.mexcProxyBaseUrl) {
