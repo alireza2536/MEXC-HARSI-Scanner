@@ -271,10 +271,27 @@
   window.__harsiDiagnosticLogs = diagnosticLogs;
   const backdrop = document.getElementById("diagnosticsBackdrop");
   const output = document.getElementById("diagnosticsText");
+  const diagnosticsToggle = document.getElementById("diagnosticsToggle");
+  diagnosticsToggle.hidden = true;
   const renderLogs = () => {
-    output.value = diagnosticLogs.length
-      ? diagnosticLogs.map(item => "[" + item.at + "] [" + item.level.toUpperCase() + "] " + item.line).join("\n")
-      : "هنوز گزارشی ثبت نشده است. ابتدا یک اسکن اجرا کنید.";
+    const coinErrors = (Array.isArray(lastScanErrors) ? lastScanErrors : [])
+      .filter(item => item && item.symbol && item.category !== "insufficient_history");
+    const generalLogs = diagnosticLogs.filter(item => {
+      // Per-symbol request/worker records belong only in the compact error list.
+      if (/"symbol"\s*:/.test(item.line)) return false;
+      if (/local_contract_(failed|skipped_insufficient_history)/i.test(item.line)) return false;
+      return true;
+    });
+    const generalText = generalLogs.length
+      ? generalLogs.map(item => "[" + item.at + "] [" + item.level.toUpperCase() + "] " + item.line).join("\n")
+      : "اطلاعات عمومی فنی ثبت نشده است.";
+    const coinText = coinErrors.length
+      ? "\n\n=== خطاهای ارزها (" + coinErrors.length + ") ===\n" + coinErrors.map(item =>
+          [item.symbol, item.timeframe, item.category, item.stage, item.message]
+            .filter(Boolean).join(" | ")
+        ).join("\n")
+      : "";
+    output.value = coinErrors.length ? generalText + coinText : "خطای اختصاصی برای هیچ ارزی ثبت نشده است؛ گزارش فنی لازم نیست.";
     output.scrollTop = output.scrollHeight;
   };
   document.getElementById("diagnosticsToggle").addEventListener("click", () => {
@@ -522,6 +539,9 @@ function renderScanErrors(errors,errorCounts){
     .filter(([key])=>key!=="insufficient_history"));
   const total=Object.values(counts).reduce((sum,value)=>sum+(Number(value)||0),0);
   scanErrorDetails.hidden=total===0&&entries.length===0;
+  const coinErrorCount=entries.filter(item=>item.symbol).length;
+  const diagnosticsToggle=document.getElementById("diagnosticsToggle");
+  if(diagnosticsToggle) diagnosticsToggle.hidden=coinErrorCount===0;
   if(scanErrorDetails.hidden)return;
   scanErrorSummary.textContent="خطاها: "+Number(total||entries.length).toLocaleString("en-US");
   scanErrorCategories.replaceChildren();
