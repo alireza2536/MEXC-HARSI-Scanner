@@ -157,6 +157,7 @@ test("when both MEXC routes fail, the next request starts on the alternate route
   try {
     const client = new MexcClient({ requestLimiter });
     await assert.rejects(client.getServerTimeMs());
+    await waitFor(() => !requestLimiter.isDirectRouteProbeInFlight("server_time"));
     assert.equal(requestLimiter.getPreferredRoute("server_time"), "direct");
 
     const beforeSecondRequest = urls.length;
