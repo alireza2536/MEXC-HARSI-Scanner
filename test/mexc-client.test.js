@@ -1,7 +1,22 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { MexcClient } from "../src/mexc-client.js";
+import { MexcClient, createMexcRequestLimiter } from "../src/mexc-client.js";
 import { config } from "../src/config.js";
+
+
+// Existing request-behavior tests prime the route as healthy so they continue
+// testing retries, parsing, and pacing independently of the new route selector.
+function createDirectReadyClient(options = {}) {
+  const requestLimiter = options.requestLimiter || createMexcRequestLimiter();
+  if (typeof requestLimiter.markDirectRouteHealthy === "function") {
+    for (const group of ["contracts", "candles", "server_time", "other"]) {
+      requestLimiter.markDirectRouteHealthy(group);
+    }
+  } else {
+    requestLimiter.isDirectRouteHealthy = () => true;
+  }
+  return new MexcClient({ ...options, requestLimiter });
+}
 
 test("concurrent MEXC requests reserve spaced start times", async () => {
   const originalFetch = globalThis.fetch;
@@ -15,7 +30,7 @@ test("concurrent MEXC requests reserve spaced start times", async () => {
   };
 
   try {
-    const client = new MexcClient();
+    const client = createDirectReadyClient();
     await Promise.all([
       client.getServerTimeMs(),
       client.getServerTimeMs(),
@@ -50,8 +65,8 @@ test("separate timeframe clients share one aggregate MEXC request limiter", asyn
   try {
     const { createMexcRequestLimiter } = await import("../src/mexc-client.js");
     const requestLimiter = createMexcRequestLimiter();
-    const oneMinuteClient = new MexcClient({ requestLimiter });
-    const fifteenMinuteClient = new MexcClient({ requestLimiter });
+    const oneMinuteClient = createDirectReadyClient({ requestLimiter });
+    const fifteenMinuteClient = createDirectReadyClient({ requestLimiter });
     await Promise.all([
       oneMinuteClient.getServerTimeMs(),
       fifteenMinuteClient.getServerTimeMs(),
@@ -102,7 +117,7 @@ test("MEXC client accepts Min60 and converts hourly candle close times", async (
     };
   };
   try {
-    const client = new MexcClient();
+    const client = createDirectReadyClient();
     const candles = await client.getCandles("TEST_USDT", "Min60", 1_800_000_000, 1_800_003_600);
     assert.equal(candles.length, 1);
     assert.equal(Date.parse(candles[0].close_time) - Date.parse(candles[0].open_time), 3_600_000);
@@ -120,7 +135,7 @@ test("MEXC Min60 candle parsing preserves the complete legacy output shape", asy
     close: [101.5, "102.5"], vol: ["10", 20], amount: [1015, "2050"]
   }}), { status: 200, headers: { "content-type": "application/json" } });
   try {
-    const client = new MexcClient({ requestLimiter: async () => {} });
+    const client = createDirectReadyClient({ requestLimiter: async () => {} });
     const candles = await client.getCandles("TEST_USDT", "Min60", 1_800_000_000, 1_800_007_200);
     assert.deepEqual(candles, [
       {
@@ -153,7 +168,7 @@ test("MEXC client accepts Min5 and converts five-minute candle close times", asy
     }}), { status: 200, headers: { "content-type": "application/json" } });
   };
   try {
-    const client = new MexcClient();
+    const client = createDirectReadyClient();
     const candles = await client.getCandles("TEST_USDT", "Min5", 1_800_000_000, 1_800_000_300);
     assert.equal(candles[0].close_time, new Date(1_800_000_300_000).toISOString());
   } finally { globalThis.fetch = originalFetch; }
@@ -182,7 +197,7 @@ test("server-time ping does not use the device clock when direct and proxy reque
     throw options.signal.reason;
   };
   try {
-    const client = new MexcClient();
+    const client = createDirectReadyClient();
     await assert.rejects(client.getServerTimeMs(), /MEXC request timed out after 1000 ms.*2 attempts/);
     assert.equal(attempts, 4, "two direct attempts are followed by two proxy attempts");
   } finally {
@@ -198,7 +213,7 @@ test("server-time ping still reports non-timeout errors", async () => {
   const originalFetch = globalThis.fetch;
   globalThis.fetch = async () => { throw new Error("Network unavailable"); };
   try {
-    const client = new MexcClient();
+    const client = createDirectReadyClient();
     await assert.rejects(client.getServerTimeMs(), /Network unavailable/);
   } finally {
     globalThis.fetch = originalFetch;
@@ -228,7 +243,7 @@ test("contract discovery propagates AbortError instead of swallowing it", async 
     throw new DOMException("Scan was stopped.", "AbortError");
   };
   try {
-    const client = new MexcClient({ signal: controller.signal });
+    const client = createDirectReadyClient({ signal: controller.signal });
     await assert.rejects(client.getEligibleUsdtContracts(10), (error) => error?.name === "AbortError");
   } finally {
     globalThis.fetch = originalFetch;
@@ -258,8 +273,8 @@ test("MEXC API-level rate-limit responses trigger a shared cooldown and retry", 
   try {
     const { createMexcRequestLimiter } = await import("../src/mexc-client.js");
     const sharedLimiter = createMexcRequestLimiter();
-    const firstClient = new MexcClient({ requestLimiter: sharedLimiter });
-    const secondClient = new MexcClient({ requestLimiter: sharedLimiter });
+    const firstClient = createDirectReadyClient({ requestLimiter: sharedLimiter });
+    const secondClient = createDirectReadyClient({ requestLimiter: sharedLimiter });
 
     const result = await firstClient.getCandles("TEST_USDT", "Min60", 1_800_000_000, 1_800_003_600);
     assert.equal(result.length, 1);
@@ -289,7 +304,7 @@ test("MEXC candle parsing retries null OHLC values instead of converting them to
     }}), { status: 200, headers: { "content-type": "application/json" } });
   };
   try {
-    const client = new MexcClient();
+    const client = createDirectReadyClient();
     const candles = await client.getCandles("TEST_USDT", "Min15", 1_800_000_000, 1_800_000_900);
     assert.equal(attempts, 3);
     assert.equal(candles[0].open_price, 100);
@@ -309,7 +324,7 @@ test("MEXC candle parsing falls back to proxy and stops after three proxy attemp
     }}), { status: 200, headers: { "content-type": "application/json" } });
   };
   try {
-    const client = new MexcClient();
+    const client = createDirectReadyClient();
     await assert.rejects(
       client.getCandles("TEST_USDT", "Min15", 1_800_000_000, 1_800_000_900),
       /Invalid OHLC/
@@ -335,7 +350,7 @@ test("MEXC candle requests retry malformed JSON responses", async () => {
     );
   };
   try {
-    const client = new MexcClient();
+    const client = createDirectReadyClient();
     const candles = await client.getCandles("TEST_USDT", "Min15", 1_800_000_000, 1_800_000_900);
     assert.equal(attempts, 3);
     assert.equal(candles.length, 1);
@@ -361,7 +376,7 @@ test("contract discovery retries and rejects an empty MEXC contract list", async
     });
   };
   try {
-    const client = new MexcClient();
+    const client = createDirectReadyClient();
     await assert.rejects(client.getEligibleUsdtContracts(10), /invalid or empty contract list/i);
     assert.equal(detailAttempts, 5, "one invalid direct response is followed by four proxy attempts");
   } finally {
@@ -385,7 +400,7 @@ test("contract discovery retries and rejects malformed MEXC contract records", a
     });
   };
   try {
-    const client = new MexcClient();
+    const client = createDirectReadyClient();
     await assert.rejects(client.getEligibleUsdtContracts(10), /invalid or empty contract list/i);
     assert.equal(detailAttempts, 5, "one malformed direct response is followed by four proxy attempts");
   } finally {
@@ -418,7 +433,7 @@ test("contract discovery falls back to per-symbol tickers when the bulk ticker l
     }}), { status: 200, headers: { "content-type": "application/json" } });
   };
   try {
-    const client = new MexcClient({ requestLimiter: async () => {} });
+    const client = createDirectReadyClient({ requestLimiter: async () => {} });
     const result = await client.getEligibleUsdtContracts(10);
     assert.deepEqual(requestedSymbols, ["A_USDT", "B_USDT"]);
     assert.deepEqual(result, [
@@ -455,7 +470,7 @@ test("contract discovery accepts a valid single-object ticker and fetches only m
     });
   };
   try {
-    const client = new MexcClient({ requestLimiter: async () => {} });
+    const client = createDirectReadyClient({ requestLimiter: async () => {} });
     const result = await client.getEligibleUsdtContracts(100000);
     assert.deepEqual(requestedSymbols, ["B_USDT"]);
     assert.deepEqual(result, [
@@ -487,7 +502,7 @@ test("contract metadata is cached for repeat scans while tickers are refreshed",
     ]}), { status: 200, headers: { "content-type": "application/json" } });
   };
   try {
-    const client = new MexcClient({ requestLimiter: async () => {} });
+    const client = createDirectReadyClient({ requestLimiter: async () => {} });
     const first = await client.getEligibleUsdtContracts(10);
     const second = await client.getEligibleUsdtContracts(10);
     assert.equal(detailCalls, 1);
@@ -516,7 +531,7 @@ test("IP-scoped MEXC rate limits pause and retry only once", async () => {
   };
   try {
     const { createMexcRequestLimiter } = await import("../src/mexc-client.js");
-    const client = new MexcClient({ requestLimiter: createMexcRequestLimiter() });
+    const client = createDirectReadyClient({ requestLimiter: createMexcRequestLimiter() });
     await assert.rejects(client.getServerTimeMs(), /scope: IP/);
     assert.equal(attempts, 4, "direct and proxy each make one cautious retry for an IP-scoped rate limit");
     assert.ok(starts[1] - starts[0] >= 20);
@@ -545,7 +560,7 @@ test("shared MEXC limiter exposes request, rate-limit, response-time and wait me
   try {
     const { createMexcRequestLimiter } = await import("../src/mexc-client.js");
     const limiter = createMexcRequestLimiter();
-    const client = new MexcClient({ requestLimiter: limiter });
+    const client = createDirectReadyClient({ requestLimiter: limiter });
     assert.equal(await client.getServerTimeMs(), 1800000000000);
     const metrics = limiter.getMetrics();
     assert.equal(metrics.requestAttempts, 2);
@@ -645,3 +660,72 @@ test("adaptive request pacing never drops below 100ms", async () => {
   const metrics = limiter.getMetrics();
   assert.ok(metrics.currentGlobalSpacingMs >= 100);
 });
+
+
+test("proxy is the initial route and a successful one-second direct probe enables direct per group", async () => {
+  const originalFetch = globalThis.fetch;
+  const originalDirectBaseUrl = config.mexcDirectBaseUrl;
+  const originalProxyBaseUrl = config.mexcProxyBaseUrl;
+  config.mexcDirectBaseUrl = "https://direct-route-test.mexc.invalid";
+  config.mexcProxyBaseUrl = "https://proxy-route-test.mexc.invalid";
+  const requestLimiter = createMexcRequestLimiter();
+  const requests = [];
+  const timeoutValues = [];
+  const originalTimeout = AbortSignal.timeout;
+  AbortSignal.timeout = (ms) => {
+    timeoutValues.push(ms);
+    return originalTimeout.call(AbortSignal, ms);
+  };
+  globalThis.fetch = async (url) => {
+    const parsed = new URL(url);
+    requests.push({ route: parsed.origin, path: parsed.pathname });
+    const data = parsed.pathname.endsWith("/ping")
+      ? 1_800_000_000_000
+      : {
+        time: [1_800_000_000], open: [100], high: [102], low: [99],
+        close: [101], vol: [10], amount: [1010]
+      };
+    return new Response(JSON.stringify({ success: true, data }), {
+      status: 200, headers: { "content-type": "application/json" }
+    });
+  };
+  try {
+    const client = new MexcClient({ requestLimiter });
+    assert.equal(await client.getServerTimeMs(), 1_800_000_000_000);
+    assert.equal(requests[0].route, config.mexcProxyBaseUrl, "the first real request must use proxy");
+
+    for (let attempt = 0; attempt < 30 && !requestLimiter.isDirectRouteHealthy("server_time"); attempt += 1) {
+      await new Promise((resolve) => setTimeout(resolve, 25));
+    }
+    assert.equal(requestLimiter.isDirectRouteHealthy("server_time"), true);
+    assert.ok(requests.some((item) => item.route === config.mexcDirectBaseUrl && item.path.endsWith("/ping")));
+    assert.ok(timeoutValues.includes(1000), "the direct health probe must use a one-second timeout");
+
+    await client.getServerTimeMs();
+    const lastPing = requests.filter((item) => item.path.endsWith("/ping")).at(-1);
+    assert.equal(lastPing.route, config.mexcDirectBaseUrl, "subsequent requests use the recovered direct route");
+
+    await client.getCandles("TEST_USDT", "Min5", 1_800_000_000, 1_800_000_300);
+    const candleRequests = requests.filter((item) => item.path.includes("/kline/"));
+    assert.equal(candleRequests[0].route, config.mexcProxyBaseUrl, "candle health is independent of server-time health");
+  } finally {
+    globalThis.fetch = originalFetch;
+    AbortSignal.timeout = originalTimeout;
+    config.mexcDirectBaseUrl = originalDirectBaseUrl;
+    config.mexcProxyBaseUrl = originalProxyBaseUrl;
+  }
+});
+
+test("a failed direct route probe is retried after thirty seconds", () => {
+  const requestLimiter = createMexcRequestLimiter();
+  const originalNow = Date.now;
+  try {
+    requestLimiter.finishDirectRouteProbe("candles", false);
+    assert.equal(requestLimiter.beginDirectRouteProbe("candles"), false);
+    Date.now = () => originalNow() + 30_001;
+    assert.equal(requestLimiter.beginDirectRouteProbe("candles"), true);
+  } finally {
+    Date.now = originalNow;
+  }
+});
+
