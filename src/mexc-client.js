@@ -252,6 +252,17 @@ export function createMexcRequestLimiter() {
             metrics[countKey] += 1;
             remainingWaitMs -= duration;
           }
+          console.info(JSON.stringify({
+            event: "mexc_limiter_wait_diagnostic",
+            endpoint: endpoint.key,
+            plannedGlobalQueueWaitMs: globalQueueWaitMs,
+            plannedEndpointPacingWaitMs: endpointPacingWaitMs,
+            plannedCooldownWaitMs: cooldownWaitMs,
+            plannedTotalWaitMs: wait,
+            actualWaitMs,
+            unattributedWaitMs: remainingWaitMs,
+            cancelled: Boolean(signal?.aborted)
+          }));
         }
       }
       if (signal?.aborted) throw new DOMException("Scan was stopped.", "AbortError");
@@ -431,6 +442,8 @@ export class MexcClient {
             if (attempt < maxAttempts - 1 && !(ipScopedLimit && attempt >= 1)) {
               this.waitForRequestSlot.recordFailure?.();
               failureRecorded = true;
+              attemptOutcome = "api_rate_limit_retry";
+              attemptError = apiMessage;
               continue;
             }
           }
