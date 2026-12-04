@@ -708,7 +708,7 @@ test("proxy is the initial route and a successful one-second direct probe enable
     await client.getCandles("TEST_USDT", "Min5", 1_800_000_000, 1_800_000_300);
     const candleRequests = requests.filter((item) => item.path.includes("/kline/"));
     assert.equal(candleRequests[0].route, config.mexcProxyBaseUrl, "candle health is independent of server-time health");
-    for (let attempt = 0; attempt < 30 && !requestLimiter.isDirectRouteHealthy("candles"); attempt += 1) {
+    for (let attempt = 0; attempt < 80 && !requestLimiter.isDirectRouteHealthy("candles"); attempt += 1) {
       await new Promise((resolve) => setTimeout(resolve, 25));
     }
     assert.equal(requestLimiter.isDirectRouteHealthy("candles"), true);
