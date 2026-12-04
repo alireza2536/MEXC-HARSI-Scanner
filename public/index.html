@@ -289,9 +289,13 @@
     const consoleHasError = diagnosticLogs.some(item =>
       item && (item.level === "warn" || item.level === "error")
     );
+    const coinDiagnosticLogs = diagnosticLogs.filter(item =>
+      item && (item.level === "warn" || item.level === "error") &&
+      /"symbol"\\s*:/.test(item.line)
+    );
     const generalLogs = diagnosticLogs.filter(item => {
-      // Per-symbol request/worker records belong only in the compact coin-error section.
-      if (/"symbol"\s*:/.test(item.line)) return false;
+      // Symbol-specific warnings/errors are retained in the compact coin-error section.
+      if (/"symbol"\\s*:/.test(item.line)) return false;
       if (/local_contract_(failed|skipped_insufficient_history)/i.test(item.line)) return false;
       return true;
     });
@@ -310,11 +314,15 @@
     const generalText = generalLines.length
       ? generalLines.join("\n")
       : "اطلاعات عمومی فنی ثبت نشده است.";
-    const coinText = coinErrors.length
-      ? "\n\n=== خطاهای ارزها (" + coinErrors.length + ") ===\n" + coinErrors.map(item =>
-          [item.symbol, item.timeframe, item.category, item.stage, item.message]
-            .filter(Boolean).join(" | ")
-        ).join("\n")
+    const coinErrorLines = coinErrors.map(item =>
+      [item.symbol, item.timeframe, item.category, item.stage, item.message]
+        .filter(Boolean).join(" | ")
+    );
+    for (const item of coinDiagnosticLogs) {
+      coinErrorLines.push("[" + item.at + "] [" + item.level.toUpperCase() + "] " + item.line);
+    }
+    const coinText = coinErrorLines.length
+      ? "\\n\\n=== خطاهای ارزها (" + coinErrorLines.length + ") ===\\n" + coinErrorLines.join("\\n")
       : "";
     output.value = coinErrors.length || generalErrors.length || localDisplayErrors.length || consoleHasError
       ? generalText + coinText
