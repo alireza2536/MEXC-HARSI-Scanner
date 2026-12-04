@@ -611,6 +611,22 @@ test("MEXC limiter attributes cooldown delay separately from queue and endpoint 
   }
 });
 
+test("cancelled limiter waits record only elapsed cooldown time", async () => {
+  const { createMexcRequestLimiter } = await import("../src/mexc-client.js");
+  const limiter = createMexcRequestLimiter();
+  const controller = new AbortController();
+  limiter.deferFor(500);
+  const pending = limiter(controller.signal, "/api/v1/contract/ping");
+  setTimeout(() => controller.abort(), 30);
+
+  await assert.rejects(pending, (error) => error?.name === "AbortError");
+  const metrics = limiter.getMetrics();
+  assert.ok(metrics.limiterWaitTotalMs > 0);
+  assert.ok(metrics.limiterWaitTotalMs < 500);
+  assert.ok(metrics.cooldownWaitTotalMs > 0);
+  assert.ok(metrics.cooldownWaitTotalMs <= metrics.limiterWaitTotalMs);
+});
+
 test("adaptive request pacing never drops below 100ms", async () => {
   const { createMexcRequestLimiter } = await import("../src/mexc-client.js");
   const limiter = createMexcRequestLimiter();
