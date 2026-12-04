@@ -351,12 +351,32 @@ async function startAndroidLocalAppOnce({ onStatus } = {}) {
             skippedContracts: value.skippedContracts,
             scanTimingMetrics: value.timingMetrics || null,
             requestMetrics: metricsBeforeTimeframe && metricsAfterTimeframe
-              ? Object.fromEntries(Object.keys(metricsAfterTimeframe).map((key) => [
-                key,
-                typeof metricsAfterTimeframe[key] === "number"
-                  ? Number((metricsAfterTimeframe[key] - (metricsBeforeTimeframe[key] || 0)).toFixed(1))
-                  : metricsAfterTimeframe[key]
-              ]))
+              ? (() => {
+                const cumulativeMetricKeys = [
+                  "requestAttempts",
+                  "successfulRequests",
+                  "failedAttempts",
+                  "rateLimitResponses",
+                  "responseTimeTotalMs",
+                  "limiterWaitTotalMs",
+                  "limiterWaitCount",
+                  "cooldownEvents"
+                ];
+                const delta = Object.fromEntries(cumulativeMetricKeys.map((key) => [
+                  key,
+                  Number(((metricsAfterTimeframe[key] || 0) - (metricsBeforeTimeframe[key] || 0)).toFixed(1))
+                ]));
+                const responseCount = delta.successfulRequests + delta.failedAttempts;
+                return {
+                  ...delta,
+                  responseTimeAverageMs: responseCount > 0
+                    ? Number((delta.responseTimeTotalMs / responseCount).toFixed(1))
+                    : 0,
+                  responseTimeMaxMs: metricsAfterTimeframe.responseTimeMaxMs,
+                  limiterWaitMaxMs: metricsAfterTimeframe.limiterWaitMaxMs,
+                  currentGlobalSpacingMs: metricsAfterTimeframe.currentGlobalSpacingMs
+                };
+              })()
               : null
           }));
         } catch (reason) {
