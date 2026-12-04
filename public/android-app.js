@@ -253,8 +253,8 @@ async function startAndroidLocalAppOnce({ onStatus } = {}) {
       }
       const sharedMexc = new MexcClient({ signal: controller.signal, requestLimiter });
 
-      // Report preparation, load the eligible market universe, then capture
-      // server time as close as possible to the candle-window calculations.
+      // Load the eligible market universe once. The exchange clock is refreshed
+      // immediately before each timeframe's candle-window calculations below.
       currentProgress = { stage: "preparing", processed: 0, total: 0, remaining: 0, updated: 0, failed: 0, errors: [], errorCounts: {}, results: [] };
       publish();
       const preparationStartedAt = Date.now();
@@ -263,14 +263,6 @@ async function startAndroidLocalAppOnce({ onStatus } = {}) {
       console.info("[Harsi startup] eligible contracts received", {
         count: eligibleContracts.length,
         elapsedMs: Date.now() - preparationStartedAt
-      });
-      if (controller.signal.aborted) throw new DOMException("Scan was stopped.", "AbortError");
-      const serverTimeStartedAt = Date.now();
-      serverNowMs = await sharedMexc.getServerTimeMs();
-      serverTimeObservedAtMs = Date.now();
-      console.info("[Harsi startup] server time received", {
-        elapsedMs: Date.now() - serverTimeStartedAt,
-        totalPreparationMs: Date.now() - preparationStartedAt
       });
       if (controller.signal.aborted) throw new DOMException("Scan was stopped.", "AbortError");
       // One adaptive controller is shared by every selected timeframe. Its
