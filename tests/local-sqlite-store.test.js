@@ -273,7 +273,7 @@ test("Min60 batch persists rolling 4h rows in the same open transaction", async 
   await store.rollbackScanTransaction();
 });
 
-test("saved daily VWAP is joined only to Min15 results", async () => {
+test("saved daily VWAP is joined to Min15 and Min5 results, but not Min60", async () => {
   const db = fakeConnection();
   const store = createLocalSqliteStore(db);
   await store.initialize();
@@ -287,8 +287,8 @@ test("saved daily VWAP is joined only to Min15 results", async () => {
   assert.deepEqual(db.queries.at(-1).values, [100]);
 
   await store.getLatestHarsiResults(100, "Min5", "2026-11-24");
-  assert.doesNotMatch(db.queries.at(-1).statement, /mexc_daily_vwap/);
-  assert.deepEqual(db.queries.at(-1).values, [100]);
+  assert.match(db.queries.at(-1).statement, /LEFT JOIN mexc_daily_vwap/);
+  assert.deepEqual(db.queries.at(-1).values, ["2026-11-24", 100]);
 });
 
 test("saved 4h results do not join daily VWAP", async () => {
