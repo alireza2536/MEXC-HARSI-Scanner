@@ -258,7 +258,7 @@
     originalConsole[level] = console[level].bind(console);
     console[level] = (...args) => {
       const line = args.map(formatDiagnosticValue).join(" ");
-      const importantInfo = /\\[Harsi (performance|startup|lifecycle)\\]|local_scan_(started|completed)|adaptive_worker_count_changed|candle_history_retry/i.test(line);
+      const importantInfo = /\[Harsi (performance|startup|lifecycle)\]|local_scan_(started|completed)|adaptive_worker_count_changed|candle_history_retry/i.test(line);
       if (level !== "info" || importantInfo) {
         diagnosticLogs.push({ at: new Date().toISOString(), level, line });
         if (diagnosticLogs.length > maxDiagnosticLogs) diagnosticLogs.splice(0, diagnosticLogs.length - maxDiagnosticLogs);
@@ -271,7 +271,7 @@
   const output = document.getElementById("diagnosticsText");
   const renderLogs = () => {
     output.value = diagnosticLogs.length
-      ? diagnosticLogs.map(item => "[" + item.at + "] [" + item.level.toUpperCase() + "] " + item.line).join("\\n")
+      ? diagnosticLogs.map(item => "[" + item.at + "] [" + item.level.toUpperCase() + "] " + item.line).join("\n")
       : "هنوز گزارشی ثبت نشده است. ابتدا یک اسکن اجرا کنید.";
     output.scrollTop = output.scrollHeight;
   };
