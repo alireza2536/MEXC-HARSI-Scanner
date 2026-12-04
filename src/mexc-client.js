@@ -159,6 +159,15 @@ export function createMexcRequestLimiter() {
     limiterWaitTotalMs: 0,
     limiterWaitMaxMs: 0,
     limiterWaitCount: 0,
+    globalQueueWaitTotalMs: 0,
+    globalQueueWaitMaxMs: 0,
+    globalQueueWaitCount: 0,
+    endpointPacingWaitTotalMs: 0,
+    endpointPacingWaitMaxMs: 0,
+    endpointPacingWaitCount: 0,
+    cooldownWaitTotalMs: 0,
+    cooldownWaitMaxMs: 0,
+    cooldownWaitCount: 0,
     cooldownEvents: 0
   };
 
@@ -206,9 +215,27 @@ export function createMexcRequestLimiter() {
       if (signal?.aborted) throw new DOMException("Scan was stopped.", "AbortError");
       const now = Date.now();
       const endpointAt = nextEndpointRequestAt.get(endpoint.key) || 0;
+      const globalQueueWaitMs = Math.max(0, nextRequestAt - now);
+      const endpointPacingWaitMs = Math.max(0, endpointAt - Math.max(now, nextRequestAt));
+      const cooldownWaitMs = Math.max(0, cooldownUntil - Math.max(now, nextRequestAt, endpointAt));
       const scheduledAt = Math.max(now, nextRequestAt, endpointAt, cooldownUntil);
       nextRequestAt = scheduledAt + currentGlobalSpacingMs;
       nextEndpointRequestAt.set(endpoint.key, scheduledAt + endpoint.spacingMs);
+      // Attribute the scheduled delay incrementally so overlapping constraints
+      // are not double-counted: global queue, then endpoint pacing, then cooldown.
+      for (const [prefix, duration] of [
+        ["globalQueue", globalQueueWaitMs],
+        ["endpointPacing", endpointPacingWaitMs],
+        ["cooldown", cooldownWaitMs]
+      ]) {
+        if (duration <= 0) continue;
+        const totalKey = `${prefix}WaitTotalMs`;
+        const maxKey = `${prefix}WaitMaxMs`;
+        const countKey = `${prefix}WaitCount`;
+        metrics[totalKey] += duration;
+        metrics[maxKey] = Math.max(metrics[maxKey], duration);
+        metrics[countKey] += 1;
+      }
       const wait = scheduledAt - now;
       if (wait > 0) {
         const waitStartedAt = Date.now();
@@ -226,7 +253,8 @@ export function createMexcRequestLimiter() {
     const duration = Math.max(0, Number(milliseconds) || 0);
     const until = Date.now() + duration;
     cooldownUntil = Math.max(cooldownUntil, until);
-    nextRequestAt = Math.max(nextRequestAt, cooldownUntil);
+    // cooldownUntil is already part of scheduledAt; keep it separate from
+    // nextRequestAt so its contribution remains measurable without changing pacing.
     metrics.cooldownEvents += 1;
   };
   waitForRequestSlot.recordAttempt = () => { metrics.requestAttempts += 1; };
