@@ -291,11 +291,11 @@
     );
     const coinDiagnosticLogs = diagnosticLogs.filter(item =>
       item && (item.level === "warn" || item.level === "error") &&
-      /"symbol"\\s*:/.test(item.line)
+      /"symbol"\s*:/.test(item.line)
     );
     const generalLogs = diagnosticLogs.filter(item => {
       // Symbol-specific warnings/errors are retained in the compact coin-error section.
-      if (/"symbol"\\s*:/.test(item.line)) return false;
+      if (/"symbol"\s*:/.test(item.line)) return false;
       if (/local_contract_(failed|skipped_insufficient_history)/i.test(item.line)) return false;
       return true;
     });
@@ -322,7 +322,7 @@
       coinErrorLines.push("[" + item.at + "] [" + item.level.toUpperCase() + "] " + item.line);
     }
     const coinText = coinErrorLines.length
-      ? "\\n\\n=== خطاهای ارزها (" + coinErrorLines.length + ") ===\\n" + coinErrorLines.join("\\n")
+      ? "\n\n=== خطاهای ارزها (" + coinErrorLines.length + ") ===\n" + coinErrorLines.join("\n")
       : "";
     output.value = coinErrors.length || generalErrors.length || localDisplayErrors.length || consoleHasError
       ? generalText + coinText
