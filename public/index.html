@@ -277,7 +277,7 @@
   const backdrop = document.getElementById("diagnosticsBackdrop");
   const output = document.getElementById("diagnosticsText");
   const diagnosticsToggle = document.getElementById("diagnosticsToggle");
-  diagnosticsToggle.hidden = true;
+  diagnosticsToggle.hidden = false;
   const renderLogs = () => {
     const allErrors = Array.isArray(lastScanErrors) ? lastScanErrors : [];
     const coinErrors = allErrors.filter(item =>
@@ -291,7 +291,7 @@
     );
     const hasVisibleErrors = coinErrors.length > 0 || generalErrors.length > 0 ||
       (Array.isArray(localDisplayErrors) && localDisplayErrors.length > 0) || consoleHasError;
-    diagnosticsToggle.hidden = !hasVisibleErrors;
+    diagnosticsToggle.hidden = false;
     const coinDiagnosticLogs = diagnosticLogs.filter(item =>
       item && (item.level === "warn" || item.level === "error") &&
       /"symbol"\s*:/.test(item.line)
@@ -327,9 +327,7 @@
     const coinText = coinErrorLines.length
       ? "\n\n=== خطاهای ارزها (" + coinErrorLines.length + ") ===\n" + coinErrorLines.join("\n")
       : "";
-    output.value = coinErrors.length || generalErrors.length || localDisplayErrors.length || consoleHasError
-      ? generalText + coinText
-      : "خطای اختصاصی یا عمومی برای نمایش ثبت نشده است؛ گزارش فنی لازم نیست.";
+    output.value = "=== گزارش فنی اسکن ===\n" + generalText + coinText;
     output.scrollTop = output.scrollHeight;
   };
   document.getElementById("diagnosticsToggle").addEventListener("click", () => {
