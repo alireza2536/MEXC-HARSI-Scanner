@@ -152,7 +152,7 @@ async function startAndroidLocalAppOnce({ onStatus } = {}) {
       // Retry transient startup failures. The UI blocks timeframe selection
       // until this clock anchor exists, so freshness is never guessed.
       console.warn("Unable to sync MEXC server time during startup; retrying freshness clock sync.", error);
-      setTimeout(() => { void syncStartupClock(); }, 15000);
+      setTimeout(() => { void syncStartupClock(); }, 2000);
     }
   }
   void syncStartupClock();
