@@ -502,17 +502,24 @@ export class MexcClient {
       return proxyRequest;
     }
 
+    // Preserve the caller's retry policy for route fallback. Direct uses a
+    // bounded policy locally; Proxy must retain the original timeout/retries.
+    const originalRequestedTimeoutMs = requestedTimeoutMs;
+    const originalMaxAttempts = maxAttempts;
+    const isServerTimePing = path.includes("/api/v1/contract/ping");
+    let effectiveRequestedTimeoutMs = requestedTimeoutMs;
+    let effectiveMaxAttempts = maxAttempts;
+
     // A previously healthy Direct route can fail without warning. Bound each
-    // real Direct request to three seconds and fall back instead of letting a
-    // scan wait for the general request timeout. Keep the dedicated health
-    // probe and the one-second server-time ping timeout unchanged.
-    if (routeMode === "direct" && !routeProbe) {
-      maxAttempts = 1;
+    // real Direct request to three seconds and one attempt, except server-time
+    // ping, whose configured two one-second attempts must remain unchanged.
+    if (routeMode === "direct" && !routeProbe && !isServerTimePing) {
+      effectiveMaxAttempts = 1;
       const configuredTimeoutMs = Math.max(
         1000,
         Number(requestedTimeoutMs ?? config.requestTimeoutMs) || 25000
       );
-      requestedTimeoutMs = Math.min(configuredTimeoutMs, 3000);
+      effectiveRequestedTimeoutMs = Math.min(configuredTimeoutMs, 3000);
     }
 
     const baseUrl = routeMode === "direct" ? config.mexcDirectBaseUrl : config.mexcProxyBaseUrl;
@@ -521,8 +528,8 @@ export class MexcClient {
       if (value !== undefined && value !== null) url.searchParams.set(key, String(value));
     }
 
-    const timeoutMs = Math.max(1000, Number(requestedTimeoutMs ?? config.requestTimeoutMs) || 25000);
-    for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
+    const timeoutMs = Math.max(1000, Number(effectiveRequestedTimeoutMs ?? config.requestTimeoutMs) || 25000);
+    for (let attempt = 0; attempt < effectiveMaxAttempts; attempt += 1) {
       const attemptTotalStartedAt = Date.now();
       const limiterWaitStartedAt = Date.now();
       await this.#waitForRequestSlot(path, routeProbe);
@@ -539,7 +546,6 @@ export class MexcClient {
       let jsonElapsedMs = 0;
       let attemptOutcome = "in_progress";
       let attemptError = null;
-      const isServerTimePing = path.includes("/api/v1/contract/ping");
       let responseTimeRecorded = false;
       let failureRecorded = false;
       if (!routeProbe) this.waitForRequestSlot.recordAttempt?.();
@@ -575,7 +581,7 @@ export class MexcClient {
             failureRecorded = true;
             if (response.status === 429) this.waitForRequestSlot.recordRateLimit?.();
           }
-          if (![429, 500, 502, 503, 504].includes(response.status) || attempt === maxAttempts - 1) {
+          if (![429, 500, 502, 503, 504].includes(response.status) || attempt === effectiveMaxAttempts - 1) {
             throw new Error(`MEXC HTTP ${response.status} for ${path}`);
           }
           if (response.status === 429) {
@@ -622,7 +628,7 @@ export class MexcClient {
               this.waitForRequestSlot.deferFor?.(config.rateLimitCooldownMs);
             }
             const ipScopedLimit = /scope\s*:\s*IP/i.test(apiMessage);
-            if (attempt < maxAttempts - 1 && !(ipScopedLimit && attempt >= 1)) {
+            if (attempt < effectiveMaxAttempts - 1 && !(ipScopedLimit && attempt >= 1)) {
               if (!routeProbe) {
                 this.waitForRequestSlot.recordFailure?.();
                 failureRecorded = true;
@@ -674,7 +680,7 @@ export class MexcClient {
         }
         // Server-time ping gets both configured direct attempts before proxy fallback.
         // Other direct failures continue to fall back immediately as before.
-        if (isServerTimePing && timeoutSignal.aborted && attempt < maxAttempts - 1) {
+        if (isServerTimePing && timeoutSignal.aborted && attempt < effectiveMaxAttempts - 1) {
           continue;
         }
         // A failed direct route is demoted only for transport/server failures.
@@ -690,8 +696,8 @@ export class MexcClient {
           this.waitForRequestSlot.setPreferredRoute?.(routeGroup, "direct");
           try {
             return await this.#get(path, params, {
-              timeoutMs: requestedTimeoutMs,
-              maxAttempts,
+              timeoutMs: originalRequestedTimeoutMs,
+              maxAttempts: originalMaxAttempts,
               validateData,
               transformData,
               routeMode: "direct",
@@ -732,12 +738,12 @@ export class MexcClient {
             throw fallbackError;
           }
         }
-        if (error?.retryableMexcResponse && attempt < maxAttempts - 1) {
+        if (error?.retryableMexcResponse && attempt < effectiveMaxAttempts - 1) {
           await sleep(500 * (2 ** attempt), this.signal);
           continue;
         }
         if (timeoutSignal.aborted) {
-          if (attempt < maxAttempts - 1) {
+          if (attempt < effectiveMaxAttempts - 1) {
             // Server-time retries already have a strict one-second timeout;
             // do not add another backoff delay before the second ping attempt.
             const retryDelayMs = isServerTimePing ? 0 : 750 * (2 ** attempt);
@@ -765,7 +771,7 @@ export class MexcClient {
           path,
           symbol: params?.symbol || null,
           attempt: attempt + 1,
-          maxAttempts,
+          maxAttempts: effectiveMaxAttempts,
           stage: requestStage,
           outcome: attemptOutcome,
           httpStatus,
