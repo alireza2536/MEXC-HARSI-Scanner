@@ -415,10 +415,8 @@ test("5-minute scanner reads shared daily VWAP without requesting or calculating
       assert.equal(timeframe, "Min5");
       return history5m;
     },
-    async getDailyVwap(requestedSymbol, utcDate) {
-      assert.equal(requestedSymbol, symbol);
-      assert.equal(utcDate, new Date(nowMs).toISOString().slice(0, 10));
-      return { vwap_daily: 101.5, daily_candle_count: 12 };
+    async getDailyVwap() {
+      assert.fail("Min5 scan must not read daily VWAP per symbol.");
     },
     async persistCurrentBatch(items, timeframe) {
       assert.equal(timeframe, "Min5");
@@ -451,8 +449,8 @@ test("5-minute scanner reads shared daily VWAP without requesting or calculating
   assert.equal(persisted.current.open_time, lastClosed.open_time);
   assert.equal(persisted.previous.open_time, previousClosed.open_time);
   assert.equal(persisted.currentHarsi.open_time, lastClosed.open_time);
-  assert.equal(persisted.currentVwap.vwap_daily, 101.5);
-  assert.equal(summary.results[0].vwapDaily, 101.5);
+  assert.equal(persisted.currentVwap, null);
+  assert.equal(Object.hasOwn(summary.results[0], "vwapDaily"), false);
   assert.equal(summary.results[0].candleClose, lastClosed.close_price);
   assert.equal(summary.results[0].previousCandleClose, previousClosed.close_price);
 });
