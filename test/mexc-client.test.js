@@ -734,3 +734,42 @@ test("a failed direct route probe is retried after thirty seconds", () => {
   }
 });
 
+
+
+test("MEXC limiter aggregates scheduler overshoot separately from planned wait", async () => {
+  const { createMexcRequestLimiter } = await import("../src/mexc-client.js");
+  const originalSpacing = config.requestSpacingMs;
+  const originalNow = Date.now;
+  const originalSetTimeout = globalThis.setTimeout;
+  let now = 1_900_000_000_000;
+  config.requestSpacingMs = 100;
+  Date.now = () => now;
+  globalThis.setTimeout = (callback, delay, ...args) => originalSetTimeout(() => {
+    now += Math.max(0, Number(delay) || 0) + 17;
+    callback(...args);
+  }, 0);
+  try {
+    const limiter = createMexcRequestLimiter();
+    await limiter(undefined, "/api/v1/contract/ticker");
+    await limiter(undefined, "/api/v1/contract/ticker");
+    const metrics = limiter.getMetrics();
+    assert.equal(metrics.limiterPlannedWaitTotalMs, 200);
+    assert.equal(metrics.limiterPlannedWaitMaxMs, 200);
+    assert.equal(metrics.limiterPlannedWaitCount, 1);
+    assert.equal(metrics.limiterWaitTotalMs, 217);
+    assert.equal(metrics.unattributedWaitTotalMs, 17);
+    assert.equal(metrics.unattributedWaitMaxMs, 17);
+    assert.equal(metrics.unattributedWaitCount, 1);
+    assert.equal(
+      metrics.limiterWaitTotalMs,
+      metrics.globalQueueWaitTotalMs
+        + metrics.endpointPacingWaitTotalMs
+        + metrics.cooldownWaitTotalMs
+        + metrics.unattributedWaitTotalMs
+    );
+  } finally {
+    Date.now = originalNow;
+    globalThis.setTimeout = originalSetTimeout;
+    config.requestSpacingMs = originalSpacing;
+  }
+});
