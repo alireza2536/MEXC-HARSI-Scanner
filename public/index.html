@@ -324,7 +324,7 @@
     const normalizeCoinErrorPart = value => String(value ?? "").trim().toUpperCase();
     const addCoinError = (parts, displayLine) => {
       const key = parts.map(normalizeCoinErrorPart).join("|");
-      const fallbackKey = normalizeCoinErrorPart(displayLine).replace(/\\s+/g, " ");
+      const fallbackKey = normalizeCoinErrorPart(displayLine).replace(/\s+/g, " ");
       const uniqueKey = parts.some(value => String(value ?? "").trim()) ? key : fallbackKey;
       if (!uniqueKey || seenCoinErrors.has(uniqueKey)) return;
       seenCoinErrors.add(uniqueKey);
@@ -339,7 +339,7 @@
     }
     for (const item of coinDiagnosticLogs) {
       let diagnostic = {};
-      const objectText = String(item.line || "").match(/\\{.*\\}/);
+      const objectText = String(item.line || "").match(/\{.*\}/);
       if (objectText) {
         try { diagnostic = JSON.parse(objectText[0]); } catch {}
       }
