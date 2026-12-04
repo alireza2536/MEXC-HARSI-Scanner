@@ -553,8 +553,10 @@ export class MexcClient {
             // MEXC can return an IP-scoped rate limit inside HTTP 200. Pause
             // every client and allow one cautious retry; repeated IP blocks
             // are surfaced instead of generating a long retry storm.
-            this.waitForRequestSlot.recordRateLimit?.();
-            if (!routeProbe) this.waitForRequestSlot.deferFor?.(config.rateLimitCooldownMs);
+            if (!routeProbe) {
+              this.waitForRequestSlot.recordRateLimit?.();
+              this.waitForRequestSlot.deferFor?.(config.rateLimitCooldownMs);
+            }
             const ipScopedLimit = /scope\s*:\s*IP/i.test(apiMessage);
             if (attempt < maxAttempts - 1 && !(ipScopedLimit && attempt >= 1)) {
               if (!routeProbe) {
