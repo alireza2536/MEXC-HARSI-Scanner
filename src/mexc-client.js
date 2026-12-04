@@ -721,8 +721,8 @@ export class MexcClient {
           this.waitForRequestSlot.setPreferredRoute?.(routeGroup, "proxy");
           try {
             return await this.#get(path, params, {
-              timeoutMs: requestedTimeoutMs,
-              maxAttempts,
+              timeoutMs: originalRequestedTimeoutMs,
+              maxAttempts: originalMaxAttempts,
               validateData,
               transformData,
               routeMode: "proxy"
@@ -750,7 +750,7 @@ export class MexcClient {
             if (retryDelayMs > 0) await sleep(retryDelayMs, this.signal);
             continue;
           }
-          throw new Error(`MEXC request timed out after ${timeoutMs} ms for ${path} (${maxAttempts} attempts)`);
+          throw new Error(`MEXC request timed out after ${timeoutMs} ms for ${path} (${effectiveMaxAttempts} attempts)`);
         }
         if (requestStage === "fetch" && (
           error instanceof TypeError
