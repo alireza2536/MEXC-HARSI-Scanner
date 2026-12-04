@@ -580,7 +580,7 @@ function renderScanErrors(errors,errorCounts){
   const consoleHasError=(Array.isArray(window.__harsiDiagnosticLogs)?window.__harsiDiagnosticLogs:[])
     .some(item=>item&&(item.level==="warn"||item.level==="error"));
   const diagnosticsToggle=document.getElementById("diagnosticsToggle");
-  if(diagnosticsToggle) diagnosticsToggle.hidden=coinErrorCount===0&&generalErrorCount===0&&localDisplayErrors.length===0&&!consoleHasError;
+  if(diagnosticsToggle) diagnosticsToggle.hidden=false;
   if(scanErrorDetails.hidden)return;
   scanErrorSummary.textContent="خطاها: "+Number(total||entries.length).toLocaleString("en-US");
   scanErrorCategories.replaceChildren();
