@@ -363,6 +363,8 @@ export function createMexcRequestLimiter() {
   };
   waitForRequestSlot.finishDirectRouteProbe = (group, healthy, retryDelayMs = 30_000) => {
     const state = routeHealthFor(group);
+    // A real scan request may have superseded this probe while it was running.
+    if (!state.probeInFlight) return;
     state.probeInFlight = false;
     state.directHealthy = Boolean(healthy);
     state.nextProbeAt = healthy ? 0 : Date.now() + Math.max(0, Number(retryDelayMs) || 0);
@@ -370,6 +372,7 @@ export function createMexcRequestLimiter() {
   waitForRequestSlot.markDirectRouteHealthy = (group) => {
     const state = routeHealthFor(group);
     state.directHealthy = true;
+    state.probeInFlight = false;
     state.nextProbeAt = 0;
   };
   waitForRequestSlot.markDirectRouteUnhealthy = (group) => {
