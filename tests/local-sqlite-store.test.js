@@ -621,6 +621,78 @@ test("batched history reads return each symbol's latest 2323 candles in chronolo
 });
 
 
+test("Min5 batched history uses bounded primary-key scans and preserves 2323 chronological candles", async (t) => {
+  const { DatabaseSync } = await import("node:sqlite");
+  const database = new DatabaseSync(":memory:");
+  const connection = {
+    async execute(statement) { database.exec(statement); },
+    async query(statement, values = []) {
+      return { values: database.prepare(statement).all(...values) };
+    },
+    async run(statement, values = []) {
+      const result = database.prepare(statement).run(...values);
+      return { changes: { changes: Number(result.changes) } };
+    },
+    async executeSet(operations, transaction) {
+      if (transaction) database.exec("BEGIN");
+      try {
+        for (const operation of operations) database.prepare(operation.statement).run(...(operation.values || []));
+        if (transaction) database.exec("COMMIT");
+        return { changes: { changes: operations.length } };
+      } catch (error) {
+        if (transaction) database.exec("ROLLBACK");
+        throw error;
+      }
+    },
+    async beginTransaction() { database.exec("BEGIN"); },
+    async commitTransaction() { database.exec("COMMIT"); },
+    async rollbackTransaction() { database.exec("ROLLBACK"); }
+  };
+  t.after(() => database.close());
+
+  const store = createLocalSqliteStore(connection);
+  await store.initialize();
+  const insert = database.prepare(`INSERT INTO mexc_futures_ohlcv_5m
+    (symbol, open_time, close_time, open_price, high_price, low_price, close_price, volume, amount)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`);
+  const symbols = ["BTC_USDT", "ETH_USDT", "ONE_USDT"];
+  const base = Date.parse("2026-01-01T00:00:00.000Z");
+  database.exec("BEGIN");
+  for (const symbol of symbols) {
+    for (let index = 0; index < 2326; index += 1) {
+      const openTime = new Date(base + index * 300000).toISOString();
+      const closeTime = new Date(base + (index + 1) * 300000).toISOString();
+      insert.run(symbol, openTime, closeTime, index, index + 2, index - 1, index + 1, 10, 100);
+    }
+  }
+  database.exec("COMMIT");
+
+  const beforeOpenTime = new Date(base + 2325 * 300000).toISOString();
+  const histories = await store.getHistoricalCandlesBatch(
+    symbols, beforeOpenTime, 2323, "Min5"
+  );
+
+  for (const symbol of symbols) {
+    assert.equal(histories[symbol].length, 2323);
+    assert.equal(histories[symbol][0].open_time, new Date(base + 2 * 300000).toISOString());
+    assert.equal(histories[symbol].at(-1).open_time, new Date(base + 2324 * 300000).toISOString());
+    assert.deepEqual(
+      histories[symbol].map((row) => row.open_time),
+      [...histories[symbol]].map((row) => row.open_time).sort()
+    );
+    assert.ok(histories[symbol].every((row) => row.open_time < beforeOpenTime));
+  }
+
+  const query = database.prepare(`EXPLAIN QUERY PLAN
+    SELECT symbol, open_time, close_time, open_price, high_price, low_price, close_price, volume, amount
+    FROM mexc_futures_ohlcv_5m
+    WHERE symbol = ? AND open_time < ?
+    ORDER BY open_time DESC LIMIT ?`);
+  const plan = query.all("BTC_USDT", beforeOpenTime, 2323).map((row) => row.detail).join("\\n");
+  assert.match(plan, /SEARCH .* USING INDEX/);
+});
+
+
 test("real SQLite replaces stale 4h rows with exactly two fresh rolling aggregates", async (t) => {
   const { DatabaseSync } = await import("node:sqlite");
   const database = new DatabaseSync(":memory:");
