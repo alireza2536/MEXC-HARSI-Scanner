@@ -289,6 +289,9 @@
     const consoleHasError = diagnosticLogs.some(item =>
       item && (item.level === "warn" || item.level === "error")
     );
+    const hasVisibleErrors = coinErrors.length > 0 || generalErrors.length > 0 ||
+      (Array.isArray(localDisplayErrors) && localDisplayErrors.length > 0) || consoleHasError;
+    diagnosticsToggle.hidden = !hasVisibleErrors;
     const coinDiagnosticLogs = diagnosticLogs.filter(item =>
       item && (item.level === "warn" || item.level === "error") &&
       /"symbol"\s*:/.test(item.line)
