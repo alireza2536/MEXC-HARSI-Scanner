@@ -502,6 +502,19 @@ export class MexcClient {
       return proxyRequest;
     }
 
+    // A previously healthy Direct route can fail without warning. Bound each
+    // real Direct request to three seconds and fall back instead of letting a
+    // scan wait for the general request timeout. Keep the dedicated health
+    // probe and the one-second server-time ping timeout unchanged.
+    if (routeMode === "direct" && !routeProbe) {
+      maxAttempts = 1;
+      const configuredTimeoutMs = Math.max(
+        1000,
+        Number(requestedTimeoutMs ?? config.requestTimeoutMs) || 25000
+      );
+      requestedTimeoutMs = Math.min(configuredTimeoutMs, 3000);
+    }
+
     const baseUrl = routeMode === "direct" ? config.mexcDirectBaseUrl : config.mexcProxyBaseUrl;
     const url = new URL(`${baseUrl}${path}`);
     for (const [key, value] of Object.entries(params)) {
