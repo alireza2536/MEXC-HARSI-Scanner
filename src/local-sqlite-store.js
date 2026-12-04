@@ -290,10 +290,10 @@ export function createLocalSqliteStore(sqliteConnection) {
       const tables = tablesFor(timeframe);
       const safeLimit = Math.max(1, Math.min(HISTORY_CANDLES, Math.floor(Number(limit) || HISTORY_CANDLES)));
       let result;
-      if (timeframe === "Min60") {
-        // Keep this optimization scoped to the one-hour scan being tuned.
-        // Each symbol gets a bounded primary-key range scan in one UNION ALL
-        // query; the 50-symbol loader stays below SQLite's compound-SELECT limit.
+      if (timeframe === "Min5" || timeframe === "Min60") {
+        // Min5 and Min60 both use bounded primary-key range scans per symbol.
+        // One UNION ALL query handles each 50-symbol batch without ranking every
+        // matching row; the batch stays below SQLite's compound-SELECT limit.
         const perSymbolQueries = uniqueSymbols.map(() =>
           `SELECT * FROM (
              SELECT ${CANDLE_COLUMNS.join(", ")}
@@ -332,7 +332,7 @@ export function createLocalSqliteStore(sqliteConnection) {
         histories[candle.symbol]?.push(candle);
       }
       for (const symbol of uniqueSymbols) {
-        if (timeframe === "Min60") {
+        if (timeframe === "Min5" || timeframe === "Min60") {
           // UNION ALL does not guarantee row order. Sort each symbol's bounded
           // history locally instead of sorting the entire multi-symbol result in SQLite.
           histories[symbol].sort((a, b) => a.open_time.localeCompare(b.open_time));
