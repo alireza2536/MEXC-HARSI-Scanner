@@ -247,7 +247,9 @@
 <script>
 (() => {
   const diagnosticLogs = [];
-  const maxDiagnosticLogs = 500;
+  // A full 525-symbol scan can emit several request-attempt records per symbol.
+  // Keep a bounded history large enough to retain preparation and scan diagnostics.
+  const maxDiagnosticLogs = 3000;
   const originalConsole = {};
   const formatDiagnosticValue = (value) => {
     if (value instanceof Error) return value.stack || value.message || String(value);
@@ -258,7 +260,7 @@
     originalConsole[level] = console[level].bind(console);
     console[level] = (...args) => {
       const line = args.map(formatDiagnosticValue).join(" ");
-      const importantInfo = /\[Harsi (performance|startup|lifecycle)\]|local_scan_(started|completed)|adaptive_worker_count_changed|candle_history_retry/i.test(line);
+      const importantInfo = /\[Harsi (performance|startup|lifecycle)\]|local_scan_(started|completed)|adaptive_worker_count_changed|candle_history_retry|event":"(?:mexc_request_attempt_diagnostic|mexc_limiter_wait_diagnostic|mexc_contract_detail_timing|mexc_contract_discovery_timing|mexc_server_time_attempt|mexc_server_time_attempt_failed|ticker_fetch_failed)"/i.test(line);
       if (level !== "info" || importantInfo) {
         diagnosticLogs.push({ at: new Date().toISOString(), level, line });
         if (diagnosticLogs.length > maxDiagnosticLogs) diagnosticLogs.splice(0, diagnosticLogs.length - maxDiagnosticLogs);
