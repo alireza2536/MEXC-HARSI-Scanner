@@ -317,12 +317,41 @@
     const generalText = generalLines.length
       ? generalLines.join("\n")
       : "اطلاعات عمومی فنی ثبت نشده است.";
-    const coinErrorLines = coinErrors.map(item =>
-      [item.symbol, item.timeframe, item.category, item.stage, item.message]
-        .filter(Boolean).join(" | ")
-    );
+    // Merge the structured scan errors and symbol-tagged console diagnostics
+    // without listing the same currency failure twice.
+    const coinErrorLines = [];
+    const seenCoinErrors = new Set();
+    const normalizeCoinErrorPart = value => String(value ?? "").trim().toUpperCase();
+    const addCoinError = (parts, displayLine) => {
+      const key = parts.map(normalizeCoinErrorPart).join("|");
+      const fallbackKey = normalizeCoinErrorPart(displayLine).replace(/\\s+/g, " ");
+      const uniqueKey = parts.some(value => String(value ?? "").trim()) ? key : fallbackKey;
+      if (!uniqueKey || seenCoinErrors.has(uniqueKey)) return;
+      seenCoinErrors.add(uniqueKey);
+      coinErrorLines.push(displayLine);
+    };
+    for (const item of coinErrors) {
+      addCoinError(
+        [item.symbol, item.timeframe, item.category, item.message],
+        [item.symbol, item.timeframe, item.category, item.stage, item.message]
+          .filter(Boolean).join(" | ")
+      );
+    }
     for (const item of coinDiagnosticLogs) {
-      coinErrorLines.push("[" + item.at + "] [" + item.level.toUpperCase() + "] " + item.line);
+      let diagnostic = {};
+      const objectText = String(item.line || "").match(/\\{.*\\}/);
+      if (objectText) {
+        try { diagnostic = JSON.parse(objectText[0]); } catch {}
+      }
+      addCoinError(
+        [
+          diagnostic.symbol,
+          diagnostic.timeframe,
+          diagnostic.category || diagnostic.type,
+          diagnostic.message || diagnostic.error || diagnostic.reason
+        ],
+        "[" + item.at + "] [" + item.level.toUpperCase() + "] " + item.line
+      );
     }
     const coinText = coinErrorLines.length
       ? "\n\n=== خطاهای ارزها (" + coinErrorLines.length + ") ===\n" + coinErrorLines.join("\n")
