@@ -666,11 +666,12 @@ export function createLocalSqliteStore(sqliteConnection) {
     async getLatestHarsiResults(limit = 1000, timeframe = "Min15", utcDate = new Date().toISOString().slice(0, 10)) {
       await initialize();
       const tables = tablesFor(timeframe);
-      const vwapSelect = timeframe === "Min15" ? "vwap.vwap_daily" : "NULL AS vwap_daily";
-      const vwapJoin = timeframe === "Min15"
+      const includesDailyVwap = timeframe === "Min15" || timeframe === "Min5";
+      const vwapSelect = includesDailyVwap ? "vwap.vwap_daily" : "NULL AS vwap_daily";
+      const vwapJoin = includesDailyVwap
         ? "LEFT JOIN mexc_daily_vwap vwap ON vwap.symbol = latest.symbol AND vwap.utc_date = ?"
         : "";
-      const queryValues = timeframe === "Min15" ? [utcDate, limit] : [limit];
+      const queryValues = includesDailyVwap ? [utcDate, limit] : [limit];
       const result = await sqliteConnection.query(
         `SELECT latest.symbol, latest.open_time, latest.close_time, latest.ha_close,
                 latest.ha_open, latest.ha_high, latest.ha_low, latest.rsi_close,
