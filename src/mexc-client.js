@@ -412,7 +412,8 @@ export class MexcClient {
     transformData,
     routeMode = "auto",
     routeProbe = false,
-    fallbackToProxy = true
+    fallbackToProxy = true,
+    fallbackToDirect = false
   } = {}) {
     const routeGroup = getMexcRouteGroup(path);
     if (routeMode === "auto") {
