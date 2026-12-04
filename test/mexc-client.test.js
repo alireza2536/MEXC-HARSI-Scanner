@@ -168,7 +168,7 @@ test("server-time ping does not use the device clock when direct and proxy reque
   let attempts = 0;
   Date.now = () => deviceNow;
   AbortSignal.timeout = (ms) => {
-    assert.equal(ms, 15000);
+    assert.equal(ms, 1000);
     const controller = new AbortController();
     controller.abort(new DOMException("The operation timed out", "TimeoutError"));
     return controller.signal;
@@ -179,8 +179,8 @@ test("server-time ping does not use the device clock when direct and proxy reque
   };
   try {
     const client = new MexcClient();
-    await assert.rejects(client.getServerTimeMs(), /MEXC request timed out after 15000 ms.*3 attempts/);
-    assert.equal(attempts, 4, "one direct attempt is followed by three proxy attempts");
+    await assert.rejects(client.getServerTimeMs(), /MEXC request timed out after 1000 ms.*2 attempts/);
+    assert.equal(attempts, 4, "two direct attempts are followed by two proxy attempts");
   } finally {
     globalThis.fetch = originalFetch;
     Date.now = originalNow;
