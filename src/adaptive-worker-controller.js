@@ -67,7 +67,7 @@ export function createAdaptiveWorkerController({
     const delta = difference(current, lastMetrics);
 
     if (delta.rateLimitResponses > 0) {
-      return adjust(-4, "rate_limit_429", current);
+      return adjust(-2, "rate_limit_429", current);
     }
 
     if (delta.requestAttempts < sampleSize) {
