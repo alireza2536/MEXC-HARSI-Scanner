@@ -538,7 +538,7 @@ export async function runLocalHarsiScan({ mexc, store, maxPrice, nowMs, eligible
             candleClose: item.current.close_price,
             previousCandleClose: item.previous.close_price,
             haClose: item.currentHarsi.ha_close,
-            ...(timeframe === "Min15"
+            ...(timeframe === "Min15" || timeframe === "Min5"
               ? { vwapDaily: item.currentVwap?.vwap_daily ?? null }
               : {}),
             candleOpenTime: item.current.open_time
@@ -630,8 +630,23 @@ export async function runLocalHarsiScan({ mexc, store, maxPrice, nowMs, eligible
             cachedCandles: history.candles,
             timingMetrics
           });
+        } else if (timeframe === "Min5") {
+          // Min5 consumes the shared daily VWAP produced by Min15, or reads
+          // today's already-saved value when Min15 was not selected.
+          const utcDate = new Date(serverNowMs).toISOString().slice(0, 10);
+          const cacheKey = `${contract.symbol}|${utcDate}`;
+          if (!dailyVwapCache.has(cacheKey)) {
+            const savedVwap = Promise.resolve().then(() =>
+              store.getDailyVwap(contract.symbol, utcDate)
+            ).then((value) => ({ utc_date: utcDate, ...value }));
+            dailyVwapCache.set(cacheKey, savedVwap);
+            savedVwap.catch(() => {
+              if (dailyVwapCache.get(cacheKey) === savedVwap) dailyVwapCache.delete(cacheKey);
+            });
+          }
+          currentVwap = await dailyVwapCache.get(cacheKey);
         } else {
-          // Min5 and Min60 do not request, calculate, read, or use VWAP.
+          // Min60 does not read or use daily VWAP.
           currentVwap = null;
         }
         throwIfAborted();
