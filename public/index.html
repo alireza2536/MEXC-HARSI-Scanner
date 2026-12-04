@@ -100,6 +100,16 @@
     .ha-topbar{display:flex;align-items:center;justify-content:center;position:relative;min-height:42px;margin-bottom:10px}
     .ha-topbar h1{margin:0;font-size:19px}
     .ha-menu button{margin:4px 0;padding:12px;font-size:14px}
+    #diagnosticsToggle{position:absolute;left:0;width:auto;padding:7px 10px;border:1px solid #40536d;border-radius:8px;background:#26364d;color:#e5edf8;font-size:11px}
+    .diagnostics-backdrop{position:fixed;inset:0;z-index:80;display:flex;align-items:center;justify-content:center;padding:14px;background:#000b}
+    .diagnostics-backdrop[hidden]{display:none}
+    .diagnostics-dialog{display:flex;flex-direction:column;gap:10px;width:min(100%,620px);max-height:85vh;padding:16px;background:#172438;border:1px solid #40536d;border-radius:14px}
+    .diagnostics-dialog h2{margin:0;font-size:16px}
+    #diagnosticsText{width:100%;min-height:240px;flex:1;resize:vertical;padding:10px;border:1px solid #40536d;border-radius:9px;background:#0b1422;color:#e5edf8;font:11px/1.6 monospace;direction:ltr;text-align:left}
+    .diagnostics-actions{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:7px}
+    .diagnostics-actions button{padding:10px 5px;font-size:12px;background:#26364d;color:#e5edf8}
+    #copyDiagnostics{background:#1E3A8A;color:#fff}
+    @media(max-width:540px){.ha-topbar h1{max-width:65%;font-size:15px}#diagnosticsToggle{font-size:10px;padding:7px 8px}}
     @media(max-width:540px){.ha-topbar h1{font-size:17px}body{padding:12px}.panel{padding:16px}h1{font-size:19px}.progress-details,#message,#errorCount,.error{font-size:14px}}
   </style>
 </head>
@@ -108,6 +118,7 @@
   <section class="panel">
     <div class="ha-topbar">
       <h1>بررسی فیوچرز MEXC</h1>
+      <button id="diagnosticsToggle" type="button">گزارش فنی</button>
     </div>
     <div class="timeframe-picker" aria-label="انتخاب تایم‌فریم">
       <button id="timeframe5m" type="button" aria-pressed="false">۵ دقیقه</button>
@@ -208,6 +219,18 @@
         </div>
       </div>
     </div>
+    <div id="diagnosticsBackdrop" class="diagnostics-backdrop" hidden>
+      <section class="diagnostics-dialog" role="dialog" aria-modal="true" aria-labelledby="diagnosticsTitle">
+        <h2 id="diagnosticsTitle">گزارش فنی و زمان‌بندی اسکن</h2>
+        <p class="muted" style="margin:0;font-size:12px">پس از پایان اسکن، متن گزارش را کپی کنید و همین‌جا بفرستید.</p>
+        <textarea id="diagnosticsText" readonly spellcheck="false" aria-label="گزارش فنی"></textarea>
+        <div class="diagnostics-actions">
+          <button id="copyDiagnostics" type="button">کپی گزارش</button>
+          <button id="clearDiagnostics" type="button">پاک‌کردن</button>
+          <button id="closeDiagnostics" type="button">بستن</button>
+        </div>
+      </section>
+    </div>
     <div id="upToDateBackdrop" class="up-to-date-backdrop" hidden>
       <div class="up-to-date-dialog" role="dialog" aria-modal="true" aria-labelledby="upToDateTitle">
         <h2 id="upToDateTitle">شما به‌روز هستید</h2>
@@ -222,6 +245,70 @@
   </section>
 </main>
 <script>
+(() => {
+  const diagnosticLogs = [];
+  const maxDiagnosticLogs = 500;
+  const originalConsole = {};
+  const formatDiagnosticValue = (value) => {
+    if (value instanceof Error) return value.stack || value.message || String(value);
+    if (typeof value === "string") return value;
+    try { return JSON.stringify(value); } catch { return String(value); }
+  };
+  for (const level of ["info", "warn", "error"]) {
+    originalConsole[level] = console[level].bind(console);
+    console[level] = (...args) => {
+      const line = args.map(formatDiagnosticValue).join(" ");
+      const importantInfo = /\\[Harsi (performance|startup|lifecycle)\\]|local_scan_(started|completed)|adaptive_worker_count_changed|candle_history_retry/i.test(line);
+      if (level !== "info" || importantInfo) {
+        diagnosticLogs.push({ at: new Date().toISOString(), level, line });
+        if (diagnosticLogs.length > maxDiagnosticLogs) diagnosticLogs.splice(0, diagnosticLogs.length - maxDiagnosticLogs);
+      }
+      originalConsole[level](...args);
+    };
+  }
+  window.__harsiDiagnosticLogs = diagnosticLogs;
+  const backdrop = document.getElementById("diagnosticsBackdrop");
+  const output = document.getElementById("diagnosticsText");
+  const renderLogs = () => {
+    output.value = diagnosticLogs.length
+      ? diagnosticLogs.map(item => "[" + item.at + "] [" + item.level.toUpperCase() + "] " + item.line).join("\\n")
+      : "هنوز گزارشی ثبت نشده است. ابتدا یک اسکن اجرا کنید.";
+    output.scrollTop = output.scrollHeight;
+  };
+  document.getElementById("diagnosticsToggle").addEventListener("click", () => {
+    renderLogs();
+    backdrop.hidden = false;
+  });
+  document.getElementById("closeDiagnostics").addEventListener("click", () => { backdrop.hidden = true; });
+  document.getElementById("clearDiagnostics").addEventListener("click", () => {
+    diagnosticLogs.length = 0;
+    renderLogs();
+  });
+  document.getElementById("copyDiagnostics").addEventListener("click", async () => {
+    renderLogs();
+    const text = output.value;
+    try {
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(text);
+      } else {
+        output.focus();
+        output.select();
+        if (!document.execCommand("copy")) throw new Error("copy command unavailable");
+      }
+      document.getElementById("copyDiagnostics").textContent = "کپی شد";
+    } catch {
+      output.focus();
+      output.select();
+      document.getElementById("copyDiagnostics").textContent = "متن را انتخاب و کپی کنید";
+    }
+  });
+  backdrop.addEventListener("click", event => {
+    if (event.target === backdrop) backdrop.hidden = true;
+  });
+  document.addEventListener("keydown", event => {
+    if (event.key === "Escape" && !backdrop.hidden) backdrop.hidden = true;
+  });
+})();
 const button=document.getElementById("refresh");
 const timeframe5m=document.getElementById("timeframe5m");
 const timeframe15m=document.getElementById("timeframe15m");
