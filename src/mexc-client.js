@@ -350,6 +350,7 @@ export class MexcClient {
       const attemptStartedAt = Date.now();
       const requestRoute = useProxyFallback ? "direct" : "proxy";
       let httpStatus = null;
+      let fetchElapsedMs = 0;
       let jsonElapsedMs = 0;
       let attemptOutcome = "in_progress";
       let attemptError = null;
@@ -363,6 +364,7 @@ export class MexcClient {
           signal: requestSignal
         });
         const requestElapsedMs = Date.now() - attemptStartedAt;
+        fetchElapsedMs = requestElapsedMs;
         this.waitForRequestSlot.recordResponseTime?.(requestElapsedMs);
         responseTimeRecorded = true;
         if (isServerTimePing) {
@@ -443,6 +445,9 @@ export class MexcClient {
         return result;
       } catch (error) {
         attemptError = error?.message || String(error);
+        if (requestStage === "fetch" && fetchElapsedMs === 0) {
+          fetchElapsedMs = Math.max(0, Date.now() - attemptStartedAt);
+        }
         if (attemptOutcome === "in_progress") attemptOutcome = "failed";
         if (isServerTimePing) {
           console.warn(JSON.stringify({
@@ -528,7 +533,7 @@ export class MexcClient {
           outcome: attemptOutcome,
           httpStatus,
           limiterWaitMs: limiterWaitElapsedMs,
-          fetchElapsedMs: Math.max(0, (httpStatus === null ? Date.now() : attemptStartedAt + (Date.now() - attemptStartedAt)) - attemptStartedAt),
+          fetchElapsedMs,
           jsonElapsedMs,
           totalElapsedMs: Math.max(0, Date.now() - attemptTotalStartedAt),
           timeoutMs,
