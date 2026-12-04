@@ -724,6 +724,7 @@ test("a failed direct route probe is retried after thirty seconds", () => {
   const requestLimiter = createMexcRequestLimiter();
   const originalNow = Date.now;
   try {
+    assert.equal(requestLimiter.beginDirectRouteProbe("candles"), true);
     requestLimiter.finishDirectRouteProbe("candles", false);
     assert.equal(requestLimiter.beginDirectRouteProbe("candles"), false);
     Date.now = () => originalNow() + 30_001;
