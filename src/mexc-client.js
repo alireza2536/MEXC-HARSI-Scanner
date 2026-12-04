@@ -482,7 +482,7 @@ export class MexcClient {
   async getServerTimeMs() {
     // Refresh timestamps must be aligned to the exchange clock. If the server
     // clock cannot be read, fail the scan rather than silently using device time.
-    const data = await this.#get("/api/v1/contract/ping", {}, { timeoutMs: 15000, maxAttempts: 3 });
+    const data = await this.#get("/api/v1/contract/ping", {}, { timeoutMs: 1000, maxAttempts: 2 });
     const value = Number(data);
     if (!Number.isFinite(value) || value <= 0) throw new Error("Invalid MEXC server time response.");
     return value;
@@ -515,10 +515,27 @@ export class MexcClient {
       ? contractDetailsCache
       : null;
     const shouldCacheContracts = !contractsData;
+    const preparationStartedAt = Date.now();
     if (!contractsData) {
+      const detailStartedAt = Date.now();
       contractsData = await this.#get("/api/v1/contract/detail", {}, { validateData: validateContracts });
+      console.info(JSON.stringify({
+        event: "mexc_contract_detail_timing",
+        elapsedMs: Date.now() - detailStartedAt,
+        contractCount: contractsData.length,
+        cacheHit: false
+      }));
+    } else {
+      console.info(JSON.stringify({
+        event: "mexc_contract_detail_timing",
+        elapsedMs: 0,
+        contractCount: contractsData.length,
+        cacheHit: true
+      }));
     }
+    const tickerStartedAt = Date.now();
     const tickerData = await this.#get("/api/v1/contract/ticker");
+    const bulkTickerElapsedMs = Date.now() - tickerStartedAt;
 
     const contracts = contractsData;
     const eligibleContracts = contracts.filter((contract) => (
@@ -536,11 +553,17 @@ export class MexcClient {
     const tickerBySymbol = new Map(
       initialTickers.filter(isValidTicker).map((item) => [item.symbol, item])
     );
+    const bulkTickerValidCount = tickerBySymbol.size;
+    const missingTickerCount = eligibleContracts.filter((contract) => !tickerBySymbol.has(contract.symbol)).length;
+    const fallbackStartedAt = Date.now();
+    let fallbackRequestCount = 0;
+    let fallbackFailureCount = 0;
 
     // Keep valid bulk/single-object tickers and request only missing eligible symbols.
     for (const contract of eligibleContracts) {
       if (tickerBySymbol.has(contract.symbol)) continue;
       try {
+        fallbackRequestCount += 1;
         const ticker = await this.#get(
           "/api/v1/contract/ticker",
           { symbol: contract.symbol },
@@ -554,9 +577,24 @@ export class MexcClient {
         if (this.signal?.aborted || error?.name === "AbortError") {
           throw new DOMException("Scan was stopped.", "AbortError");
         }
+        fallbackFailureCount += 1;
         console.warn(JSON.stringify({ event: "ticker_fetch_failed", symbol: contract.symbol, error: error.message }));
       }
     }
+    const fallbackElapsedMs = Date.now() - fallbackStartedAt;
+    console.info(JSON.stringify({
+      event: "mexc_contract_discovery_timing",
+      totalElapsedMs: Date.now() - preparationStartedAt,
+      contractCount: contracts.length,
+      eligibleContractCount: eligibleContracts.length,
+      bulkTickerElapsedMs,
+      bulkTickerValidCount,
+      missingTickerCount,
+      fallbackRequestCount,
+      fallbackFailureCount,
+      fallbackElapsedMs,
+      finalTickerCount: tickerBySymbol.size
+    }));
 
     if (tickerBySymbol.size === 0) {
       throw new Error("MEXC returned no usable ticker data, including per-symbol fallback requests.");
