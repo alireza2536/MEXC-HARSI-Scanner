@@ -505,7 +505,9 @@ export async function runLocalHarsiScan({ mexc, store, maxPrice, nowMs, eligible
   }
 
   function queuePersistence(batch) {
+    const queuedAt = scanTimer();
     persistQueue = persistQueue.then(async () => {
+      addScanTiming(timingMetrics, "sqlitePersistenceQueueWaitMs", scanTimer() - queuedAt);
       if (signal?.aborted) throw new DOMException("Scan was stopped.", "AbortError");
       if (persistenceError) throw persistenceError;
       try {

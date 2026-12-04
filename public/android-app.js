@@ -349,6 +349,7 @@ async function startAndroidLocalAppOnce({ onStatus } = {}) {
             updatedContracts: value.updatedContracts,
             failedContracts: value.failedContracts,
             skippedContracts: value.skippedContracts,
+            scanTimingMetrics: value.timingMetrics || null,
             requestMetrics: metricsBeforeTimeframe && metricsAfterTimeframe
               ? Object.fromEntries(Object.keys(metricsAfterTimeframe).map((key) => [
                 key,
@@ -479,6 +480,10 @@ async function startAndroidLocalAppOnce({ onStatus } = {}) {
         }, {}),
         completedAt: new Date().toISOString(),
         scanLifecycleTotalMs,
+        scanTimingMetrics: summaries.map((summary) => ({
+          timeframe: summary.timeframe,
+          ...(summary.timingMetrics || {})
+        })),
         finalizationTimingMetrics: finalizationResult.timingMetrics,
         results: [...mergedResults.values()]
       };

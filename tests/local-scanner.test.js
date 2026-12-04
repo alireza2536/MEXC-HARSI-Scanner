@@ -214,6 +214,8 @@ test("local scanner supports the 1-hour timeframe with hourly candle spacing", a
   const summary = await runLocalHarsiScan({ mexc, store, maxPrice: 30, nowMs, timeframe: "Min60" });
   assert.equal(persistedTimeframe, "Min60");
   assert.equal(summary.updatedContracts, 1);
+  assert.equal(typeof summary.timingMetrics.sqlitePersistenceQueueWaitMs, "number");
+  assert.ok(summary.timingMetrics.sqlitePersistenceQueueWaitMs >= 0);
   assert.equal(summary.failedContracts, 0);
   assert.equal(summary.historyCacheHits, 1);
   assert.equal(summary.historyBackfills, 0);

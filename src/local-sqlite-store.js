@@ -152,6 +152,7 @@ export function createLocalSqliteStore(sqliteConnection) {
   let initializationPromise = null;
   let writeQueue = Promise.resolve();
   let scanTransactionActive = false;
+  let scanTransactionStartedAt = null;
 
   function throwIfAborted(signal) {
     if (signal?.aborted) throw new DOMException("Scan was stopped.", "AbortError");
@@ -261,6 +262,7 @@ export function createLocalSqliteStore(sqliteConnection) {
         throwIfAborted(signal);
         if (scanTransactionActive) throw new Error("A scan transaction is already active.");
         await sqliteConnection.beginTransaction();
+        scanTransactionStartedAt = Date.now();
         scanTransactionActive = true;
       }, signal);
     },
@@ -271,6 +273,7 @@ export function createLocalSqliteStore(sqliteConnection) {
           await sqliteConnection.rollbackTransaction();
         } finally {
           scanTransactionActive = false;
+          scanTransactionStartedAt = null;
         }
       });
     },
@@ -544,7 +547,11 @@ export function createLocalSqliteStore(sqliteConnection) {
           } finally {
             timingMetrics.sqliteCommitMs = Date.now() - commitStartedAt;
           }
+          timingMetrics.totalTransactionMs = scanTransactionStartedAt === null
+            ? timingMetrics.totalFinalizationMs
+            : Date.now() - scanTransactionStartedAt;
           scanTransactionActive = false;
+          scanTransactionStartedAt = null;
         }, signal);
       } finally {
         timingMetrics.totalFinalizationMs = Date.now() - finalizationStartedAt;
