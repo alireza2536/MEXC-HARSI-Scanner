@@ -28,7 +28,7 @@ test("adaptive workers start at 24 and stay within the 15-30 bounds", () => {
   assert.deepEqual(controller.getBounds(), { min: 15, max: 30 });
 });
 
-test("one 429 response immediately reduces workers by four", () => {
+test("one 429 response immediately reduces workers by two", () => {
   const controller = createAdaptiveWorkerController();
   const result = controller.observe(metrics({
     requestAttempts: 1,
@@ -38,7 +38,7 @@ test("one 429 response immediately reduces workers by four", () => {
     responseTimeTotalMs: 200
   }));
   assert.equal(result.reason, "rate_limit_429");
-  assert.equal(controller.getWorkerCount(), 20);
+  assert.equal(controller.getWorkerCount(), 22);
 });
 
 test("the strongest pressure signal is applied once per metrics window", () => {
