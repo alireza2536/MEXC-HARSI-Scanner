@@ -338,7 +338,10 @@ export class MexcClient {
 
     const timeoutMs = Math.max(1000, Number(requestedTimeoutMs ?? config.requestTimeoutMs) || 25000);
     for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
+      const attemptTotalStartedAt = Date.now();
+      const limiterWaitStartedAt = Date.now();
       await this.#waitForRequestSlot(path);
+      const limiterWaitElapsedMs = Math.max(0, Date.now() - limiterWaitStartedAt);
       const timeoutSignal = AbortSignal.timeout(timeoutMs);
       const requestSignal = this.signal
         ? AbortSignal.any([this.signal, timeoutSignal])
@@ -346,6 +349,10 @@ export class MexcClient {
       let requestStage = "fetch";
       const attemptStartedAt = Date.now();
       const requestRoute = useProxyFallback ? "direct" : "proxy";
+      let httpStatus = null;
+      let jsonElapsedMs = 0;
+      let attemptOutcome = "in_progress";
+      let attemptError = null;
       const isServerTimePing = path.includes("/api/v1/contract/ping");
       let responseTimeRecorded = false;
       let failureRecorded = false;
@@ -368,7 +375,9 @@ export class MexcClient {
           }));
         }
         requestStage = "http_response";
+        httpStatus = response.status;
         if (!response.ok) {
+          attemptOutcome = `http_error_${response.status}`;
           this.waitForRequestSlot.recordFailure?.();
           failureRecorded = true;
           if (response.status === 429) this.waitForRequestSlot.recordRateLimit?.();
@@ -398,9 +407,12 @@ export class MexcClient {
 
         let body;
         requestStage = "response_json";
+        const jsonStartedAt = Date.now();
         try {
           body = await response.json();
+          jsonElapsedMs = Math.max(0, Date.now() - jsonStartedAt);
         } catch {
+          jsonElapsedMs = Math.max(0, Date.now() - jsonStartedAt);
           const error = new Error(`Invalid JSON response from MEXC for ${path}`);
           error.retryableMexcResponse = true;
           throw error;
@@ -427,8 +439,11 @@ export class MexcClient {
         if (validateData) validateData(data);
         const result = transformData ? transformData(data) : data;
         this.waitForRequestSlot.recordSuccess?.();
+        attemptOutcome = "success";
         return result;
       } catch (error) {
+        attemptError = error?.message || String(error);
+        if (attemptOutcome === "in_progress") attemptOutcome = "failed";
         if (isServerTimePing) {
           console.warn(JSON.stringify({
             event: "mexc_server_time_attempt_failed",
@@ -501,6 +516,24 @@ export class MexcClient {
           throw diagnosticError;
         }
         throw error;
+      } finally {
+        console.info(JSON.stringify({
+          event: "mexc_request_attempt_diagnostic",
+          route: requestRoute,
+          path,
+          symbol: params?.symbol || null,
+          attempt: attempt + 1,
+          maxAttempts,
+          stage: requestStage,
+          outcome: attemptOutcome,
+          httpStatus,
+          limiterWaitMs: limiterWaitElapsedMs,
+          fetchElapsedMs: Math.max(0, (httpStatus === null ? Date.now() : attemptStartedAt + (Date.now() - attemptStartedAt)) - attemptStartedAt),
+          jsonElapsedMs,
+          totalElapsedMs: Math.max(0, Date.now() - attemptTotalStartedAt),
+          timeoutMs,
+          error: attemptError
+        }));
       }
     }
     throw new Error(`MEXC request failed for ${path}`);
