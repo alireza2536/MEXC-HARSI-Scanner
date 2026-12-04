@@ -286,6 +286,9 @@
     const generalErrors = allErrors.filter(item =>
       item && (!item.symbol || item.symbol === "برنامه") && item.category !== "insufficient_history"
     );
+    const consoleHasError = diagnosticLogs.some(item =>
+      item && (item.level === "warn" || item.level === "error")
+    );
     const generalLogs = diagnosticLogs.filter(item => {
       // Per-symbol request/worker records belong only in the compact coin-error section.
       if (/"symbol"\s*:/.test(item.line)) return false;
@@ -313,7 +316,7 @@
             .filter(Boolean).join(" | ")
         ).join("\n")
       : "";
-    output.value = coinErrors.length || generalErrors.length || localDisplayErrors.length
+    output.value = coinErrors.length || generalErrors.length || localDisplayErrors.length || consoleHasError
       ? generalText + coinText
       : "خطای اختصاصی یا عمومی برای نمایش ثبت نشده است؛ گزارش فنی لازم نیست.";
     output.scrollTop = output.scrollHeight;
