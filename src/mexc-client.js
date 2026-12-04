@@ -345,11 +345,11 @@ export function createMexcRequestLimiter() {
     state.probeInFlight = true;
     return true;
   };
-  waitForRequestSlot.finishDirectRouteProbe = (group, healthy) => {
+  waitForRequestSlot.finishDirectRouteProbe = (group, healthy, retryDelayMs = 30_000) => {
     const state = routeHealthFor(group);
     state.probeInFlight = false;
     state.directHealthy = Boolean(healthy);
-    state.nextProbeAt = healthy ? 0 : Date.now() + 30_000;
+    state.nextProbeAt = healthy ? 0 : Date.now() + Math.max(0, Number(retryDelayMs) || 0);
   };
   waitForRequestSlot.markDirectRouteHealthy = (group) => {
     const state = routeHealthFor(group);
@@ -439,7 +439,11 @@ export class MexcClient {
             elapsedMs: Date.now() - probeStartedAt
           }));
         }).catch((error) => {
-          this.waitForRequestSlot.finishDirectRouteProbe?.(routeGroup, false);
+          this.waitForRequestSlot.finishDirectRouteProbe?.(
+            routeGroup,
+            false,
+            this.signal?.aborted ? 0 : 30_000
+          );
           console.info(JSON.stringify({
             event: "mexc_route_health_probe",
             group: routeGroup,
@@ -506,6 +510,9 @@ export class MexcClient {
         httpStatus = response.status;
         if (!response.ok) {
           attemptOutcome = `http_error_${response.status}`;
+          if (routeMode === "direct" && response.status >= 500 && response.status <= 599) {
+            this.waitForRequestSlot.markDirectRouteUnhealthy?.(routeGroup);
+          }
           if (!routeProbe) {
             this.waitForRequestSlot.recordFailure?.();
             failureRecorded = true;
