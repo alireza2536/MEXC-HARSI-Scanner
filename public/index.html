@@ -275,15 +275,24 @@
   diagnosticsToggle.hidden = true;
   const renderLogs = () => {
     const coinErrors = (Array.isArray(lastScanErrors) ? lastScanErrors : [])
-      .filter(item => item && item.symbol && item.category !== "insufficient_history");
+      .filter(item => item && item.symbol && item.symbol !== "برنامه" && item.category !== "insufficient_history");
     const generalLogs = diagnosticLogs.filter(item => {
-      // Per-symbol request/worker records belong only in the compact error list.
+      // Per-symbol request/worker records belong only in the compact coin-error section.
       if (/"symbol"\s*:/.test(item.line)) return false;
       if (/local_contract_(failed|skipped_insufficient_history)/i.test(item.line)) return false;
       return true;
     });
-    const generalText = generalLogs.length
-      ? generalLogs.map(item => "[" + item.at + "] [" + item.level.toUpperCase() + "] " + item.line).join("\n")
+    const generalLines = generalLogs.map(item =>
+      "[" + item.at + "] [" + item.level.toUpperCase() + "] " + item.line
+    );
+    // App-level failures (for example a top-level job or bridge error) are
+    // recorded once here, never repeated as if they belonged to a coin.
+    for (const item of (Array.isArray(localDisplayErrors) ? localDisplayErrors : [])) {
+      if (!item || !item.message) continue;
+      generalLines.push("[APP] [" + (item.category || "other") + "] " + item.message);
+    }
+    const generalText = generalLines.length
+      ? generalLines.join("\n")
       : "اطلاعات عمومی فنی ثبت نشده است.";
     const coinText = coinErrors.length
       ? "\n\n=== خطاهای ارزها (" + coinErrors.length + ") ===\n" + coinErrors.map(item =>
@@ -539,7 +548,7 @@ function renderScanErrors(errors,errorCounts){
     .filter(([key])=>key!=="insufficient_history"));
   const total=Object.values(counts).reduce((sum,value)=>sum+(Number(value)||0),0);
   scanErrorDetails.hidden=total===0&&entries.length===0;
-  const coinErrorCount=entries.filter(item=>item.symbol).length;
+  const coinErrorCount=entries.filter(item=>item.symbol&&item.symbol!=="برنامه").length;
   const diagnosticsToggle=document.getElementById("diagnosticsToggle");
   if(diagnosticsToggle) diagnosticsToggle.hidden=coinErrorCount===0;
   if(scanErrorDetails.hidden)return;
