@@ -11,7 +11,7 @@ const numberFromEnv = (name, fallback) => {
 };
 
 export const config = {
-  // Query MEXC directly first. The allowlisted Render proxy is a fallback only.
+  // Start through the Render proxy; promote Direct after a successful route-health check.
   mexcDirectBaseUrl: (runtimeEnv.MEXC_DIRECT_BASE_URL || runtimeEnv.VITE_MEXC_DIRECT_BASE_URL || "https://contract.mexc.com").replace(/\/$/, ""),
   mexcProxyBaseUrl: (runtimeEnv.MEXC_PROXY_BASE_URL || runtimeEnv.VITE_MEXC_PROXY_BASE_URL || runtimeEnv.MEXC_BASE_URL || runtimeEnv.VITE_MEXC_BASE_URL || "https://mexc-harsi-proxy.onrender.com").replace(/\/$/, ""),
   // Backward-compatible alias for diagnostics that used the previous config key.
