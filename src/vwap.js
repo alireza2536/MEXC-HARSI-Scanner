@@ -50,9 +50,23 @@ function isValidAggregationPrice(value) {
     && Number.isFinite(Number(value));
 }
 
+function isAscendingByOpenTime(candles) {
+  let previousTimestamp = -Infinity;
+  for (const candle of candles) {
+    const timestamp = timestampOf(candle);
+    if (!Number.isFinite(timestamp) || timestamp < previousTimestamp) return false;
+    previousTimestamp = timestamp;
+  }
+  return true;
+}
+
 export function aggregateRollingFourHourCandles(candles) {
   if (!Array.isArray(candles) || candles.length !== 8) return [];
-  const ordered = [...candles].sort((a, b) => timestampOf(a) - timestampOf(b));
+  // The scanner already supplies chronological history. Avoid allocating and
+  // sorting a copy on that hot path, while retaining the unsorted-input fallback.
+  const ordered = isAscendingByOpenTime(candles)
+    ? candles
+    : [...candles].sort((a, b) => timestampOf(a) - timestampOf(b));
   let previousTimestamp = NaN;
   for (let index = 0; index < ordered.length; index += 1) {
     const timestamp = timestampOf(ordered[index]);
