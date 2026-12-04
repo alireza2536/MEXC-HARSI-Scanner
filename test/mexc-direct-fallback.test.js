@@ -139,3 +139,35 @@ test("MEXC falls back from a failed proxy request to a working direct route", as
     config.mexcProxyBaseUrl = originalProxyBaseUrl;
   }
 });
+
+
+test("when both MEXC routes fail, the next request starts on the alternate route", async () => {
+  const originalFetch = globalThis.fetch;
+  const originalDirectBaseUrl = config.mexcDirectBaseUrl;
+  const originalProxyBaseUrl = config.mexcProxyBaseUrl;
+  config.mexcDirectBaseUrl = "https://direct-alternate-test.mexc.invalid";
+  config.mexcProxyBaseUrl = "https://proxy-alternate-test.mexc.invalid";
+  const urls = [];
+  const requestLimiter = createMexcRequestLimiter();
+  globalThis.fetch = async (url) => {
+    urls.push(new URL(url).origin);
+    throw new TypeError("Network unavailable");
+  };
+
+  try {
+    const client = new MexcClient({ requestLimiter });
+    await assert.rejects(client.getServerTimeMs());
+    assert.equal(requestLimiter.getPreferredRoute("server_time"), "direct");
+
+    const beforeSecondRequest = urls.length;
+    await assert.rejects(client.getServerTimeMs());
+    const secondRequestRoutes = urls.slice(beforeSecondRequest);
+    assert.equal(secondRequestRoutes[0], config.mexcDirectBaseUrl);
+    assert.ok(secondRequestRoutes.includes(config.mexcProxyBaseUrl));
+    assert.equal(requestLimiter.getPreferredRoute("server_time"), "proxy");
+  } finally {
+    globalThis.fetch = originalFetch;
+    config.mexcDirectBaseUrl = originalDirectBaseUrl;
+    config.mexcProxyBaseUrl = originalProxyBaseUrl;
+  }
+});
