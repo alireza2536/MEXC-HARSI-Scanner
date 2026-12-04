@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { calculateDailyVwap, isCrossUp, isCrossDown } from "../src/vwap.js";
+import { calculateDailyVwap, isCrossUp, isCrossDown, aggregateRollingFourHourCandles } from "../src/vwap.js";
 function candle(time,high,low,close,volume){return {open_time:new Date(time).toISOString(),high_price:high,low_price:low,close_price:close,volume};}
 test("daily VWAP uses only candles from UTC midnight and includes the current candle",()=>{
  const now=Date.parse("2026-11-25T12:30:00.000Z");
@@ -28,5 +28,61 @@ test("VWAP crossing predicates reject missing, empty, and non-finite values",()=
   assert.equal(predicate(101,99,null),false);
   assert.equal(predicate("",99,100),false);
   assert.equal(predicate(101,Number.NaN,100),false);
+ }
+});
+
+
+function hourlyCandle(index, overrides = {}) {
+ const openTime = Date.parse("2026-11-25T00:00:00.000Z") + index * 3600000;
+ return {
+  symbol: "BTC_USDT",
+  open_time: new Date(openTime).toISOString(),
+  close_time: new Date(openTime + 3599999).toISOString(),
+  open_price: 100 + index,
+  high_price: 105 + index,
+  low_price: 95 + index,
+  close_price: 102 + index,
+  volume: 10 + index,
+  amount: 1000 + index,
+  ...overrides
+ };
+}
+
+test("4-hour aggregation preserves chronological input and creates two windows",()=>{
+ const input=Array.from({length:8},(_,index)=>hourlyCandle(index));
+ const result=aggregateRollingFourHourCandles(input);
+ assert.equal(result.length,2);
+ assert.deepEqual(result.map(row=>row.open_time),[input[0].open_time,input[4].open_time]);
+ assert.equal(result[0].open_price,100);
+ assert.equal(result[0].close_price,105);
+ assert.equal(result[0].high_price,108);
+ assert.equal(result[0].low_price,95);
+ assert.equal(result[0].volume,46);
+ assert.equal(result[1].open_price,104);
+ assert.equal(result[1].close_price,109);
+ assert.deepEqual(input.map(row=>row.open_time),Array.from({length:8},(_,index)=>hourlyCandle(index).open_time));
+});
+
+test("4-hour aggregation retains fallback sorting for reversed and shuffled input",()=>{
+ const chronological=Array.from({length:8},(_,index)=>hourlyCandle(index));
+ const expected=aggregateRollingFourHourCandles(chronological);
+ for(const input of [
+  [...chronological].reverse(),
+  [chronological[3],chronological[0],chronological[7],chronological[2],chronological[5],chronological[1],chronological[6],chronological[4]]
+ ]) assert.deepEqual(aggregateRollingFourHourCandles(input),expected);
+});
+
+test("4-hour aggregation rejects gaps, duplicate timestamps, invalid timestamps, and invalid OHLC",()=>{
+ const base=Array.from({length:8},(_,index)=>hourlyCandle(index));
+ const gap=base.map(row=>({...row}));
+ gap[4]=hourlyCandle(5);
+ const duplicate=base.map(row=>({...row}));
+ duplicate[4]=hourlyCandle(3);
+ const invalidTime=base.map(row=>({...row}));
+ invalidTime[3]={...invalidTime[3],open_time:"invalid"};
+ const invalidPrice=base.map(row=>({...row}));
+ invalidPrice[2]={...invalidPrice[2],high_price:""};
+ for(const input of [gap,duplicate,invalidTime,invalidPrice]) {
+  assert.deepEqual(aggregateRollingFourHourCandles(input),[]);
  }
 });
