@@ -547,7 +547,7 @@ export function createLocalSqliteStore(sqliteConnection) {
           } finally {
             timingMetrics.sqliteCommitMs = Date.now() - commitStartedAt;
           }
-          timingMetrics.totalTransactionMs = Date.now()
+          timingMetrics.scanTransactionOpenMs = Date.now()
             - (scanTransactionStartedAt ?? finalizationStartedAt);
           scanTransactionActive = false;
           scanTransactionStartedAt = null;
