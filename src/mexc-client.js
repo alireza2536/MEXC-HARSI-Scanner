@@ -221,29 +221,38 @@ export function createMexcRequestLimiter() {
       const scheduledAt = Math.max(now, nextRequestAt, endpointAt, cooldownUntil);
       nextRequestAt = scheduledAt + currentGlobalSpacingMs;
       nextEndpointRequestAt.set(endpoint.key, scheduledAt + endpoint.spacingMs);
-      // Attribute the scheduled delay incrementally so overlapping constraints
-      // are not double-counted: global queue, then endpoint pacing, then cooldown.
-      for (const [prefix, duration] of [
-        ["globalQueue", globalQueueWaitMs],
-        ["endpointPacing", endpointPacingWaitMs],
-        ["cooldown", cooldownWaitMs]
-      ]) {
-        if (duration <= 0) continue;
-        const totalKey = `${prefix}WaitTotalMs`;
-        const maxKey = `${prefix}WaitMaxMs`;
-        const countKey = `${prefix}WaitCount`;
-        metrics[totalKey] += duration;
-        metrics[maxKey] = Math.max(metrics[maxKey], duration);
-        metrics[countKey] += 1;
-      }
       const wait = scheduledAt - now;
       if (wait > 0) {
         const waitStartedAt = Date.now();
-        await sleep(wait, signal);
-        const actualWaitMs = Math.max(0, Date.now() - waitStartedAt);
-        metrics.limiterWaitTotalMs += actualWaitMs;
-        metrics.limiterWaitMaxMs = Math.max(metrics.limiterWaitMaxMs, actualWaitMs);
-        metrics.limiterWaitCount += 1;
+        let actualWaitMs = 0;
+        try {
+          await sleep(wait, signal);
+        } finally {
+          actualWaitMs = Math.max(0, Date.now() - waitStartedAt);
+          metrics.limiterWaitTotalMs += actualWaitMs;
+          metrics.limiterWaitMaxMs = Math.max(metrics.limiterWaitMaxMs, actualWaitMs);
+          metrics.limiterWaitCount += 1;
+
+          // Attribute only elapsed time, in the same incremental order used
+          // to construct scheduledAt. A cancelled wait therefore records no
+          // more than the time actually spent waiting.
+          let remainingWaitMs = actualWaitMs;
+          for (const [prefix, plannedDuration] of [
+            ["globalQueue", globalQueueWaitMs],
+            ["endpointPacing", endpointPacingWaitMs],
+            ["cooldown", cooldownWaitMs]
+          ]) {
+            const duration = Math.min(remainingWaitMs, plannedDuration);
+            if (duration <= 0) continue;
+            const totalKey = `${prefix}WaitTotalMs`;
+            const maxKey = `${prefix}WaitMaxMs`;
+            const countKey = `${prefix}WaitCount`;
+            metrics[totalKey] += duration;
+            metrics[maxKey] = Math.max(metrics[maxKey], duration);
+            metrics[countKey] += 1;
+            remainingWaitMs -= duration;
+          }
+        }
       }
       if (signal?.aborted) throw new DOMException("Scan was stopped.", "AbortError");
       if (Date.now() >= cooldownUntil) return;
