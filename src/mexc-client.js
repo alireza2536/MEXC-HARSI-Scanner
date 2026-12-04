@@ -339,6 +339,7 @@ export function createMexcRequestLimiter() {
     stableWindows = 0;
   };
   waitForRequestSlot.isDirectRouteHealthy = (group) => routeHealthFor(group).directHealthy;
+  waitForRequestSlot.isDirectRouteProbeInFlight = (group) => routeHealthFor(group).probeInFlight;
   waitForRequestSlot.beginDirectRouteProbe = (group) => {
     const state = routeHealthFor(group);
     if (state.directHealthy || state.probeInFlight || Date.now() < state.nextProbeAt) return false;
