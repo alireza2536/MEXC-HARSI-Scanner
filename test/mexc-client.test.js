@@ -563,8 +563,14 @@ test("endpoint-specific request pacing enforces ticker and contract-detail limit
   config.requestSpacingMs = 100;
   const limiter = createMexcRequestLimiter();
   const originalNow = Date.now;
+  const originalSetTimeout = globalThis.setTimeout;
   let now = 1_900_000_000_000;
   Date.now = () => now;
+  // Advance the fake clock by the requested sleep duration without real delays.
+  globalThis.setTimeout = (callback, delay, ...args) => originalSetTimeout(() => {
+    now += Math.max(0, Number(delay) || 0);
+    callback(...args);
+  }, 0);
   try {
     await limiter(undefined, "/api/v1/contract/ticker");
     await limiter(undefined, "/api/v1/contract/ticker");
@@ -582,12 +588,12 @@ test("endpoint-specific request pacing enforces ticker and contract-detail limit
     await limiter(undefined, "/api/v1/contract/detail");
     const secondDetailPromise = limiter(undefined, "/api/v1/contract/detail");
     assert.equal(Date.now(), firstDetailAt);
-    // The second detail request is deliberately delayed by its endpoint policy.
-    setTimeout(() => { now += 5000; }, 0);
+    // The fake timer advances the clock by the endpoint's scheduled wait.
     await secondDetailPromise;
     assert.equal(now - firstDetailAt, 5000);
   } finally {
     Date.now = originalNow;
+    globalThis.setTimeout = originalSetTimeout;
     config.requestSpacingMs = originalSpacing;
   }
 });
