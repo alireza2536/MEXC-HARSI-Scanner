@@ -584,8 +584,8 @@ test("endpoint-specific request pacing enforces ticker and contract-detail limit
     );
     assert.equal(tickerMetrics.cooldownWaitTotalMs, 0);
     assert.equal(limiter.getMetrics().requestAttempts, 0);
-    const firstDetailAt = now;
     await limiter(undefined, "/api/v1/contract/detail");
+    const firstDetailAt = now;
     const secondDetailPromise = limiter(undefined, "/api/v1/contract/detail");
     // Verify the enforced endpoint interval after the request has settled.
     // Avoid asserting the fake clock synchronously while timer callbacks are queued.
