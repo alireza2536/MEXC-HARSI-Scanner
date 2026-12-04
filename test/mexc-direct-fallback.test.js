@@ -55,7 +55,7 @@ test("MEXC stays on proxy and retries a failed direct probe only after thirty se
     const client = new MexcClient({ requestLimiter });
     assert.equal(await client.getServerTimeMs(), 1_800_000_000_000);
     assert.equal(urls[0], config.mexcProxyBaseUrl);
-    await waitFor(() => !requestLimiter.beginDirectRouteProbe("server_time"));
+    await waitFor(() => !requestLimiter.isDirectRouteProbeInFlight("server_time"));
     assert.equal(requestLimiter.isDirectRouteHealthy("server_time"), false);
     const directAttemptsAfterFirstProbe = urls.filter((url) => url === config.mexcDirectBaseUrl).length;
 
@@ -80,7 +80,7 @@ test("MEXC does not mark direct healthy when its probe returns invalid JSON", as
   try {
     const client = new MexcClient({ requestLimiter });
     assert.equal(await client.getServerTimeMs(), 1_800_000_000_000);
-    await waitFor(() => !requestLimiter.beginDirectRouteProbe("server_time"));
+    await waitFor(() => !requestLimiter.isDirectRouteProbeInFlight("server_time"));
     assert.equal(requestLimiter.isDirectRouteHealthy("server_time"), false);
     assert.ok(urls.includes(config.mexcProxyBaseUrl));
     assert.ok(urls.includes(config.mexcDirectBaseUrl));
@@ -101,7 +101,7 @@ test("MEXC reports proxy failure while a failed direct probe remains independent
   try {
     const client = new MexcClient({ requestLimiter });
     await assert.rejects(client.getServerTimeMs(), /Network request failed/);
-    await waitFor(() => !requestLimiter.beginDirectRouteProbe("server_time"));
+    await waitFor(() => !requestLimiter.isDirectRouteProbeInFlight("server_time"));
     assert.equal(urls[0], config.mexcProxyBaseUrl);
     assert.ok(urls.includes(config.mexcDirectBaseUrl));
     assert.equal(requestLimiter.isDirectRouteHealthy("server_time"), false);
