@@ -265,6 +265,11 @@
         diagnosticLogs.push({ at: new Date().toISOString(), level, line });
         if (diagnosticLogs.length > maxDiagnosticLogs) diagnosticLogs.splice(0, diagnosticLogs.length - maxDiagnosticLogs);
       }
+      // Make the technical report available immediately for real console warnings/errors.
+      if (level === "warn" || level === "error") {
+        const toggle = document.getElementById("diagnosticsToggle");
+        if (toggle) toggle.hidden = false;
+      }
       originalConsole[level](...args);
     };
   }
@@ -274,8 +279,13 @@
   const diagnosticsToggle = document.getElementById("diagnosticsToggle");
   diagnosticsToggle.hidden = true;
   const renderLogs = () => {
-    const coinErrors = (Array.isArray(lastScanErrors) ? lastScanErrors : [])
-      .filter(item => item && item.symbol && item.symbol !== "برنامه" && item.category !== "insufficient_history");
+    const allErrors = Array.isArray(lastScanErrors) ? lastScanErrors : [];
+    const coinErrors = allErrors.filter(item =>
+      item && item.symbol && item.symbol !== "برنامه" && item.category !== "insufficient_history"
+    );
+    const generalErrors = allErrors.filter(item =>
+      item && (!item.symbol || item.symbol === "برنامه") && item.category !== "insufficient_history"
+    );
     const generalLogs = diagnosticLogs.filter(item => {
       // Per-symbol request/worker records belong only in the compact coin-error section.
       if (/"symbol"\s*:/.test(item.line)) return false;
@@ -285,8 +295,11 @@
     const generalLines = generalLogs.map(item =>
       "[" + item.at + "] [" + item.level.toUpperCase() + "] " + item.line
     );
-    // App-level failures (for example a top-level job or bridge error) are
-    // recorded once here, never repeated as if they belonged to a coin.
+    // General scan errors are listed once, separately from per-symbol failures.
+    for (const item of generalErrors) {
+      generalLines.push("[APP] [" + (item.category || "other") + "] " + (item.message || "خطای عمومی بدون توضیح"));
+    }
+    // Bridge/UI errors are also general and must not be attributed to a symbol.
     for (const item of (Array.isArray(localDisplayErrors) ? localDisplayErrors : [])) {
       if (!item || !item.message) continue;
       generalLines.push("[APP] [" + (item.category || "other") + "] " + item.message);
@@ -300,7 +313,9 @@
             .filter(Boolean).join(" | ")
         ).join("\n")
       : "";
-    output.value = coinErrors.length ? generalText + coinText : "خطای اختصاصی برای هیچ ارزی ثبت نشده است؛ گزارش فنی لازم نیست.";
+    output.value = coinErrors.length || generalErrors.length || localDisplayErrors.length
+      ? generalText + coinText
+      : "خطای اختصاصی یا عمومی برای نمایش ثبت نشده است؛ گزارش فنی لازم نیست.";
     output.scrollTop = output.scrollHeight;
   };
   document.getElementById("diagnosticsToggle").addEventListener("click", () => {
@@ -549,8 +564,11 @@ function renderScanErrors(errors,errorCounts){
   const total=Object.values(counts).reduce((sum,value)=>sum+(Number(value)||0),0);
   scanErrorDetails.hidden=total===0&&entries.length===0;
   const coinErrorCount=entries.filter(item=>item.symbol&&item.symbol!=="برنامه").length;
+  const generalErrorCount=entries.filter(item=>!item.symbol||item.symbol==="برنامه").length;
+  const consoleHasError=(Array.isArray(window.__harsiDiagnosticLogs)?window.__harsiDiagnosticLogs:[])
+    .some(item=>item&&(item.level==="warn"||item.level==="error"));
   const diagnosticsToggle=document.getElementById("diagnosticsToggle");
-  if(diagnosticsToggle) diagnosticsToggle.hidden=coinErrorCount===0;
+  if(diagnosticsToggle) diagnosticsToggle.hidden=coinErrorCount===0&&generalErrorCount===0&&localDisplayErrors.length===0&&!consoleHasError;
   if(scanErrorDetails.hidden)return;
   scanErrorSummary.textContent="خطاها: "+Number(total||entries.length).toLocaleString("en-US");
   scanErrorCategories.replaceChildren();
