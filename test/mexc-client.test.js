@@ -568,6 +568,13 @@ test("endpoint-specific request pacing enforces ticker and contract-detail limit
     await limiter(undefined, "/api/v1/contract/ticker");
     const tickerMetrics = limiter.getMetrics();
     assert.equal(tickerMetrics.currentGlobalSpacingMs >= 100, true);
+    assert.equal(tickerMetrics.globalQueueWaitTotalMs > 0, true);
+    assert.equal(tickerMetrics.endpointPacingWaitTotalMs > 0, true);
+    assert.equal(
+      tickerMetrics.globalQueueWaitTotalMs + tickerMetrics.endpointPacingWaitTotalMs,
+      200
+    );
+    assert.equal(tickerMetrics.cooldownWaitTotalMs, 0);
     assert.equal(limiter.getMetrics().requestAttempts, 0);
     const firstDetailAt = now;
     await limiter(undefined, "/api/v1/contract/detail");
@@ -577,6 +584,25 @@ test("endpoint-specific request pacing enforces ticker and contract-detail limit
     setTimeout(() => { now += 5000; }, 0);
     await secondDetailPromise;
     assert.equal(now - firstDetailAt, 5000);
+  } finally {
+    Date.now = originalNow;
+  }
+});
+
+test("MEXC limiter attributes cooldown delay separately from queue and endpoint pacing", async () => {
+  const { createMexcRequestLimiter } = await import("../src/mexc-client.js");
+  const limiter = createMexcRequestLimiter();
+  const originalNow = Date.now;
+  let now = 1_900_000_000_000;
+  Date.now = () => now;
+  try {
+    limiter.deferFor(300);
+    setTimeout(() => { now += 300; }, 0);
+    await limiter(undefined, "/api/v1/contract/ping");
+    const metrics = limiter.getMetrics();
+    assert.equal(metrics.cooldownWaitTotalMs, 300);
+    assert.equal(metrics.globalQueueWaitTotalMs, 0);
+    assert.equal(metrics.endpointPacingWaitTotalMs, 0);
   } finally {
     Date.now = originalNow;
   }
