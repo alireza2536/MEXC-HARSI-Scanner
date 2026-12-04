@@ -139,6 +139,22 @@ function parseCandlePayload(data, symbol, intervalSeconds) {
   });
 }
 
+function getMexcRouteGroup(requestPath) {
+  const path = String(requestPath || "");
+  if (path.includes("/contract/detail") || path.includes("/contract/ticker")) return "contracts";
+  if (path.includes("/contract/ping")) return "server_time";
+  if (path.includes("/contract/kline/")) return "candles";
+  return "other";
+}
+
+function isDirectConnectivityFailure(error, timeoutSignal, requestStage, httpStatus) {
+  if (timeoutSignal?.aborted || (Number(httpStatus) >= 500 && Number(httpStatus) <= 599)) return true;
+  return requestStage === "fetch" && (
+    error instanceof TypeError
+    || /failed to fetch|network request failed|load failed|timed out|timeout/i.test(String(error?.message || ""))
+  );
+}
+
 export function createMexcRequestLimiter() {
   let nextRequestAt = 0;
   let cooldownUntil = 0;
@@ -149,6 +165,17 @@ export function createMexcRequestLimiter() {
   let windowRateLimits = 0;
   let windowResponseTimeTotalMs = 0;
   const nextEndpointRequestAt = new Map();
+  const directRouteHealth = new Map();
+  const routeHealthFor = (group) => {
+    if (!directRouteHealth.has(group)) {
+      directRouteHealth.set(group, {
+        directHealthy: false,
+        nextProbeAt: 0,
+        probeInFlight: false
+      });
+    }
+    return directRouteHealth.get(group);
+  };
   const metrics = {
     requestAttempts: 0,
     successfulRequests: 0,
@@ -311,6 +338,30 @@ export function createMexcRequestLimiter() {
     windowResponseTimeTotalMs = 0;
     stableWindows = 0;
   };
+  waitForRequestSlot.isDirectRouteHealthy = (group) => routeHealthFor(group).directHealthy;
+  waitForRequestSlot.beginDirectRouteProbe = (group) => {
+    const state = routeHealthFor(group);
+    if (state.directHealthy || state.probeInFlight || Date.now() < state.nextProbeAt) return false;
+    state.probeInFlight = true;
+    return true;
+  };
+  waitForRequestSlot.finishDirectRouteProbe = (group, healthy) => {
+    const state = routeHealthFor(group);
+    state.probeInFlight = false;
+    state.directHealthy = Boolean(healthy);
+    state.nextProbeAt = healthy ? 0 : Date.now() + 30_000;
+  };
+  waitForRequestSlot.markDirectRouteHealthy = (group) => {
+    const state = routeHealthFor(group);
+    state.directHealthy = true;
+    state.nextProbeAt = 0;
+  };
+  waitForRequestSlot.markDirectRouteUnhealthy = (group) => {
+    const state = routeHealthFor(group);
+    state.directHealthy = false;
+    state.probeInFlight = false;
+    state.nextProbeAt = Date.now() + 30_000;
+  };
   return waitForRequestSlot;
 }
 // One limiter for all clients in this WebView lifetime. Individual scans may
@@ -339,9 +390,71 @@ export class MexcClient {
     maxAttempts = 4,
     validateData,
     transformData,
-    useProxyFallback = true
+    routeMode = "auto",
+    routeProbe = false,
+    fallbackToProxy = true
   } = {}) {
-    const baseUrl = useProxyFallback ? config.mexcDirectBaseUrl : config.mexcProxyBaseUrl;
+    const routeGroup = getMexcRouteGroup(path);
+    if (routeMode === "auto") {
+      const directHealthy = this.waitForRequestSlot.isDirectRouteHealthy?.(routeGroup) === true;
+      if (directHealthy && config.mexcDirectBaseUrl !== config.mexcProxyBaseUrl) {
+        return this.#get(path, params, {
+          timeoutMs: requestedTimeoutMs,
+          maxAttempts,
+          validateData,
+          transformData,
+          routeMode: "direct",
+          fallbackToProxy: true
+        });
+      }
+
+      // Reserve the ordinary proxy request first so a health probe cannot
+      // delay the scan's primary request in the shared pacing queue.
+      const proxyRequest = this.#get(path, params, {
+        timeoutMs: requestedTimeoutMs,
+        maxAttempts,
+        validateData,
+        transformData,
+        routeMode: "proxy"
+      });
+      if (config.mexcDirectBaseUrl !== config.mexcProxyBaseUrl
+          && this.waitForRequestSlot.beginDirectRouteProbe?.(routeGroup)) {
+        const probeStartedAt = Date.now();
+        void this.#get(path, params, {
+          timeoutMs: 1000,
+          maxAttempts: 1,
+          validateData,
+          transformData,
+          routeMode: "direct",
+          routeProbe: true,
+          fallbackToProxy: false
+        }).then(() => {
+          this.waitForRequestSlot.finishDirectRouteProbe?.(routeGroup, true);
+          console.info(JSON.stringify({
+            event: "mexc_route_health_probe",
+            group: routeGroup,
+            route: "direct",
+            outcome: "success",
+            timeoutMs: 1000,
+            elapsedMs: Date.now() - probeStartedAt
+          }));
+        }).catch((error) => {
+          this.waitForRequestSlot.finishDirectRouteProbe?.(routeGroup, false);
+          console.info(JSON.stringify({
+            event: "mexc_route_health_probe",
+            group: routeGroup,
+            route: "direct",
+            outcome: this.signal?.aborted ? "cancelled" : "failed",
+            timeoutMs: 1000,
+            elapsedMs: Date.now() - probeStartedAt,
+            error: error?.message || String(error)
+          }));
+        });
+      }
+      return proxyRequest;
+    }
+
+    const baseUrl = routeMode === "direct" ? config.mexcDirectBaseUrl : config.mexcProxyBaseUrl;
     const url = new URL(`${baseUrl}${path}`);
     for (const [key, value] of Object.entries(params)) {
       if (value !== undefined && value !== null) url.searchParams.set(key, String(value));
@@ -359,7 +472,7 @@ export class MexcClient {
         : timeoutSignal;
       let requestStage = "fetch";
       const attemptStartedAt = Date.now();
-      const requestRoute = useProxyFallback ? "direct" : "proxy";
+      const requestRoute = routeMode;
       let httpStatus = null;
       let fetchElapsedMs = 0;
       let jsonElapsedMs = 0;
@@ -368,7 +481,7 @@ export class MexcClient {
       const isServerTimePing = path.includes("/api/v1/contract/ping");
       let responseTimeRecorded = false;
       let failureRecorded = false;
-      this.waitForRequestSlot.recordAttempt?.();
+      if (!routeProbe) this.waitForRequestSlot.recordAttempt?.();
       try {
         const response = await fetch(url, {
           headers: { accept: "application/json" },
@@ -376,8 +489,10 @@ export class MexcClient {
         });
         const requestElapsedMs = Date.now() - attemptStartedAt;
         fetchElapsedMs = requestElapsedMs;
-        this.waitForRequestSlot.recordResponseTime?.(requestElapsedMs);
-        responseTimeRecorded = true;
+        if (!routeProbe) {
+          this.waitForRequestSlot.recordResponseTime?.(requestElapsedMs);
+          responseTimeRecorded = true;
+        }
         if (isServerTimePing) {
           console.info(JSON.stringify({
             event: "mexc_server_time_attempt",
@@ -391,9 +506,11 @@ export class MexcClient {
         httpStatus = response.status;
         if (!response.ok) {
           attemptOutcome = `http_error_${response.status}`;
-          this.waitForRequestSlot.recordFailure?.();
-          failureRecorded = true;
-          if (response.status === 429) this.waitForRequestSlot.recordRateLimit?.();
+          if (!routeProbe) {
+            this.waitForRequestSlot.recordFailure?.();
+            failureRecorded = true;
+            if (response.status === 429) this.waitForRequestSlot.recordRateLimit?.();
+          }
           if (![429, 500, 502, 503, 504].includes(response.status) || attempt === maxAttempts - 1) {
             throw new Error(`MEXC HTTP ${response.status} for ${path}`);
           }
@@ -411,7 +528,7 @@ export class MexcClient {
             const retryAfterMs = Number.isFinite(parsedRetryAfterMs)
               ? Math.max(0, parsedRetryAfterMs)
               : 0;
-            this.waitForRequestSlot.deferFor?.(Math.max(config.rateLimitCooldownMs, retryAfterMs));
+            if (!routeProbe) this.waitForRequestSlot.deferFor?.(Math.max(config.rateLimitCooldownMs, retryAfterMs));
           } else {
             await sleep(500 * (2 ** attempt), this.signal);
           }
@@ -437,11 +554,13 @@ export class MexcClient {
             // every client and allow one cautious retry; repeated IP blocks
             // are surfaced instead of generating a long retry storm.
             this.waitForRequestSlot.recordRateLimit?.();
-            this.waitForRequestSlot.deferFor?.(config.rateLimitCooldownMs);
+            if (!routeProbe) this.waitForRequestSlot.deferFor?.(config.rateLimitCooldownMs);
             const ipScopedLimit = /scope\s*:\s*IP/i.test(apiMessage);
             if (attempt < maxAttempts - 1 && !(ipScopedLimit && attempt >= 1)) {
-              this.waitForRequestSlot.recordFailure?.();
-              failureRecorded = true;
+              if (!routeProbe) {
+                this.waitForRequestSlot.recordFailure?.();
+                failureRecorded = true;
+              }
               attemptOutcome = "api_rate_limit_retry";
               attemptError = apiMessage;
               continue;
@@ -453,7 +572,10 @@ export class MexcClient {
         requestStage = "response_validation";
         if (validateData) validateData(data);
         const result = transformData ? transformData(data) : data;
-        this.waitForRequestSlot.recordSuccess?.();
+        if (!routeProbe) this.waitForRequestSlot.recordSuccess?.();
+        if (routeMode === "direct" && !routeProbe) {
+          this.waitForRequestSlot.markDirectRouteHealthy?.(routeGroup);
+        }
         attemptOutcome = "success";
         return result;
       } catch (error) {
@@ -471,10 +593,12 @@ export class MexcClient {
             error: error?.message || String(error)
           }));
         }
-        if (!responseTimeRecorded) {
-          this.waitForRequestSlot.recordResponseTime?.(Date.now() - attemptStartedAt);
+        if (!routeProbe) {
+          if (!responseTimeRecorded) {
+            this.waitForRequestSlot.recordResponseTime?.(Date.now() - attemptStartedAt);
+          }
+          if (!failureRecorded) this.waitForRequestSlot.recordFailure?.();
         }
-        if (!failureRecorded) this.waitForRequestSlot.recordFailure?.();
         if (requestStage === "response_json" && /Invalid JSON response/.test(String(error?.message || ""))) {
           // A malformed response is a failed attempt, but not a MEXC rate-limit event.
         }
@@ -486,16 +610,22 @@ export class MexcClient {
         if (isServerTimePing && timeoutSignal.aborted && attempt < maxAttempts - 1) {
           continue;
         }
-        // Direct MEXC is always primary. Any exhausted/invalid direct response
-        // is retried through the proxy; proxy failures never recurse back.
-        if (useProxyFallback && config.mexcDirectBaseUrl !== config.mexcProxyBaseUrl) {
+        // A failed direct route is demoted only for transport/server failures.
+        // API validation errors and rate limits do not prove that the route is offline.
+        if (routeMode === "direct" && isDirectConnectivityFailure(error, timeoutSignal, requestStage, httpStatus)) {
+          this.waitForRequestSlot.markDirectRouteUnhealthy?.(routeGroup);
+        }
+        // Direct is used only after a successful health probe. If it later fails,
+        // fall back to the proxy; proxy failures never recurse to direct.
+        if (routeMode === "direct" && fallbackToProxy
+            && config.mexcDirectBaseUrl !== config.mexcProxyBaseUrl) {
           try {
             return await this.#get(path, params, {
               timeoutMs: requestedTimeoutMs,
               maxAttempts,
               validateData,
               transformData,
-              useProxyFallback: false
+              routeMode: "proxy"
             });
           } catch (proxyError) {
             if (this.signal?.aborted || proxyError?.name === "AbortError") {
@@ -550,7 +680,8 @@ export class MexcClient {
           jsonElapsedMs,
           totalElapsedMs: Math.max(0, Date.now() - attemptTotalStartedAt),
           timeoutMs,
-          error: attemptError
+          error: attemptError,
+          routeProbe
         }));
       }
     }
@@ -560,10 +691,16 @@ export class MexcClient {
   async getServerTimeMs() {
     // Refresh timestamps must be aligned to the exchange clock. If the server
     // clock cannot be read, fail the scan rather than silently using device time.
-    const data = await this.#get("/api/v1/contract/ping", {}, { timeoutMs: 1000, maxAttempts: 2 });
-    const value = Number(data);
-    if (!Number.isFinite(value) || value <= 0) throw new Error("Invalid MEXC server time response.");
-    return value;
+    const data = await this.#get("/api/v1/contract/ping", {}, {
+      timeoutMs: 1000,
+      maxAttempts: 2,
+      validateData: (value) => {
+        if (!Number.isFinite(Number(value)) || Number(value) <= 0) {
+          throw new Error("Invalid MEXC server time response.");
+        }
+      }
+    });
+    return Number(data);
   }
 
   async getEligibleUsdtContracts(maxPrice) {
