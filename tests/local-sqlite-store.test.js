@@ -224,12 +224,12 @@ test("final cleanup and refresh metadata commit the scan transaction exactly onc
     "refreshStateWriteMs",
     "sqliteCommitMs",
     "totalFinalizationMs",
-    "totalTransactionMs"
+    "scanTransactionOpenMs"
   ]) {
     assert.equal(typeof result.timingMetrics[key], "number", key);
     assert.ok(result.timingMetrics[key] >= 0, key);
   }
-  assert.ok(result.timingMetrics.totalTransactionMs >= result.timingMetrics.sqliteCommitMs);
+  assert.ok(result.timingMetrics.scanTransactionOpenMs >= result.timingMetrics.sqliteCommitMs);
 });
 
 test("Min60 batch persists rolling 4h rows in the same open transaction", async () => {
