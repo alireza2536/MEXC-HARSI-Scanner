@@ -296,6 +296,7 @@ export async function getLocalHistoricalCandles(store, mexc, symbol, currentOpen
   else addScanCount(timingMetrics, "historyPartialCacheSymbols");
   const downloaded = [];
   let historyRequestMade = false;
+  let symbolHistoryRequestCount = 0;
 
   // MEXC allows up to 2000 candles per kline request. Keep every
   // chunk aligned to candle opens so adjacent chunks neither overlap nor gap.
@@ -326,7 +327,17 @@ export async function getLocalHistoricalCandles(store, mexc, symbol, currentOpen
           const retryEndSeconds = Math.floor((missingRange.endOpenTime + intervalMs - 1000) / 1000);
           try {
             historyRequestMade = true;
+            symbolHistoryRequestCount += 1;
             addScanCount(timingMetrics, "historyMexcRequests");
+            if (symbolHistoryRequestCount === 1) {
+              addScanCount(timingMetrics, "historySymbolsWithMexcRequest");
+            }
+            if (timingMetrics) {
+              timingMetrics.historyMaxRequestsPerSymbol = Math.max(
+                timingMetrics.historyMaxRequestsPerSymbol || 0,
+                symbolHistoryRequestCount
+              );
+            }
             const requestStartedAt = scanTimer();
             let response;
             try {
