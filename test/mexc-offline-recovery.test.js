@@ -94,6 +94,61 @@ test("startup server-clock request waits for connectivity to return, then retrie
 });
 
 
+test("native Android validated connectivity controls recovery without treating MEXC HTTP 429 as offline", async () => {
+  const originalFetch = globalThis.fetch;
+  const originalDirectBaseUrl = config.mexcDirectBaseUrl;
+  const originalProxyBaseUrl = config.mexcProxyBaseUrl;
+  const testBaseUrl = "https://android-network-state-test.mexc.invalid";
+  const states = [false, false, true];
+  const networkEvents = [];
+  let fetchCount = 0;
+  config.mexcDirectBaseUrl = testBaseUrl;
+  config.mexcProxyBaseUrl = testBaseUrl;
+  globalThis.fetch = async (url) => {
+    fetchCount += 1;
+    if (String(url).includes("/api/v1/contract/ping")) {
+      return new Response("rate limited", { status: 429 });
+    }
+    return new Response(JSON.stringify({ success: true, data: 1_800_000_000_000 }), {
+      status: 200,
+      headers: { "content-type": "application/json" }
+    });
+  };
+  try {
+    const client = new MexcClient({
+      requestLimiter: async () => {},
+      networkRecoveryTimeoutMs: 1000,
+      networkProbeIntervalMs: 10,
+      getDeviceNetworkStatus: async () => ({ connected: states[0], validated: states.shift() }),
+      onNetworkStatus: (status) => networkEvents.push(status)
+    });
+    // First request fails at transport level, then native reports offline twice
+    // and finally validated internet. The endpoint's 429 is not an offline state.
+    let first = true;
+    globalThis.fetch = async (url) => {
+      fetchCount += 1;
+      if (first) {
+        first = false;
+        throw new TypeError("Failed to fetch");
+      }
+      if (String(url).includes("/api/v1/contract/ping")) {
+        return new Response("rate limited", { status: 429 });
+      }
+      return new Response(JSON.stringify({ success: true, data: 1_800_000_000_000 }), {
+        status: 200,
+        headers: { "content-type": "application/json" }
+      });
+    };
+    assert.equal(await client.getServerTimeMs(), 1_800_000_000_000);
+    assert.deepEqual(networkEvents, ["offline", "online"]);
+    assert.ok(fetchCount >= 2);
+  } finally {
+    globalThis.fetch = originalFetch;
+    config.mexcDirectBaseUrl = originalDirectBaseUrl;
+    config.mexcProxyBaseUrl = originalProxyBaseUrl;
+  }
+});
+
 test("offline loss during a multi-contract scan stops workers, rolls back completed batches, and recovers online", async () => {
   const serverNowMs = Date.parse("2026-01-01T12:07:00.000Z");
   const currentOpenSeconds = Math.floor(serverNowMs / 1000 / 900) * 900;
@@ -159,10 +214,15 @@ test("offline loss during a multi-contract scan stops workers, rolls back comple
     symbol: `WARM${String(index).padStart(2, "0")}_USDT`,
     lastPrice: 1
   }));
-  const offlineContract = { symbol: "OFFLINE_USDT", lastPrice: 1 };
-  const offlineContracts = [...warmContracts, offlineContract];
+  const offlineContracts = [...warmContracts, ...Array.from({ length: 4 }, (_, index) => ({
+    symbol: `OFFLINE${index}_USDT`, lastPrice: 1
+  }))];
   const offlineController = new AbortController();
   let offlineCandleRequests = 0;
+  let activeOfflineRequests = 0;
+  let maxActiveOfflineRequests = 0;
+  let releaseOfflineRequests;
+  const offlineRequestBarrier = new Promise((resolve) => { releaseOfflineRequests = resolve; });
 
   await store.beginScanTransaction(offlineController.signal);
   const offlineScan = runLocalHarsiScan({
@@ -171,6 +231,11 @@ test("offline loss during a multi-contract scan stops workers, rolls back comple
       async getEligibleUsdtContracts() { return offlineContracts; },
       async getCandles() {
         offlineCandleRequests += 1;
+        activeOfflineRequests += 1;
+        maxActiveOfflineRequests = Math.max(maxActiveOfflineRequests, activeOfflineRequests);
+        if (offlineCandleRequests === 4) releaseOfflineRequests();
+        await offlineRequestBarrier;
+        activeOfflineRequests -= 1;
         const error = new Error("Network request failed: device is offline");
         error.name = "MexcNetworkError";
         throw error;
@@ -182,9 +247,9 @@ test("offline loss during a multi-contract scan stops workers, rolls back comple
     eligibleContracts: offlineContracts,
     signal: offlineController.signal,
     timeframe: "Min15",
-    workerCount: 1,
-    minWorkerCount: 1,
-    maxWorkerCount: 1,
+    workerCount: 4,
+    minWorkerCount: 4,
+    maxWorkerCount: 4,
     onFatalError: () => offlineController.abort()
   });
 
@@ -194,7 +259,8 @@ test("offline loss during a multi-contract scan stops workers, rolls back comple
       && /Network request failed/.test(error.message)
   );
   assert.equal(offlineController.signal.aborted, true, "fatal connectivity loss must abort the shared scan signal");
-  assert.equal(offlineCandleRequests, 1, "the offline request must fail once without retrying as a symbol error");
+  assert.equal(offlineCandleRequests, 4, "all four active workers must reach the offline request barrier");
+  assert.equal(maxActiveOfflineRequests, 4, "the test must prove four requests were in flight concurrently");
   assert.ok(
     pendingWrites.some((operation) => operation.statement.includes("INSERT INTO mexc_futures_ohlcv_15m")),
     "completed 50-contract batch writes must exist before the offline failure"
