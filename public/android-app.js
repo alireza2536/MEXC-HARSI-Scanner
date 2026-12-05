@@ -318,6 +318,9 @@ async function startAndroidLocalAppOnce({ onStatus } = {}) {
           workerController: adaptiveWorkerController,
           getRequestMetrics: () => requestLimiter.getMetrics?.() || null,
           dailyVwapCache,
+          onFatalError: () => {
+            if (!controller.signal.aborted) controller.abort();
+          },
           onProgress: (progress) => {
             if (controller?.signal.aborted) return;
             progressByTimeframe.set(timeframe, progress);
