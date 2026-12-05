@@ -370,7 +370,6 @@
       generalLines.push((item.category ? "[" + item.category + "] " : "") +
         String(item.message).replace(/\s+/g, " ").slice(0, 220));
     }
-    const seenGeneral = new Set();
     for (const item of diagnosticLogs) {
       if (!item || (item.level !== "warn" && item.level !== "error") || /"symbol"\s*:/.test(item.line)) continue;
       const data = parseDiagnostic(item);
@@ -379,12 +378,12 @@
         .replace(/\s+/g, " ").trim().slice(0, 220);
       if (message) generalLines.push((item.level === "error" ? "[خطا] " : "[هشدار] ") + message);
     }
+    const seenGeneral = new Map();
     for (const line of generalLines) {
       const key = line.toUpperCase();
-      if (seenGeneral.has(key)) continue;
-      seenGeneral.add(key);
+      if (!seenGeneral.has(key)) seenGeneral.set(key, line);
     }
-    const compactGeneral = [...seenGeneral];
+    const compactGeneral = [...seenGeneral.values()];
     if (compactGeneral.length) lines.push("", "خطاها و هشدارهای عمومی:", ...compactGeneral);
     if (!uniqueCoinErrors.size && !compactGeneral.length) lines.push("", "خطای ثبت‌شده‌ای وجود ندارد.");
     output.value = lines.join("\n");
