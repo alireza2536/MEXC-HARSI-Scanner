@@ -409,9 +409,49 @@ export function clearMexcContractDetailsCache() {
 }
 
 export class MexcClient {
-  constructor({ signal, requestLimiter } = {}) {
+  constructor({ signal, requestLimiter, onNetworkStatus, networkRecoveryTimeoutMs = 60_000, networkProbeIntervalMs = 3_000 } = {}) {
     this.signal = signal;
     this.waitForRequestSlot = requestLimiter || createMexcRequestLimiter();
+    this.onNetworkStatus = onNetworkStatus;
+    this.networkRecoveryTimeoutMs = Math.max(0, Number(networkRecoveryTimeoutMs) || 60_000);
+    this.networkProbeIntervalMs = Math.max(250, Number(networkProbeIntervalMs) || 3_000);
+    this.networkRecoveryPromise = null;
+  }
+
+  async #waitForNetworkRecovery() {
+    if (this.networkRecoveryPromise) return this.networkRecoveryPromise;
+    this.networkRecoveryPromise = (async () => {
+      const deadline = Date.now() + this.networkRecoveryTimeoutMs;
+      this.onNetworkStatus?.("offline");
+      while (!this.signal?.aborted && Date.now() < deadline) {
+        try {
+          const serverTime = await this.#get("/api/v1/contract/ping", {}, {
+            timeoutMs: 2000,
+            maxAttempts: 1,
+            routeMode: "proxy",
+            fallbackToProxy: false,
+            fallbackToDirect: true,
+            skipConnectivityRecovery: true
+          });
+          if (Number.isFinite(Number(serverTime)) && Number(serverTime) > 0) {
+            this.onNetworkStatus?.("online");
+            return true;
+          }
+        } catch (error) {
+          if (this.signal?.aborted || error?.name === "AbortError") {
+            throw new DOMException("Scan was stopped.", "AbortError");
+          }
+        }
+        const remaining = deadline - Date.now();
+        if (remaining > 0) await sleep(Math.min(this.networkProbeIntervalMs, remaining), this.signal);
+      }
+      if (this.signal?.aborted) throw new DOMException("Scan was stopped.", "AbortError");
+      this.onNetworkStatus?.("timeout");
+      return false;
+    })().finally(() => {
+      this.networkRecoveryPromise = null;
+    });
+    return this.networkRecoveryPromise;
   }
 
   async #waitForRequestSlot(path, routeProbe = false) {
@@ -430,7 +470,8 @@ export class MexcClient {
     routeMode = "auto",
     routeProbe = false,
     fallbackToProxy = true,
-    fallbackToDirect = false
+    fallbackToDirect = false,
+    skipConnectivityRecovery = false
   } = {}) {
     const routeGroup = getMexcRouteGroup(path);
     if (routeMode === "auto") {
@@ -499,7 +540,32 @@ export class MexcClient {
           }));
         });
       }
-      return proxyRequest;
+      if (skipConnectivityRecovery) return proxyRequest;
+      return proxyRequest.catch(async (error) => {
+        const hasNetworkCause = (candidate, seen = new Set()) => {
+          if (!candidate || seen.has(candidate)) return false;
+          seen.add(candidate);
+          if (candidate.name === "MexcNetworkError") return true;
+          if (/failed to fetch|network request failed|load failed/i.test(String(candidate.message || ""))) return true;
+          return hasNetworkCause(candidate.cause, seen);
+        };
+        if (!hasNetworkCause(error)) throw error;
+        const recovered = await this.#waitForNetworkRecovery();
+        if (!recovered) {
+          const offlineError = new Error("اینترنت دستگاه قطع است و پس از ۶۰ ثانیه وصل نشد؛ اسکن لغو شد.");
+          offlineError.name = "MexcNetworkError";
+          offlineError.cause = error;
+          throw offlineError;
+        }
+        return this.#get(path, params, {
+          timeoutMs: originalRequestedTimeoutMs,
+          maxAttempts: originalMaxAttempts,
+          validateData,
+          transformData,
+          routeMode: "auto",
+          skipConnectivityRecovery: true
+        });
+      });
     }
 
     // Preserve the caller's retry policy for route fallback. Direct uses a
