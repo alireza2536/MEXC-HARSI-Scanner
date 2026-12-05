@@ -382,6 +382,25 @@ export async function getLocalHistoricalCandles(store, mexc, symbol, currentOpen
   }
 
   const merged = mergeCandleHistory(cached, downloaded, HISTORY_CANDLES);
+  const remainingMissingRanges = getMissingCandleRanges(
+    merged, expectedStartOpen, HISTORY_CANDLES, intervalMs
+  );
+  const remainingMissingCandleCount = remainingMissingRanges.reduce((sum, range) =>
+    sum + Math.floor((range.endOpenTime - range.startOpenTime) / intervalMs) + 1, 0);
+  const cachedOpenTimes = new Set(cached.map((candle) => candle.open_time));
+  const newCandles = merged.filter((candle) => !cachedOpenTimes.has(candle.open_time));
+  if (timingMetrics) {
+    timingMetrics.historyUniqueDownloadedCandles =
+      (timingMetrics.historyUniqueDownloadedCandles || 0) + newCandles.length;
+    timingMetrics.historyRemainingMissingCandles =
+      (timingMetrics.historyRemainingMissingCandles || 0) + remainingMissingCandleCount;
+    timingMetrics.historyRemainingMissingRanges =
+      (timingMetrics.historyRemainingMissingRanges || 0) + remainingMissingRanges.length;
+    if (remainingMissingCandleCount > 0) {
+      timingMetrics.historySymbolsWithRemainingMissingCandles =
+        (timingMetrics.historySymbolsWithRemainingMissingCandles || 0) + 1;
+    }
+  }
   // A full 2323-candle warmup is used to closely match TradingView; HARSI RSI(210) requires
   // 211 consecutive closed candles (210 price changes). Use the latest uninterrupted run.
   const consecutiveHistory = getConsecutiveCandleTail(merged, expectedLastOpen, intervalMs);
@@ -399,8 +418,6 @@ export async function getLocalHistoricalCandles(store, mexc, symbol, currentOpen
     );
   }
 
-  const cachedOpenTimes = new Set(cached.map((candle) => candle.open_time));
-  const newCandles = merged.filter((candle) => !cachedOpenTimes.has(candle.open_time));
   if (signal?.aborted) throw new DOMException("Scan was stopped.", "AbortError");
 
   // Newly downloaded history is returned with its symbol's pending batch and
@@ -427,7 +444,13 @@ export async function runLocalHarsiScan({ mexc, store, maxPrice, nowMs, eligible
   const candleSeconds = TIMEFRAME_SECONDS[timeframe];
   if (!candleSeconds) throw new TypeError(`Unsupported timeframe: ${timeframe}`);
 
-  const timingMetrics = { startedAt: scanTimer() };
+  const timingMetrics = {
+    startedAt: scanTimer(),
+    historyUniqueDownloadedCandles: 0,
+    historyRemainingMissingCandles: 0,
+    historyRemainingMissingRanges: 0,
+    historySymbolsWithRemainingMissingCandles: 0
+  };
   const throwIfAborted = () => {
     if (signal?.aborted) throw new DOMException("Scan was stopped.", "AbortError");
   };
