@@ -606,8 +606,8 @@ function toggleTimeframe(value){
   // The dedicated "لغو بروزرسانی" button is the only cancellation control.
   if(scanActive) return;
   const removing=selectedTimeframes.has(value);
-  // A MEXC ping timeout must not prevent the user from selecting a timeframe.
-  // Freshness can only be checked when the exchange clock is available.
+  // Wait for the MEXC server clock before allowing timeframe selection.
+  if(!removing&&getCurrentServerTimeMs()===null) return;
   if(!removing&&isTimeframeUpToDate(value)){
     showUpToDate(value);
     return;
@@ -624,7 +624,7 @@ function updateTimeframeButtons(){
     const active=selectedTimeframes.has(value);
     element.classList.toggle("active",active);
     element.setAttribute("aria-pressed",String(active));
-    element.disabled=scanActive;
+    element.disabled=scanActive||getCurrentServerTimeMs()===null;
   }
  }
 function updateFilterTimeframeButtons(){
