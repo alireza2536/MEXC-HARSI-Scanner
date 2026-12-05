@@ -5,6 +5,9 @@ import android.content.Intent;
 import android.content.IntentFilter;
 import android.content.ContentValues;
 import android.net.Uri;
+import android.net.ConnectivityManager;
+import android.net.Network;
+import android.net.NetworkCapabilities;
 import android.os.Environment;
 import android.provider.MediaStore;
 import java.io.OutputStream;
@@ -30,6 +33,26 @@ public class BackgroundScanPlugin extends Plugin {
     // true until ACTION_STOPPED is actually received from onDestroy().
     private volatile boolean startPending = false;
     private volatile boolean serviceStarted = false;
+    @PluginMethod
+    public void getNetworkStatus(PluginCall call) {
+        try {
+            ConnectivityManager manager = (ConnectivityManager) getContext().getSystemService(android.content.Context.CONNECTIVITY_SERVICE);
+            Network activeNetwork = manager == null ? null : manager.getActiveNetwork();
+            NetworkCapabilities capabilities = activeNetwork == null || manager == null
+                ? null : manager.getNetworkCapabilities(activeNetwork);
+            boolean connected = capabilities != null
+                && capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET);
+            boolean validated = connected
+                && capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED);
+            call.resolve(new com.getcapacitor.JSObject()
+                .put("connected", connected)
+                .put("validated", validated)
+                .put("hasInternet", validated));
+        } catch (Exception error) {
+            call.reject("خواندن وضعیت اتصال اینترنت اندروید ناموفق بود: " + error.getMessage(), error);
+        }
+    }
+
     @PluginMethod
     public void requestNotificationPermission(PluginCall call) {
         if (Build.VERSION.SDK_INT < 33 || getPermissionState("notifications") == PermissionState.GRANTED) {

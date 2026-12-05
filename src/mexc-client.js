@@ -409,9 +409,101 @@ export function clearMexcContractDetailsCache() {
 }
 
 export class MexcClient {
-  constructor({ signal, requestLimiter } = {}) {
+  constructor({ signal, requestLimiter, onNetworkStatus, getDeviceNetworkStatus, networkRecoveryEnabled = true, networkRecoveryTimeoutMs = 30_000, networkProbeIntervalMs = 3_000 } = {}) {
     this.signal = signal;
     this.waitForRequestSlot = requestLimiter || createMexcRequestLimiter();
+    this.onNetworkStatus = onNetworkStatus;
+    this.getDeviceNetworkStatus = typeof getDeviceNetworkStatus === "function" ? getDeviceNetworkStatus : null;
+    this.networkRecoveryEnabled = networkRecoveryEnabled !== false;
+    this.networkRecoveryTimeoutMs = Math.max(0, Number(networkRecoveryTimeoutMs ?? 30_000));
+    this.networkProbeIntervalMs = Math.max(250, Number(networkProbeIntervalMs ?? 3_000));
+    this.networkRecoveryPromise = null;
+    this.networkPauseController = new AbortController();
+  }
+
+  async #waitForNetworkRecovery(failedRequestError = null) {
+    if (this.networkRecoveryPromise) return this.networkRecoveryPromise;
+    const pauseController = this.networkPauseController;
+    // Abort every in-flight request immediately. Each request captured this
+    // shared signal when it started, so all active workers pause together.
+    if (!pauseController.signal.aborted) pauseController.abort();
+    this.networkRecoveryPromise = (async () => {
+      const deadline = Date.now() + this.networkRecoveryTimeoutMs;
+      let lastStatus = null;
+      const failureText = String(failedRequestError?.message || failedRequestError?.cause?.message || "");
+      const likelySlowConnection = /timed out|timeout|time out/i.test(failureText)
+        || failedRequestError?.name === "TimeoutError";
+      const publishNetworkStatus = (status) => {
+        if (status !== lastStatus) {
+          lastStatus = status;
+          this.onNetworkStatus?.(status);
+        }
+      };
+      publishNetworkStatus("offline");
+      while (!this.signal?.aborted && Date.now() < deadline) {
+        // Android's validated active-network capability is authoritative for
+        // device connectivity. A connected-but-unvalidated network is weak or
+        // has no usable internet; HTTP 429/5xx alone are never device-offline.
+        if (this.getDeviceNetworkStatus) {
+          try {
+            const deviceStatus = await this.getDeviceNetworkStatus();
+            if (deviceStatus && deviceStatus.validated === true && !likelySlowConnection) {
+              publishNetworkStatus("online");
+              return true;
+            }
+            if (deviceStatus && deviceStatus.validated === false) {
+              publishNetworkStatus(deviceStatus.connected === true ? "weak" : "offline");
+              const remaining = deadline - Date.now();
+              if (remaining > 0) await sleep(Math.min(this.networkProbeIntervalMs, remaining), this.signal);
+              continue;
+            }
+            if (deviceStatus && deviceStatus.validated === true && likelySlowConnection) {
+              publishNetworkStatus("weak");
+              // A validated network can still be too slow for the exchange.
+              // Require a successful lightweight probe before resuming workers.
+            }
+          } catch (error) {
+            if (this.signal?.aborted || error?.name === "AbortError") {
+              throw new DOMException("Scan was stopped.", "AbortError");
+            }
+          }
+        }
+        try {
+          const serverTime = await this.#get("/api/v1/contract/ping", {}, {
+            timeoutMs: 2000,
+            maxAttempts: 1,
+            routeMode: "proxy",
+            fallbackToProxy: false,
+            fallbackToDirect: true,
+            skipConnectivityRecovery: true,
+            skipNetworkPause: true
+          });
+          if (Number.isFinite(Number(serverTime)) && Number(serverTime) > 0) {
+            publishNetworkStatus("online");
+            return true;
+          }
+        } catch (error) {
+          if (this.signal?.aborted || error?.name === "AbortError") {
+            throw new DOMException("Scan was stopped.", "AbortError");
+          }
+          // An HTTP response proves a working network path even if the
+          // exchange is rate-limiting or temporarily unavailable.
+          if (Number.isInteger(error?.httpStatus)) {
+            publishNetworkStatus("online");
+            return true;
+          }
+        }
+        const remaining = deadline - Date.now();
+        if (remaining > 0) await sleep(Math.min(this.networkProbeIntervalMs, remaining), this.signal);
+      }
+      if (this.signal?.aborted) throw new DOMException("Scan was stopped.", "AbortError");
+      publishNetworkStatus("timeout");
+      return false;
+    })().finally(() => {
+      if (this.networkPauseController === pauseController) this.networkPauseController = new AbortController();
+      this.networkRecoveryPromise = null;
+    });
+    return this.networkRecoveryPromise;
   }
 
   async #waitForRequestSlot(path, routeProbe = false) {
@@ -430,15 +522,26 @@ export class MexcClient {
     routeMode = "auto",
     routeProbe = false,
     fallbackToProxy = true,
-    fallbackToDirect = false
+    fallbackToDirect = false,
+    skipConnectivityRecovery = false,
+    skipNetworkPause = false
   } = {}) {
     const routeGroup = getMexcRouteGroup(path);
+    if (routeMode === "auto" && this.networkRecoveryPromise && !skipConnectivityRecovery) {
+      const recovered = await this.networkRecoveryPromise;
+      if (!recovered) {
+        const offlineError = new Error("اینترنت دستگاه پس از ۳۰ ثانیه وصل نشد؛ تمام به‌روزرسانی‌ها لغو شدند.");
+        offlineError.name = "MexcNetworkError";
+        throw offlineError;
+      }
+    }
     if (routeMode === "auto") {
       const directHealthy = this.waitForRequestSlot.isDirectRouteHealthy?.(routeGroup) === true;
       const preferredRoute = this.waitForRequestSlot.getPreferredRoute?.(routeGroup);
+      let routeRequest;
       if ((directHealthy || preferredRoute === "direct")
           && config.mexcDirectBaseUrl !== config.mexcProxyBaseUrl) {
-        return this.#get(path, params, {
+        routeRequest = this.#get(path, params, {
           timeoutMs: requestedTimeoutMs,
           maxAttempts,
           validateData,
@@ -447,61 +550,88 @@ export class MexcClient {
           fallbackToProxy: true,
           fallbackToDirect: false
         });
-      }
-
-      // The probe uses its own low-priority pacing lane and cannot reserve a
-      // slot in the main scan queue.
-      const proxyRequest = this.#get(path, params, {
-        timeoutMs: requestedTimeoutMs,
-        maxAttempts,
-        validateData,
-        transformData,
-        routeMode: "proxy",
-        fallbackToProxy: false,
-        fallbackToDirect: true
-      });
-      if (config.mexcDirectBaseUrl !== config.mexcProxyBaseUrl
-          && this.waitForRequestSlot.beginDirectRouteProbe?.(routeGroup)) {
-        const probeStartedAt = Date.now();
-        void this.#get(path, params, {
-          timeoutMs: 1000,
-          maxAttempts: 1,
+      } else {
+        // The probe uses its own low-priority pacing lane and cannot reserve a
+        // slot in the main scan queue.
+        routeRequest = this.#get(path, params, {
+          timeoutMs: requestedTimeoutMs,
+          maxAttempts,
           validateData,
           transformData,
-          routeMode: "direct",
-          routeProbe: true,
-          fallbackToProxy: false
-        }).then(() => {
-          this.waitForRequestSlot.finishDirectRouteProbe?.(routeGroup, true);
-          this.waitForRequestSlot.setPreferredRoute?.(routeGroup, "direct");
-          console.info(JSON.stringify({
-            event: "mexc_route_health_probe",
-            group: routeGroup,
-            route: "direct",
-            outcome: "success",
-            timeoutMs: 1000,
-            elapsedMs: Date.now() - probeStartedAt
-          }));
-        }).catch((error) => {
-          this.waitForRequestSlot.finishDirectRouteProbe?.(
-            routeGroup,
-            false,
-            this.signal?.aborted ? 0 : 30_000
-          );
-          console.info(JSON.stringify({
-            event: "mexc_route_health_probe",
-            group: routeGroup,
-            route: "direct",
-            outcome: this.signal?.aborted ? "cancelled" : "failed",
-            timeoutMs: 1000,
-            elapsedMs: Date.now() - probeStartedAt,
-            error: error?.message || String(error)
-          }));
+          routeMode: "proxy",
+          fallbackToProxy: false,
+          fallbackToDirect: true
         });
+        if (config.mexcDirectBaseUrl !== config.mexcProxyBaseUrl
+            && this.waitForRequestSlot.beginDirectRouteProbe?.(routeGroup)) {
+          const probeStartedAt = Date.now();
+          void this.#get(path, params, {
+            timeoutMs: 1000,
+            maxAttempts: 1,
+            validateData,
+            transformData,
+            routeMode: "direct",
+            routeProbe: true,
+            fallbackToProxy: false
+          }).then(() => {
+            this.waitForRequestSlot.finishDirectRouteProbe?.(routeGroup, true);
+            this.waitForRequestSlot.setPreferredRoute?.(routeGroup, "direct");
+            console.info(JSON.stringify({
+              event: "mexc_route_health_probe",
+              group: routeGroup,
+              route: "direct",
+              outcome: "success",
+              timeoutMs: 1000,
+              elapsedMs: Date.now() - probeStartedAt
+            }));
+          }).catch((error) => {
+            this.waitForRequestSlot.finishDirectRouteProbe?.(
+              routeGroup,
+              false,
+              this.signal?.aborted ? 0 : 30_000
+            );
+            console.info(JSON.stringify({
+              event: "mexc_route_health_probe",
+              group: routeGroup,
+              route: "direct",
+              outcome: this.signal?.aborted ? "cancelled" : "failed",
+              timeoutMs: 1000,
+              elapsedMs: Date.now() - probeStartedAt,
+              error: error?.message || String(error)
+            }));
+          });
+        }
       }
-      return proxyRequest;
+      if (skipConnectivityRecovery || !this.networkRecoveryEnabled) return routeRequest;
+      return routeRequest.catch(async (error) => {
+        const hasNetworkCause = (candidate, seen = new Set()) => {
+          if (!candidate || seen.has(candidate)) return false;
+          seen.add(candidate);
+          if (candidate.name === "MexcNetworkError") return true;
+          if (/failed to fetch|network request failed|load failed/i.test(String(candidate.message || ""))) return true;
+          return hasNetworkCause(candidate.cause, seen);
+        };
+        if (!hasNetworkCause(error)) throw error;
+        const recovered = await this.#waitForNetworkRecovery(error);
+        if (!recovered) {
+          const offlineError = new Error("اینترنت دستگاه پس از ۳۰ ثانیه وصل نشد؛ تمام به‌روزرسانی‌ها لغو شدند.");
+          offlineError.name = "MexcNetworkError";
+          offlineError.cause = error;
+          throw offlineError;
+        }
+        return this.#get(path, params, {
+          timeoutMs: requestedTimeoutMs,
+          maxAttempts,
+          validateData,
+          transformData,
+          routeMode: "auto",
+          // Recovery is deliberately bounded to one retry. If the device is
+          // online but this API route remains unavailable, surface that
+          // endpoint failure instead of recursively retrying forever.
+          skipConnectivityRecovery: true
+        });
+      });
     }
-
     // Preserve the caller's retry policy for route fallback. Direct uses a
     // bounded policy locally; Proxy must retain the original timeout/retries.
     const originalRequestedTimeoutMs = requestedTimeoutMs;
@@ -535,8 +665,12 @@ export class MexcClient {
       await this.#waitForRequestSlot(path, routeProbe);
       const limiterWaitElapsedMs = Math.max(0, Date.now() - limiterWaitStartedAt);
       const timeoutSignal = AbortSignal.timeout(timeoutMs);
-      const requestSignal = this.signal
-        ? AbortSignal.any([this.signal, timeoutSignal])
+      const requestPauseSignal = this.networkPauseController.signal;
+      const requestSignals = [timeoutSignal];
+      if (!skipNetworkPause) requestSignals.push(requestPauseSignal);
+      if (this.signal) requestSignals.push(this.signal);
+      const requestSignal = requestSignals.length > 1
+        ? AbortSignal.any(requestSignals)
         : timeoutSignal;
       let requestStage = "fetch";
       const attemptStartedAt = Date.now();
@@ -582,7 +716,9 @@ export class MexcClient {
             if (response.status === 429) this.waitForRequestSlot.recordRateLimit?.();
           }
           if (![429, 500, 502, 503, 504].includes(response.status) || attempt === effectiveMaxAttempts - 1) {
-            throw new Error(`MEXC HTTP ${response.status} for ${path}`);
+            const httpError = new Error(`MEXC HTTP ${response.status} for ${path}`);
+            httpError.httpStatus = response.status;
+            throw httpError;
           }
           if (response.status === 429) {
             // Honor Retry-After when supplied; otherwise use a conservative
@@ -677,6 +813,12 @@ export class MexcClient {
         }
         if (this.signal?.aborted) {
           throw new DOMException("Scan was stopped.", "AbortError");
+        }
+        if (!skipNetworkPause && requestPauseSignal.aborted) {
+          const pausedError = new Error("درخواست به‌دلیل توقف سراسری اسکن هنگام بررسی اینترنت متوقف شد.");
+          pausedError.name = "MexcNetworkError";
+          pausedError.cause = error;
+          throw pausedError;
         }
         // Server-time ping gets both configured direct attempts before proxy fallback.
         // Other direct failures continue to fall back immediately as before.

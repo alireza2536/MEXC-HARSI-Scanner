@@ -146,6 +146,8 @@ test("cancelling one timeframe waits for native stop and permits a stale timefra
     const { BackgroundScan, getStatus, publish } = state;
     const console = state.console;
     const Date = state.Date;
+    // refreshNow now requires a valid exchange-clock anchor before starting.
+    const serverNowMs = Date.now();
     const setTimeout = state.setTimeout;
     const clearTimeout = state.clearTimeout;
     async function runScan(timeframes) {
@@ -250,6 +252,8 @@ test("two completed timeframe refreshes can run consecutively", async () => {
     const { BackgroundScan, getStatus, publish } = state;
     const console = state.console;
     const Date = state.Date;
+    // refreshNow now requires a valid exchange-clock anchor before starting.
+    const serverNowMs = Date.now();
     const runScan = async (timeframes) => {
       await state.runScan(timeframes);
     };

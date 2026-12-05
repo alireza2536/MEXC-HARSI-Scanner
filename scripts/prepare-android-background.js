@@ -45,6 +45,7 @@ if (!activity.includes("BackgroundScanPlugin.class")) {
 
 let manifest = fs.readFileSync(manifestPath, "utf8");
 const permissions = [
+  '<uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />',
   '<uses-permission android:name="android.permission.WAKE_LOCK" />',
   '<uses-permission android:name="android.permission.FOREGROUND_SERVICE" />',
   '<uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />',

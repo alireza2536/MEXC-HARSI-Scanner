@@ -141,24 +141,59 @@ async function startAndroidLocalAppOnce({ onStatus } = {}) {
   // Seed the exchange-clock anchor while saved rows are loading. Defer the
   // status publish until the saved-result snapshot is ready to avoid an empty
   // initial render.
-  const startupClockClient = new MexcClient({ requestLimiter: sharedMexcRequestLimiter });
+  const startupClockClient = new MexcClient({
+    requestLimiter: sharedMexcRequestLimiter,
+    getDeviceNetworkStatus: () => BackgroundScan.getNetworkStatus(),
+    // Startup uses the same bounded offline-recovery policy as scan requests.
+    networkRecoveryTimeoutMs: 60_000,
+    networkProbeIntervalMs: 3_000,
+    onNetworkStatus: (networkStatus) => {
+      if (networkStatus === "offline") {
+        lastError = "اینترنت دستگاه قطع است؛ برای دریافت ساعت سرور تا ۶۰ ثانیه منتظر اتصال مجدد می‌مانیم.";
+        currentProgress = {
+          stage: "network_wait",
+          networkMessage: lastError
+        };
+      } else if (networkStatus === "online") {
+        lastError = null;
+        if (currentProgress?.stage === "network_wait") currentProgress = null;
+      } else if (networkStatus === "timeout") {
+        activeJob = "failed";
+        lastError = "اینترنت دستگاه تا ۶۰ ثانیه وصل نشد؛ ساعت سرور دریافت نشد و اسکن قابل شروع نیست.";
+        currentProgress = null;
+      }
+      if (startupReady) publish();
+    }
+  });
   async function syncStartupClock() {
     try {
       const serverTime = await startupClockClient.getServerTimeMs();
       serverNowMs = serverTime;
       serverTimeObservedAtMs = Date.now();
+      lastError = null;
+      if (currentProgress?.stage === "network_wait") currentProgress = null;
+      if (activeJob === "failed") activeJob = "idle";
       if (startupReady) publish();
     } catch (error) {
-      // Retry transient startup failures. The UI blocks timeframe selection
-      // until this clock anchor exists, so freshness is never guessed.
-      console.warn("Unable to sync MEXC server time during startup; retrying freshness clock sync.", error);
-      setTimeout(() => { void syncStartupClock(); }, 2000);
+      // Do not retry forever: transport failures already receive one bounded
+      // 60-second connectivity-recovery window inside MexcClient.
+      console.warn("Unable to sync MEXC server time during startup.", error);
+      if (error?.name === "AbortError") {
+        activeJob = "paused";
+        lastError = null;
+      } else {
+        activeJob = "failed";
+        lastError = error?.message || "دریافت ساعت سرور MEXC ناموفق بود؛ اتصال اینترنت را بررسی و برنامه را دوباره راه‌اندازی کنید.";
+        currentProgress = null;
+      }
+      if (startupReady) publish();
     }
   }
   void syncStartupClock();
 
   await loadSavedRows();
   startupReady = true;
+  publish();
 
   function getStatus() {
     return {
@@ -209,6 +244,7 @@ async function startAndroidLocalAppOnce({ onStatus } = {}) {
           clearTimeout(progressPublishTimer);
           progressPublishTimer = null;
         }
+        if (currentProgress?.stage === "network_wait") return;
         if (!latestProgressUpdate || controller?.signal.aborted) {
           pendingProgressResults.length = 0;
           return;
@@ -251,7 +287,47 @@ async function startAndroidLocalAppOnce({ onStatus } = {}) {
         }
         latestProgressUpdate = null;
       }
-      const sharedMexc = new MexcClient({ signal: controller.signal, requestLimiter });
+      let progressBeforeNetworkWait = null;
+      const sharedMexc = new MexcClient({
+        signal: controller.signal,
+        requestLimiter,
+        getDeviceNetworkStatus: () => BackgroundScan.getNetworkStatus(),
+        onNetworkStatus: (networkStatus) => {
+          if (networkStatus === "offline" || networkStatus === "weak") {
+            if (currentProgress?.stage !== "network_wait") progressBeforeNetworkWait = currentProgress;
+            lastError = networkStatus === "weak"
+              ? "اینترنت بسیار ضعیف است؛ تمام به‌روزرسانی‌ها متوقف شدند. تا ۳۰ ثانیه منتظر اتصال می‌مانیم."
+              : "اینترنت دستگاه قطع است؛ تمام به‌روزرسانی‌ها متوقف شدند. تا ۳۰ ثانیه منتظر اتصال می‌مانیم.";
+            currentProgress = {
+              ...(currentProgress || {}),
+              stage: "network_wait",
+              networkMessage: lastError
+            };
+            publish();
+            void BackgroundScan.update({
+              message: networkStatus === "weak" ? "اینترنت بسیار ضعیف است؛ انتظار برای اتصال" : "اینترنت دستگاه قطع است؛ انتظار برای اتصال",
+              processed: Number(currentProgress?.processed) || 0,
+              total: Number(currentProgress?.total) || 0
+            }).catch(() => {});
+          } else if (networkStatus === "online") {
+            lastError = null;
+            if (currentProgress?.stage === "network_wait") {
+              currentProgress = progressBeforeNetworkWait;
+            }
+            progressBeforeNetworkWait = null;
+            publish();
+            flushProgressPublish();
+            void BackgroundScan.update({
+              message: "اتصال اینترنت برقرار شد؛ ادامه اسکن",
+              processed: Number(currentProgress?.processed) || 0,
+              total: Number(currentProgress?.total) || 0
+            }).catch(() => {});
+          } else if (networkStatus === "timeout") {
+            lastError = "اینترنت دستگاه پس از ۳۰ ثانیه وصل نشد؛ تمام به‌روزرسانی‌ها لغو و تغییرات ذخیره‌نشده بازگردانی می‌شوند.";
+            publish();
+          }
+        }
+      });
 
       // Load the eligible market universe once. The exchange clock is refreshed
       // immediately before each timeframe's candle-window calculations below.
@@ -318,6 +394,9 @@ async function startAndroidLocalAppOnce({ onStatus } = {}) {
           workerController: adaptiveWorkerController,
           getRequestMetrics: () => requestLimiter.getMetrics?.() || null,
           dailyVwapCache,
+          onFatalError: () => {
+            if (!controller.signal.aborted) controller.abort();
+          },
           onProgress: (progress) => {
             if (controller?.signal.aborted) return;
             progressByTimeframe.set(timeframe, progress);
@@ -325,7 +404,7 @@ async function startAndroidLocalAppOnce({ onStatus } = {}) {
               pendingProgressResults.push(...progress.resultsDelta);
             }
             latestProgressUpdate = { progress, timeframe };
-            if (progressPublishTimer === null) {
+            if (currentProgress?.stage !== "network_wait" && progressPublishTimer === null) {
               progressPublishTimer = setTimeout(flushProgressPublish, 120);
             }
           }
@@ -543,7 +622,11 @@ async function startAndroidLocalAppOnce({ onStatus } = {}) {
         activeJob = "failed";
         lastError = "بازگردانی تراکنش SQLite ناموفق بود: " + (rollbackError?.message || String(rollbackError));
         currentProgress = null;
-      } else if (error.name === "AbortError" || controller.signal.aborted) {
+      } else if (error.name === "MexcNetworkError") {
+        activeJob = "paused";
+        lastError = error.message || "اینترنت دستگاه قطع است؛ اسکن لغو شد.";
+        currentProgress = null;
+      } else if (error.name === "AbortError" || (controller.signal.aborted && error.name !== "MexcNetworkError")) {
         activeJob = "paused";
         currentProgress = null;
       } else {
@@ -619,6 +702,9 @@ async function startAndroidLocalAppOnce({ onStatus } = {}) {
     publish();
     try {
       if (!selected.length) throw new Error("حداقل یک تایم‌فریم را انتخاب کنید.");
+      if (!Number.isFinite(serverNowMs) || serverNowMs <= 0) {
+        throw new Error("ساعت سرور MEXC هنوز دریافت نشده است؛ تا دریافت ساعت معتبر، اسکن شروع نمی‌شود.");
+      }
 
       if (serviceStopUnconfirmed) {
         console.warn("[Harsi lifecycle] previous service stop was unconfirmed; retrying stop before new scan");
