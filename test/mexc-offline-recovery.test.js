@@ -39,7 +39,7 @@ test("MEXC client surfaces an offline error after its recovery window expires", 
     await assert.rejects(
       client.getServerTimeMs(),
       (error) => error?.name === "MexcNetworkError"
-        && /اینترنت دستگاه پس از ۳۰ ثانیه وصل نشد؛ تمام به‌روزرسانی‌ها لغو شدند/.test(error.message)
+        && error.message === "اینترنت دستگاه پس از ۳۰ ثانیه وصل نشد؛ تمام به‌روزرسانی‌ها لغو و تغییرات ذخیره‌نشده بازگردانی شدند."
     );
     assert.equal(requestCount, 1, "an offline transport error must not be retried as an API/rate-limit error");
 
