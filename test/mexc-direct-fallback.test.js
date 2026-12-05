@@ -99,7 +99,9 @@ test("MEXC reports proxy failure while a failed direct probe remains independent
   };
 
   try {
-    const client = new MexcClient({ requestLimiter });
+    // This test isolates route-probe behavior; offline recovery is covered by
+    // the dedicated connectivity-recovery tests.
+    const client = new MexcClient({ requestLimiter, networkRecoveryEnabled: false });
     await assert.rejects(client.getServerTimeMs(), /Network request failed/);
     await waitFor(() => !requestLimiter.isDirectRouteProbeInFlight("server_time"));
     assert.equal(urls[0], config.mexcProxyBaseUrl);
@@ -155,7 +157,9 @@ test("when both MEXC routes fail, the next request starts on the alternate route
   };
 
   try {
-    const client = new MexcClient({ requestLimiter });
+    // Keep route failover assertions independent from the 60-second offline
+    // recovery behavior, which has its own focused tests.
+    const client = new MexcClient({ requestLimiter, networkRecoveryEnabled: false });
     await assert.rejects(client.getServerTimeMs());
     await waitFor(() => !requestLimiter.isDirectRouteProbeInFlight("server_time"));
     assert.equal(requestLimiter.getPreferredRoute("server_time"), "direct");
