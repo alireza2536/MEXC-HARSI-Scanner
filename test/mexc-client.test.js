@@ -376,7 +376,7 @@ test("contract discovery retries and rejects an empty MEXC contract list", async
     });
   };
   try {
-    const client = createDirectReadyClient();
+    const client = createDirectReadyClient({ requestLimiter: async () => {} });
     await assert.rejects(client.getEligibleUsdtContracts(10), /invalid or empty contract list/i);
     assert.equal(detailAttempts, 5, "one invalid direct response is followed by four proxy attempts");
   } finally {
@@ -400,7 +400,7 @@ test("contract discovery retries and rejects malformed MEXC contract records", a
     });
   };
   try {
-    const client = createDirectReadyClient();
+    const client = createDirectReadyClient({ requestLimiter: async () => {} });
     await assert.rejects(client.getEligibleUsdtContracts(10), /invalid or empty contract list/i);
     assert.equal(detailAttempts, 5, "one malformed direct response is followed by four proxy attempts");
   } finally {
