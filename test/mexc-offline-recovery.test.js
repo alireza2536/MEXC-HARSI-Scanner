@@ -442,7 +442,7 @@ test("a MEXC ping timeout does not mark a validated Android internet connection 
       (error) => error?.name === "TimeoutError" && /signal timed out/.test(error.message)
     );
     assert.deepEqual(networkStates, ["online"]);
-    assert.equal(requestCount, 4, "the failed ping is retried once after device connectivity is confirmed");
+    assert.equal(requestCount, 2, "the configured server-time request performs its two attempts without marking validated device connectivity offline");
   } finally {
     globalThis.fetch = originalFetch;
     config.mexcDirectBaseUrl = originalDirectBaseUrl;
