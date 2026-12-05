@@ -244,6 +244,7 @@ async function startAndroidLocalAppOnce({ onStatus } = {}) {
           clearTimeout(progressPublishTimer);
           progressPublishTimer = null;
         }
+        if (currentProgress?.stage === "network_wait") return;
         if (!latestProgressUpdate || controller?.signal.aborted) {
           pendingProgressResults.length = 0;
           return;
@@ -293,7 +294,7 @@ async function startAndroidLocalAppOnce({ onStatus } = {}) {
         getDeviceNetworkStatus: () => BackgroundScan.getNetworkStatus(),
         onNetworkStatus: (networkStatus) => {
           if (networkStatus === "offline" || networkStatus === "weak") {
-            progressBeforeNetworkWait = currentProgress;
+            if (currentProgress?.stage !== "network_wait") progressBeforeNetworkWait = currentProgress;
             lastError = networkStatus === "weak"
               ? "اینترنت بسیار ضعیف است؛ تمام به‌روزرسانی‌ها متوقف شدند. تا ۳۰ ثانیه منتظر اتصال می‌مانیم."
               : "اینترنت دستگاه قطع است؛ تمام به‌روزرسانی‌ها متوقف شدند. تا ۳۰ ثانیه منتظر اتصال می‌مانیم.";
@@ -315,6 +316,7 @@ async function startAndroidLocalAppOnce({ onStatus } = {}) {
             }
             progressBeforeNetworkWait = null;
             publish();
+            flushProgressPublish();
             void BackgroundScan.update({
               message: "اتصال اینترنت برقرار شد؛ ادامه اسکن",
               processed: Number(currentProgress?.processed) || 0,
@@ -402,7 +404,7 @@ async function startAndroidLocalAppOnce({ onStatus } = {}) {
               pendingProgressResults.push(...progress.resultsDelta);
             }
             latestProgressUpdate = { progress, timeframe };
-            if (progressPublishTimer === null) {
+            if (currentProgress?.stage !== "network_wait" && progressPublishTimer === null) {
               progressPublishTimer = setTimeout(flushProgressPublish, 120);
             }
           }
