@@ -339,6 +339,23 @@
         lines.push("جزئیات تشخیصی " + name + ": Worker=" + numberOrDash(data.workerCount) +
           " | Cache hit=" + numberOrDash(data.historyCacheHits) +
           " | Backfill=" + numberOrDash(data.historyBackfills));
+        const historyParts = [];
+        const addHistory = (label, key) => {
+          if (timing[key] != null) historyParts.push(label + " " + numberOrDash(timing[key]));
+        };
+        addHistory("کندل موردنیاز", "historyExpectedCandles");
+        addHistory("کندل موجود در SQLite", "historyCachedCandles");
+        addHistory("کندل ناقص/گمشده", "historyMissingCandles");
+        addHistory("بازه‌های ناقص", "historyMissingRanges");
+        addHistory("کش خالی", "historyEmptyCacheSymbols");
+        addHistory("کش ناقص", "historyPartialCacheSymbols");
+        addHistory("کش کامل", "historyCompleteCacheSymbols");
+        addHistory("کندل دریافتی از MEXC", "historyDownloadedCandles");
+        addHistory("درخواست تاریخچه", "historyMexcRequests");
+        addHistory("تلاش مجدد", "historyRetryAttempts");
+        addHistory("خطای درخواست تاریخچه", "historyMexcRequestFailures");
+        addHistory("تاریخچه ناکامل", "historyIncompleteSymbols");
+        if (historyParts.length) lines.push("جزئیات تاریخچه: " + historyParts.join(" | "));
         const timingParts = [];
         const addTiming = (label, key) => {
           if (timing[key] != null) timingParts.push(label + " " + msValue(timing[key]));
