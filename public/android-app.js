@@ -143,6 +143,7 @@ async function startAndroidLocalAppOnce({ onStatus } = {}) {
   // initial render.
   const startupClockClient = new MexcClient({
     requestLimiter: sharedMexcRequestLimiter,
+    getDeviceNetworkStatus: () => BackgroundScan.getNetworkStatus(),
     // Startup uses the same bounded offline-recovery policy as scan requests.
     networkRecoveryTimeoutMs: 60_000,
     networkProbeIntervalMs: 3_000,
@@ -289,6 +290,7 @@ async function startAndroidLocalAppOnce({ onStatus } = {}) {
       const sharedMexc = new MexcClient({
         signal: controller.signal,
         requestLimiter,
+        getDeviceNetworkStatus: () => BackgroundScan.getNetworkStatus(),
         onNetworkStatus: (networkStatus) => {
           if (networkStatus === "offline") {
             progressBeforeNetworkWait = currentProgress;
