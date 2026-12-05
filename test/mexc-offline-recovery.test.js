@@ -347,3 +347,65 @@ test("offline loss during a multi-contract scan stops workers, rolls back comple
   );
   assert.equal(committedWrites[0].values[0], "KEEP_EXISTING_DATA", "previously committed data must remain preserved");
 });
+
+
+test("a shared network pause aborts other in-flight requests and resumes them after connectivity returns", async () => {
+  const originalFetch = globalThis.fetch;
+  const originalDirectBaseUrl = config.mexcDirectBaseUrl;
+  const originalProxyBaseUrl = config.mexcProxyBaseUrl;
+  const testBaseUrl = "https://shared-network-pause-test.mexc.invalid";
+  let requestCount = 0;
+  let deviceChecks = 0;
+  let secondRequestAborted = false;
+  config.mexcDirectBaseUrl = testBaseUrl;
+  config.mexcProxyBaseUrl = testBaseUrl;
+  globalThis.fetch = async (_url, options = {}) => {
+    requestCount += 1;
+    if (requestCount === 1) throw new TypeError("Failed to fetch");
+    if (requestCount === 2) {
+      return new Promise((_resolve, reject) => {
+        options.signal.addEventListener("abort", () => {
+          secondRequestAborted = true;
+          reject(new DOMException("Aborted by shared network pause", "AbortError"));
+        }, { once: true });
+      });
+    }
+    return new Response(JSON.stringify({ success: true, data: 1_800_000_000_000 }), {
+      status: 200,
+      headers: { "content-type": "application/json" }
+    });
+  };
+  try {
+    const client = new MexcClient({
+      requestLimiter: async () => {},
+      networkRecoveryTimeoutMs: 1000,
+      networkProbeIntervalMs: 10,
+      getDeviceNetworkStatus: async () => {
+        deviceChecks += 1;
+        return { connected: false, validated: false };
+      }
+    });
+    const first = client.getServerTimeMs();
+    const second = client.getServerTimeMs();
+    // Allow the two requests to enter fetch before the first failure starts recovery.
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    const reconnect = setTimeout(() => {}, 1);
+    // The test flips the mocked device state after observing the pause checks.
+    const originalStatus = client.getDeviceNetworkStatus;
+    client.getDeviceNetworkStatus = async () => {
+      deviceChecks += 1;
+      return { connected: true, validated: true };
+    };
+    void reconnect;
+    const values = await Promise.all([first, second]);
+    assert.deepEqual(values, [1_800_000_000_000, 1_800_000_000_000]);
+    assert.equal(secondRequestAborted, true, "the second in-flight request must be aborted by the shared pause");
+    assert.ok(requestCount >= 4, "both paused calls must retry after connectivity is restored");
+    assert.ok(deviceChecks >= 1);
+    client.getDeviceNetworkStatus = originalStatus;
+  } finally {
+    globalThis.fetch = originalFetch;
+    config.mexcDirectBaseUrl = originalDirectBaseUrl;
+    config.mexcProxyBaseUrl = originalProxyBaseUrl;
+  }
+});
