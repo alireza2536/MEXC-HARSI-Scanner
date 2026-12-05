@@ -883,7 +883,10 @@ export class MexcClient {
             throw fallbackError;
           }
         }
-        if (deferAdaptiveFailure && !fallbackToDirect && !suppressAdaptiveFailureFinalization) {
+        const willAttemptDirectFallback = routeMode === "proxy" && fallbackToDirect
+          && isDirectConnectivityFailure(error, timeoutSignal, requestStage, httpStatus)
+          && config.mexcDirectBaseUrl !== config.mexcProxyBaseUrl;
+        if (deferAdaptiveFailure && !willAttemptDirectFallback && !suppressAdaptiveFailureFinalization) {
           this.waitForRequestSlot.recordAdaptiveFailure?.();
         }
         if (error?.retryableMexcResponse && attempt < effectiveMaxAttempts - 1) {
