@@ -418,16 +418,15 @@ export class MexcClient {
     this.networkRecoveryTimeoutMs = Math.max(0, Number(networkRecoveryTimeoutMs ?? 30_000));
     this.networkProbeIntervalMs = Math.max(250, Number(networkProbeIntervalMs ?? 3_000));
     this.networkRecoveryPromise = null;
-    this.networkPauseController = null;
+    this.networkPauseController = new AbortController();
   }
 
   async #waitForNetworkRecovery() {
     if (this.networkRecoveryPromise) return this.networkRecoveryPromise;
-    const pauseController = new AbortController();
-    this.networkPauseController = pauseController;
-    // Abort every in-flight request immediately. Their workers join the same
-    // recovery promise instead of continuing to update independently.
-    pauseController.abort();
+    const pauseController = this.networkPauseController;
+    // Abort every in-flight request immediately. Each request captured this
+    // shared signal when it started, so all active workers pause together.
+    if (!pauseController.signal.aborted) pauseController.abort();
     this.networkRecoveryPromise = (async () => {
       const deadline = Date.now() + this.networkRecoveryTimeoutMs;
       let lastStatus = null;
@@ -492,7 +491,7 @@ export class MexcClient {
       publishNetworkStatus("timeout");
       return false;
     })().finally(() => {
-      if (this.networkPauseController === pauseController) this.networkPauseController = null;
+      if (this.networkPauseController === pauseController) this.networkPauseController = new AbortController();
       this.networkRecoveryPromise = null;
     });
     return this.networkRecoveryPromise;
@@ -656,12 +655,10 @@ export class MexcClient {
       await this.#waitForRequestSlot(path, routeProbe);
       const limiterWaitElapsedMs = Math.max(0, Date.now() - limiterWaitStartedAt);
       const timeoutSignal = AbortSignal.timeout(timeoutMs);
-      const requestSignals = [timeoutSignal];
+      const requestPauseSignal = this.networkPauseController.signal;
+      const requestSignals = [timeoutSignal, requestPauseSignal];
       if (this.signal) requestSignals.push(this.signal);
-      if (this.networkPauseController) requestSignals.push(this.networkPauseController.signal);
-      const requestSignal = requestSignals.length > 1
-        ? AbortSignal.any(requestSignals)
-        : timeoutSignal;
+      const requestSignal = AbortSignal.any(requestSignals);
       let requestStage = "fetch";
       const attemptStartedAt = Date.now();
       const requestRoute = routeMode;
@@ -804,7 +801,7 @@ export class MexcClient {
         if (this.signal?.aborted) {
           throw new DOMException("Scan was stopped.", "AbortError");
         }
-        if (this.networkPauseController?.signal.aborted) {
+        if (requestPauseSignal.aborted) {
           const pausedError = new Error("درخواست به‌دلیل توقف سراسری اسکن هنگام بررسی اینترنت متوقف شد.");
           pausedError.name = "MexcNetworkError";
           pausedError.cause = error;
