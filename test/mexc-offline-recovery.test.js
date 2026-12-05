@@ -94,22 +94,18 @@ test("startup server-clock request waits for connectivity to return, then retrie
 });
 
 
-test("native Android validated connectivity controls recovery without treating MEXC HTTP 429 as offline", async () => {
+test("native Android validated connectivity controls recovery", async () => {
   const originalFetch = globalThis.fetch;
   const originalDirectBaseUrl = config.mexcDirectBaseUrl;
   const originalProxyBaseUrl = config.mexcProxyBaseUrl;
   const testBaseUrl = "https://android-network-state-test.mexc.invalid";
   const states = [false, false, true];
   const networkEvents = [];
-  let fetchCount = 0;
   let deviceOnline = false;
   config.mexcDirectBaseUrl = testBaseUrl;
   config.mexcProxyBaseUrl = testBaseUrl;
-  globalThis.fetch = async (url) => {
-    fetchCount += 1;
-    if (String(url).includes("/api/v1/contract/ping")) {
-      return new Response("rate limited", { status: 429 });
-    }
+  globalThis.fetch = async () => {
+    if (!deviceOnline) throw new TypeError("Failed to fetch");
     return new Response(JSON.stringify({ success: true, data: 1_800_000_000_000 }), {
       status: 200,
       headers: { "content-type": "application/json" }
@@ -120,25 +116,15 @@ test("native Android validated connectivity controls recovery without treating M
       requestLimiter: async () => {},
       networkRecoveryTimeoutMs: 1000,
       networkProbeIntervalMs: 10,
-      getDeviceNetworkStatus: async () => { const state = states.shift(); if (state) deviceOnline = true; return { connected: state, validated: state }; },
+      getDeviceNetworkStatus: async () => {
+        const state = states.shift();
+        if (state) deviceOnline = true;
+        return { connected: state, validated: state };
+      },
       onNetworkStatus: (status) => networkEvents.push(status)
     });
-    // First request fails at transport level, then native reports offline twice
-    // and finally validated internet. The native status decides device connectivity.
-    globalThis.fetch = async (url) => {
-      fetchCount += 1;
-      if (!deviceOnline) throw new TypeError("Failed to fetch");
-      if (String(url).includes("/api/v1/contract/ping")) {
-        return new Response("rate limited", { status: 429 });
-      }
-      return new Response(JSON.stringify({ success: true, data: 1_800_000_000_000 }), {
-        status: 200,
-        headers: { "content-type": "application/json" }
-      });
-    };
     assert.equal(await client.getServerTimeMs(), 1_800_000_000_000);
     assert.deepEqual(networkEvents, ["offline", "online"]);
-    assert.ok(fetchCount >= 2);
   } finally {
     globalThis.fetch = originalFetch;
     config.mexcDirectBaseUrl = originalDirectBaseUrl;
@@ -146,7 +132,7 @@ test("native Android validated connectivity controls recovery without treating M
   }
 });
 
-test("an HTTP 429 from the recovery probe is not classified as device offline", async () => {
+test("an HTTP 429 from the fallback recovery probe is not classified as device offline", async () => {
   const originalFetch = globalThis.fetch;
   const originalDirectBaseUrl = config.mexcDirectBaseUrl;
   const originalProxyBaseUrl = config.mexcProxyBaseUrl;
@@ -162,10 +148,13 @@ test("an HTTP 429 from the recovery probe is not classified as device offline", 
     }
     originalRequestCount += 1;
     if (probeCount === 0) throw new TypeError("Failed to fetch");
-    return new Response(JSON.stringify({ success: true, data: 1_800_000_000_000 }), {
-      status: 200,
-      headers: { "content-type": "application/json" }
-    });
+    return new Response(JSON.stringify({
+      success: true,
+      data: {
+        time: [1_800_000_000],
+        open: [1], high: [2], low: [0.5], close: [1.5], vol: [10], amount: [15]
+      }
+    }), { status: 200, headers: { "content-type": "application/json" } });
   };
   try {
     const statuses = [];
@@ -175,8 +164,10 @@ test("an HTTP 429 from the recovery probe is not classified as device offline", 
       networkProbeIntervalMs: 10,
       onNetworkStatus: (status) => statuses.push(status)
     });
-    assert.equal(await client.getServerTimeMs(), 1_800_000_000_000);
+    const candles = await client.getCandles("BTC_USDT", "Min15", 1_800_000_000, 1_800_000_900);
+    assert.equal(candles.length, 1);
     assert.equal(probeCount, 1, "the one-shot recovery probe should receive HTTP 429");
+    assert.ok(originalRequestCount >= 2, "the interrupted request must be retried after the HTTP response");
     assert.deepEqual(statuses, ["offline", "online"]);
   } finally {
     globalThis.fetch = originalFetch;
