@@ -28,7 +28,7 @@ test("adaptive workers start at 15 and stay within the 15-30 bounds", () => {
   assert.deepEqual(controller.getBounds(), { min: 15, max: 30 });
 });
 
-test("one 429 response immediately reduces workers by two", () => {
+test("a 429 response holds the current worker count without reducing it", () => {
   const controller = createAdaptiveWorkerController();
   const result = controller.observe(metrics({
     requestAttempts: 1,
@@ -37,12 +37,12 @@ test("one 429 response immediately reduces workers by two", () => {
     rateLimitResponses: 1,
     responseTimeTotalMs: 200
   }));
-  assert.equal(result.reason, "rate_limit_429");
+  assert.equal(result.reason, "rate_limit_hold");
   assert.equal(controller.getWorkerCount(), 15);
 });
 
-test("the strongest pressure signal is applied once per metrics window", () => {
-  const controller = createAdaptiveWorkerController();
+test("pressure signals hold the current worker count without reducing it", () => {
+  const controller = createAdaptiveWorkerController({ initialWorkerCount: 21 });
   const result = controller.observe(metrics({
     requestAttempts: 20,
     successfulRequests: 17,
@@ -51,8 +51,8 @@ test("the strongest pressure signal is applied once per metrics window", () => {
     limiterWaitTotalMs: 20 * 700,
     limiterWaitCount: 20
   }));
-  assert.equal(result.reason, "error_rate_10_percent");
-  assert.equal(controller.getWorkerCount(), 15);
+  assert.equal(result.reason, "pressure_hold");
+  assert.equal(controller.getWorkerCount(), 21);
 });
 
 test("three consecutive stable windows increase workers by two", () => {
@@ -66,6 +66,39 @@ test("three consecutive stable windows increase workers by two", () => {
     }));
   }
   assert.equal(result.reason, "stable_window_increase");
+  assert.equal(controller.getWorkerCount(), 17);
+});
+
+test("pressure and 429 responses never reduce a previously increased worker count", () => {
+  const controller = createAdaptiveWorkerController();
+  for (let window = 1; window <= 3; window += 1) {
+    controller.observe(metrics({
+      requestAttempts: window * 20,
+      successfulRequests: window * 20,
+      responseTimeTotalMs: window * 20 * 500
+    }));
+  }
+  assert.equal(controller.getWorkerCount(), 17);
+
+  const pressure = controller.observe(metrics({
+    requestAttempts: 80,
+    successfulRequests: 77,
+    failedAttempts: 3,
+    responseTimeTotalMs: 80 * 1800,
+    limiterWaitTotalMs: 80 * 700,
+    limiterWaitCount: 80
+  }));
+  assert.equal(pressure.reason, "pressure_hold");
+  assert.equal(controller.getWorkerCount(), 17);
+
+  const rateLimited = controller.observe(metrics({
+    requestAttempts: 81,
+    successfulRequests: 77,
+    failedAttempts: 4,
+    rateLimitResponses: 1,
+    responseTimeTotalMs: 80 * 1800 + 200
+  }));
+  assert.equal(rateLimited.reason, "rate_limit_hold");
   assert.equal(controller.getWorkerCount(), 17);
 });
 
