@@ -6,6 +6,9 @@ on:
       - benchmark/worker-concurrency
       - benchmark/request-spacing-100ms
       - benchmark/full-scan-sqlite-520
+  pull_request:
+    branches:
+      - main
   workflow_dispatch:
 
 permissions:
