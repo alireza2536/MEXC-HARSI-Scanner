@@ -558,8 +558,8 @@ export class MexcClient {
           throw offlineError;
         }
         return this.#get(path, params, {
-          timeoutMs: originalRequestedTimeoutMs,
-          maxAttempts: originalMaxAttempts,
+          timeoutMs: requestedTimeoutMs,
+          maxAttempts,
           validateData,
           transformData,
           routeMode: "auto",
