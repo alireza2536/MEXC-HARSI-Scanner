@@ -5,6 +5,7 @@ on:
     branches:
       - benchmark/worker-concurrency
       - benchmark/request-spacing-100ms
+      - benchmark/full-scan-sqlite-520
   workflow_dispatch:
 
 permissions:
@@ -13,7 +14,7 @@ permissions:
 jobs:
   benchmark:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 20
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -27,5 +28,5 @@ jobs:
         run: npm test
       - name: Validate application build
         run: npm run build
-      - name: Benchmark Min60 scan concurrency
+      - name: Benchmark 520-symbol Min60 scan with real SQLite
         run: npm run benchmark:scan
