@@ -251,7 +251,43 @@ async function startAndroidLocalAppOnce({ onStatus } = {}) {
         }
         latestProgressUpdate = null;
       }
-      const sharedMexc = new MexcClient({ signal: controller.signal, requestLimiter });
+      let progressBeforeNetworkWait = null;
+      const sharedMexc = new MexcClient({
+        signal: controller.signal,
+        requestLimiter,
+        onNetworkStatus: (networkStatus) => {
+          if (networkStatus === "offline") {
+            progressBeforeNetworkWait = currentProgress;
+            lastError = "اینترنت دستگاه قطع است؛ تا ۶۰ ثانیه برای اتصال مجدد صبر می‌کنیم.";
+            currentProgress = {
+              ...(currentProgress || {}),
+              stage: "network_wait",
+              networkMessage: lastError
+            };
+            publish();
+            void BackgroundScan.update({
+              message: "اینترنت دستگاه قطع است؛ انتظار برای اتصال مجدد",
+              processed: Number(currentProgress?.processed) || 0,
+              total: Number(currentProgress?.total) || 0
+            }).catch(() => {});
+          } else if (networkStatus === "online") {
+            lastError = null;
+            if (currentProgress?.stage === "network_wait") {
+              currentProgress = progressBeforeNetworkWait;
+            }
+            progressBeforeNetworkWait = null;
+            publish();
+            void BackgroundScan.update({
+              message: "اتصال اینترنت برقرار شد؛ ادامه اسکن",
+              processed: Number(currentProgress?.processed) || 0,
+              total: Number(currentProgress?.total) || 0
+            }).catch(() => {});
+          } else if (networkStatus === "timeout") {
+            lastError = "اینترنت دستگاه تا ۶۰ ثانیه وصل نشد؛ اسکن لغو و تغییرات ذخیره‌نشده بازگردانی می‌شوند.";
+            publish();
+          }
+        }
+      });
 
       // Load the eligible market universe once. The exchange clock is refreshed
       // immediately before each timeframe's candle-window calculations below.
@@ -545,6 +581,10 @@ async function startAndroidLocalAppOnce({ onStatus } = {}) {
       if (rollbackError) {
         activeJob = "failed";
         lastError = "بازگردانی تراکنش SQLite ناموفق بود: " + (rollbackError?.message || String(rollbackError));
+        currentProgress = null;
+      } else if (error.name === "MexcNetworkError") {
+        activeJob = "paused";
+        lastError = error.message || "اینترنت دستگاه قطع است؛ اسکن لغو شد.";
         currentProgress = null;
       } else if (error.name === "AbortError" || (controller.signal.aborted && error.name !== "MexcNetworkError")) {
         activeJob = "paused";
