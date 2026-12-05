@@ -56,7 +56,7 @@ test("MEXC client surfaces an offline error after its recovery window expires", 
 
 
 
-test("MEXC client waits for connectivity to return, then retries the interrupted request", async () => {
+test("startup server-clock request waits for connectivity to return, then retries", async () => {
   const originalFetch = globalThis.fetch;
   const originalDirectBaseUrl = config.mexcDirectBaseUrl;
   const originalProxyBaseUrl = config.mexcProxyBaseUrl;
