@@ -5,7 +5,7 @@ import { config } from "../src/config.js";
 import { createLocalSqliteStore } from "../src/local-sqlite-store.js";
 import { runLocalHarsiScan } from "../src/local-scanner.js";
 
-test("MEXC client fails fast while the device is offline and recovers after connectivity returns", async () => {
+test("MEXC client reports device-offline state and recovers within the bounded wait", async () => {
   const originalFetch = globalThis.fetch;
   const originalDirectBaseUrl = config.mexcDirectBaseUrl;
   const originalProxyBaseUrl = config.mexcProxyBaseUrl;
@@ -32,7 +32,8 @@ test("MEXC client fails fast while the device is offline and recovers after conn
 
   try {
     const client = new MexcClient({
-      requestLimiter: async () => {}
+      requestLimiter: async () => {},
+      networkRecoveryTimeoutMs: 0
     });
 
     await assert.rejects(
@@ -47,6 +48,45 @@ test("MEXC client fails fast while the device is offline and recovers after conn
     assert.equal(await client.getServerTimeMs(), 1_800_000_000_000);
     assert.equal(requestCount, 2, "the next request should succeed after connectivity is restored");
   } finally {
+    globalThis.fetch = originalFetch;
+    config.mexcDirectBaseUrl = originalDirectBaseUrl;
+    config.mexcProxyBaseUrl = originalProxyBaseUrl;
+  }
+});
+
+
+
+test("MEXC client waits for connectivity to return, then retries the interrupted request", async () => {
+  const originalFetch = globalThis.fetch;
+  const originalDirectBaseUrl = config.mexcDirectBaseUrl;
+  const originalProxyBaseUrl = config.mexcProxyBaseUrl;
+  const testBaseUrl = "https://offline-recovery-wait-test.mexc.invalid";
+  let internetAvailable = false;
+  let requestCount = 0;
+  const networkStates = [];
+  config.mexcDirectBaseUrl = testBaseUrl;
+  config.mexcProxyBaseUrl = testBaseUrl;
+  globalThis.fetch = async () => {
+    requestCount += 1;
+    if (!internetAvailable) throw new TypeError("Failed to fetch");
+    return new Response(JSON.stringify({ success: true, data: 1_800_000_000_000 }), {
+      status: 200,
+      headers: { "content-type": "application/json" }
+    });
+  };
+  const reconnectTimer = setTimeout(() => { internetAvailable = true; }, 80);
+  try {
+    const client = new MexcClient({
+      requestLimiter: async () => {},
+      networkRecoveryTimeoutMs: 1000,
+      networkProbeIntervalMs: 25,
+      onNetworkStatus: (status) => networkStates.push(status)
+    });
+    assert.equal(await client.getServerTimeMs(), 1_800_000_000_000);
+    assert.ok(requestCount >= 3, "the failed request, recovery probe, and retried request should all be observed");
+    assert.deepEqual(networkStates, ["offline", "online"]);
+  } finally {
+    clearTimeout(reconnectTimer);
     globalThis.fetch = originalFetch;
     config.mexcDirectBaseUrl = originalDirectBaseUrl;
     config.mexcProxyBaseUrl = originalProxyBaseUrl;
