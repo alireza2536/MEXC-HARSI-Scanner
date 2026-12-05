@@ -334,10 +334,13 @@ export function createMexcRequestLimiter() {
     metrics.successfulRequests += 1;
     recordWindowResult(false);
   };
-  waitForRequestSlot.recordFailure = () => {
+  waitForRequestSlot.recordFailure = ({ adaptive = true } = {}) => {
     metrics.failedAttempts += 1;
-    recordWindowResult(true);
+    if (adaptive) recordWindowResult(true);
   };
+  // Record one logical request failure after all eligible routes have failed.
+  // Raw per-attempt failures remain available in failedAttempts diagnostics.
+  waitForRequestSlot.recordAdaptiveFailure = () => recordWindowResult(true);
   waitForRequestSlot.recordRateLimit = () => {
     metrics.rateLimitResponses += 1;
     windowRateLimits += 1;
@@ -517,6 +520,7 @@ export class MexcClient {
     routeProbe = false,
     fallbackToProxy = true,
     fallbackToDirect = false,
+    deferAdaptiveFailure = false,
     skipConnectivityRecovery = false,
     skipNetworkPause = false
   } = {}) {
@@ -554,7 +558,8 @@ export class MexcClient {
           transformData,
           routeMode: "proxy",
           fallbackToProxy: false,
-          fallbackToDirect: true
+          fallbackToDirect: true,
+          deferAdaptiveFailure: true
         });
         if (config.mexcDirectBaseUrl !== config.mexcProxyBaseUrl
             && this.waitForRequestSlot.beginDirectRouteProbe?.(routeGroup)) {
@@ -705,7 +710,7 @@ export class MexcClient {
             this.waitForRequestSlot.markDirectRouteUnhealthy?.(routeGroup);
           }
           if (!routeProbe) {
-            this.waitForRequestSlot.recordFailure?.();
+            this.waitForRequestSlot.recordFailure?.({ adaptive: !deferAdaptiveFailure });
             failureRecorded = true;
             if (response.status === 429) this.waitForRequestSlot.recordRateLimit?.();
           }
@@ -760,7 +765,7 @@ export class MexcClient {
             const ipScopedLimit = /scope\s*:\s*IP/i.test(apiMessage);
             if (attempt < effectiveMaxAttempts - 1 && !(ipScopedLimit && attempt >= 1)) {
               if (!routeProbe) {
-                this.waitForRequestSlot.recordFailure?.();
+                this.waitForRequestSlot.recordFailure?.({ adaptive: !deferAdaptiveFailure });
                 failureRecorded = true;
               }
               attemptOutcome = "api_rate_limit_retry";
@@ -800,7 +805,7 @@ export class MexcClient {
           if (!responseTimeRecorded) {
             this.waitForRequestSlot.recordResponseTime?.(Date.now() - attemptStartedAt);
           }
-          if (!failureRecorded) this.waitForRequestSlot.recordFailure?.();
+          if (!failureRecorded) this.waitForRequestSlot.recordFailure?.({ adaptive: !deferAdaptiveFailure });
         }
         if (requestStage === "response_json" && /Invalid JSON response/.test(String(error?.message || ""))) {
           // A malformed response is a failed attempt, but not a MEXC rate-limit event.
@@ -838,12 +843,14 @@ export class MexcClient {
               transformData,
               routeMode: "direct",
               fallbackToProxy: false,
-              fallbackToDirect: false
+              fallbackToDirect: false,
+              deferAdaptiveFailure: true
             });
           } catch (directError) {
             if (this.signal?.aborted || directError?.name === "AbortError") {
               throw new DOMException("Scan was stopped.", "AbortError");
             }
+            this.waitForRequestSlot.recordAdaptiveFailure?.();
             throw new Error(
               `Proxy MEXC request failed (${error?.message || String(error)}); direct fallback failed: ${directError?.message || String(directError)}`,
               { cause: directError }
@@ -873,6 +880,9 @@ export class MexcClient {
             );
             throw fallbackError;
           }
+        }
+        if (deferAdaptiveFailure && !fallbackToDirect) {
+          this.waitForRequestSlot.recordAdaptiveFailure?.();
         }
         if (error?.retryableMexcResponse && attempt < effectiveMaxAttempts - 1) {
           await sleep(500 * (2 ** attempt), this.signal);
