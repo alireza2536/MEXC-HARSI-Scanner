@@ -430,7 +430,7 @@ export async function getLocalHistoricalCandles(store, mexc, symbol, currentOpen
  * Local scanner. The Android caller owns scan lifecycle and keeps a native
  * foreground service active for the duration of each user-started scan.
  */
-export async function runLocalHarsiScan({ mexc, store, maxPrice, nowMs, eligibleContracts: suppliedContracts, onProgress, signal, timeframe = "Min15", workerCount = 5, minWorkerCount = 1, maxWorkerCount = 50, dailyVwapCache = new Map(), workerController = null, getRequestMetrics = null } = {}) {
+export async function runLocalHarsiScan({ mexc, store, maxPrice, nowMs, eligibleContracts: suppliedContracts, onProgress, signal, timeframe = "Min15", workerCount = 5, minWorkerCount = 1, maxWorkerCount = 50, dailyVwapCache = new Map(), workerController = null, getRequestMetrics = null, onFatalError = null } = {}) {
   if (!mexc || !store) throw new TypeError("MEXC client and local store are required.");
   if (!Number.isFinite(maxPrice) || maxPrice <= 0) {
     throw new TypeError("The current scanner maxPrice setting must be provided.");
@@ -708,6 +708,13 @@ export async function runLocalHarsiScan({ mexc, store, maxPrice, nowMs, eligible
         }
       } catch (error) {
         if (signal?.aborted || error.name === "AbortError") return;
+        // A transport-level connectivity failure invalidates the whole scan:
+        // stop the shared MEXC client so sibling workers cannot keep fetching,
+        // then propagate the original error to the Android transaction owner.
+        if (error?.name === "MexcNetworkError") {
+          onFatalError?.(error);
+          throw error;
+        }
         if (error?.scanPersistenceFailure) {
           persistenceError = error;
           failedContracts += 1;
@@ -766,9 +773,16 @@ export async function runLocalHarsiScan({ mexc, store, maxPrice, nowMs, eligible
   );
   signal?.addEventListener("abort", wakeWorkers, { once: true });
   try {
-    await Promise.all(
+    // Wait until every worker has observed the shared abort and settled before
+    // returning a fatal network error. This prevents rollback racing an active
+    // worker or a queued persistence operation.
+    const workerOutcomes = await Promise.allSettled(
       Array.from({ length: workerPoolSize }, (_, index) => worker(index))
     );
+    const workerFailure = workerOutcomes.find((outcome) =>
+      outcome.status === "rejected" && outcome.reason?.name === "MexcNetworkError"
+    ) || workerOutcomes.find((outcome) => outcome.status === "rejected");
+    if (workerFailure) throw workerFailure.reason;
   } finally {
     signal?.removeEventListener("abort", wakeWorkers);
   }
