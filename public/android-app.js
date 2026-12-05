@@ -319,36 +319,39 @@ async function startAndroidLocalAppOnce({ onStatus } = {}) {
         onNetworkStatus: (networkStatus) => {
           if (networkStatus === "offline" || networkStatus === "weak") {
             if (currentProgress?.stage !== "network_wait") progressBeforeNetworkWait = currentProgress;
-            lastError = networkStatus === "weak"
-              ? "اینترنت بسیار ضعیف است؛ تمام به‌روزرسانی‌ها متوقف شدند. تا ۳۰ ثانیه منتظر اتصال می‌مانیم."
-              : "اینترنت دستگاه قطع است؛ تمام به‌روزرسانی‌ها متوقف شدند. تا ۳۰ ثانیه منتظر اتصال می‌مانیم.";
+            lastError = null;
+            const networkMessage = networkStatus === "weak"
+              ? "اینترنت دستگاه بسیار ضعیف است. به‌روزرسانی موقتاً متوقف شد. در انتظار بهبود اتصال تا ۳۰ ثانیه."
+              : "اینترنت دستگاه قطع شده است. به‌روزرسانی موقتاً متوقف شد.در انتظار اتصال تا ۳۰ ثانیه";
             currentProgress = {
               ...(currentProgress || {}),
               stage: "network_wait",
-              networkMessage: lastError
+              networkMessage
             };
             publish();
             void BackgroundScan.update({
-              message: networkStatus === "weak" ? "اینترنت بسیار ضعیف است؛ انتظار برای اتصال" : "اینترنت دستگاه قطع است؛ انتظار برای اتصال",
+              message: networkMessage,
               processed: Number(currentProgress?.processed) || 0,
               total: Number(currentProgress?.total) || 0
             }).catch(() => {});
           } else if (networkStatus === "online") {
             lastError = null;
-            if (currentProgress?.stage === "network_wait") {
-              currentProgress = progressBeforeNetworkWait;
-            }
+            const networkNotice = "اتصال اینترنت برقرار شد. به‌روزرسانی ادامه پیدا می‌کند";
+            currentProgress = {
+              ...(progressBeforeNetworkWait || currentProgress || {}),
+              networkNotice
+            };
             progressBeforeNetworkWait = null;
             publish();
             flushProgressPublish();
             void BackgroundScan.update({
-              message: "اتصال اینترنت برقرار شد؛ ادامه اسکن",
+              message: networkNotice,
               processed: Number(currentProgress?.processed) || 0,
               total: Number(currentProgress?.total) || 0
             }).catch(() => {});
           } else if (networkStatus === "timeout") {
-            lastError = "اینترنت دستگاه پس از ۳۰ ثانیه وصل نشد؛ تمام به‌روزرسانی‌ها لغو و تغییرات ذخیره‌نشده بازگردانی می‌شوند.";
-            publish();
+            // The final timeout message is published only after the open SQLite
+            // transaction has actually been rolled back in the catch handler.
           }
         }
       });
@@ -655,8 +658,12 @@ async function startAndroidLocalAppOnce({ onStatus } = {}) {
         currentProgress = null;
       } else {
         const failedDuringPreparation = currentProgress?.stage === "preparing";
+        const isMexcServerError = Number.isInteger(error?.httpStatus)
+          || /MEXC HTTP \\d{3}/i.test(String(error?.message || ""));
         activeJob = "failed";
-        if (failedDuringPreparation) {
+        if (isMexcServerError) {
+          lastError = "درخواست به سرور MEXC با خطا مواجه شد.";
+        } else if (failedDuringPreparation) {
           const technicalDetails = error?.message || String(error);
           lastError = "دریافت اطلاعات اولیه از سرورهای MEXC ناموفق بود. اتصال اینترنت و دسترسی به api.mexc.com را بررسی کنید؛ سپس دکمه «بروزرسانی» را برای تلاش مجدد بزنید.\nجزئیات فنی: " + technicalDetails;
         } else {
