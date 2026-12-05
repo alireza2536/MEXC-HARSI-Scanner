@@ -113,6 +113,45 @@ test("MEXC reports proxy failure while a failed direct probe remains independent
 });
 
 
+test("recovered proxy failures do not increase adaptive global spacing", async () => {
+  const originalFetch = globalThis.fetch;
+  const originalSpacing = config.requestSpacingMs;
+  const originalDirectBaseUrl = config.mexcDirectBaseUrl;
+  const originalProxyBaseUrl = config.mexcProxyBaseUrl;
+  config.requestSpacingMs = 100;
+  config.mexcDirectBaseUrl = "https://direct-recovered-limiter-test.mexc.invalid";
+  config.mexcProxyBaseUrl = "https://proxy-recovered-limiter-test.mexc.invalid";
+  const requestLimiter = createMexcRequestLimiter();
+  // Keep each request on Proxy first and prevent the asynchronous health probe
+  // from promoting Direct; this isolates the real fallback accounting path.
+  requestLimiter.beginDirectRouteProbe = () => false;
+  requestLimiter.getPreferredRoute = () => "proxy";
+  requestLimiter.isDirectRouteHealthy = () => false;
+  requestLimiter.markDirectRouteHealthy = () => {};
+  requestLimiter.markDirectRouteUnhealthy = () => {};
+  globalThis.fetch = async (url) => {
+    const origin = new URL(url).origin;
+    if (origin === config.mexcProxyBaseUrl) throw new TypeError("Proxy transport unavailable");
+    return serverTimeResponse();
+  };
+
+  try {
+    const client = new MexcClient({ requestLimiter, networkRecoveryEnabled: false });
+    for (let index = 0; index < 20; index += 1) {
+      assert.equal(await client.getServerTimeMs(), 1_800_000_000_000);
+    }
+    const metrics = requestLimiter.getMetrics();
+    assert.equal(metrics.failedAttempts, 20, "raw proxy failures remain visible in diagnostics");
+    assert.equal(metrics.successfulRequests, 20, "each logical request succeeds through Direct");
+    assert.equal(metrics.currentGlobalSpacingMs, 100, "recovered route failures must not raise adaptive spacing");
+  } finally {
+    globalThis.fetch = originalFetch;
+    config.requestSpacingMs = originalSpacing;
+    config.mexcDirectBaseUrl = originalDirectBaseUrl;
+    config.mexcProxyBaseUrl = originalProxyBaseUrl;
+  }
+});
+
 test("MEXC falls back from a failed proxy request to a working direct route", async () => {
   const originalFetch = globalThis.fetch;
   const originalDirectBaseUrl = config.mexcDirectBaseUrl;
