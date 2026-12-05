@@ -418,10 +418,16 @@ export class MexcClient {
     this.networkRecoveryTimeoutMs = Math.max(0, Number(networkRecoveryTimeoutMs ?? 30_000));
     this.networkProbeIntervalMs = Math.max(250, Number(networkProbeIntervalMs ?? 3_000));
     this.networkRecoveryPromise = null;
+    this.networkPauseController = null;
   }
 
   async #waitForNetworkRecovery() {
     if (this.networkRecoveryPromise) return this.networkRecoveryPromise;
+    const pauseController = new AbortController();
+    this.networkPauseController = pauseController;
+    // Abort every in-flight request immediately. Their workers join the same
+    // recovery promise instead of continuing to update independently.
+    pauseController.abort();
     this.networkRecoveryPromise = (async () => {
       const deadline = Date.now() + this.networkRecoveryTimeoutMs;
       let lastStatus = null;
@@ -486,6 +492,7 @@ export class MexcClient {
       publishNetworkStatus("timeout");
       return false;
     })().finally(() => {
+      if (this.networkPauseController === pauseController) this.networkPauseController = null;
       this.networkRecoveryPromise = null;
     });
     return this.networkRecoveryPromise;
@@ -649,8 +656,11 @@ export class MexcClient {
       await this.#waitForRequestSlot(path, routeProbe);
       const limiterWaitElapsedMs = Math.max(0, Date.now() - limiterWaitStartedAt);
       const timeoutSignal = AbortSignal.timeout(timeoutMs);
-      const requestSignal = this.signal
-        ? AbortSignal.any([this.signal, timeoutSignal])
+      const requestSignals = [timeoutSignal];
+      if (this.signal) requestSignals.push(this.signal);
+      if (this.networkPauseController) requestSignals.push(this.networkPauseController.signal);
+      const requestSignal = requestSignals.length > 1
+        ? AbortSignal.any(requestSignals)
         : timeoutSignal;
       let requestStage = "fetch";
       const attemptStartedAt = Date.now();
@@ -793,6 +803,12 @@ export class MexcClient {
         }
         if (this.signal?.aborted) {
           throw new DOMException("Scan was stopped.", "AbortError");
+        }
+        if (this.networkPauseController?.signal.aborted) {
+          const pausedError = new Error("درخواست به‌دلیل توقف سراسری اسکن هنگام بررسی اینترنت متوقف شد.");
+          pausedError.name = "MexcNetworkError";
+          pausedError.cause = error;
+          throw pausedError;
         }
         // Server-time ping gets both configured direct attempts before proxy fallback.
         // Other direct failures continue to fall back immediately as before.
