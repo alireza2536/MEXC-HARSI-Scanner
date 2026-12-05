@@ -447,7 +447,9 @@ export class MexcClient {
         if (this.getDeviceNetworkStatus) {
           try {
             const deviceStatus = await this.getDeviceNetworkStatus();
-            if (deviceStatus && deviceStatus.validated === true && !likelySlowConnection) {
+            if (deviceStatus && deviceStatus.validated === true) {
+              // Device connectivity is independent of MEXC response latency.
+              // A slow or timed-out exchange endpoint must not mark the phone offline.
               publishNetworkStatus("online");
               return true;
             }
@@ -457,11 +459,7 @@ export class MexcClient {
               if (remaining > 0) await sleep(Math.min(this.networkProbeIntervalMs, remaining), this.signal);
               continue;
             }
-            if (deviceStatus && deviceStatus.validated === true && likelySlowConnection) {
-              publishNetworkStatus("weak");
-              // A validated network can still be too slow for the exchange.
-              // Require a successful lightweight probe before resuming workers.
-            }
+            
           } catch (error) {
             if (this.signal?.aborted || error?.name === "AbortError") {
               throw new DOMException("Scan was stopped.", "AbortError");
@@ -608,7 +606,7 @@ export class MexcClient {
           if (!candidate || seen.has(candidate)) return false;
           seen.add(candidate);
           if (candidate.name === "MexcNetworkError") return true;
-          if (/failed to fetch|network request failed|load failed/i.test(String(candidate.message || ""))) return true;
+          if (/failed to fetch|network request failed|load failed|timed out|timeout|time out/i.test(String(candidate.message || ""))) return true;
           return hasNetworkCause(candidate.cause, seen);
         };
         if (!hasNetworkCause(error)) throw error;
