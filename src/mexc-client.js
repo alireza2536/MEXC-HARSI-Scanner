@@ -430,9 +430,6 @@ export class MexcClient {
     this.networkRecoveryPromise = (async () => {
       const deadline = Date.now() + this.networkRecoveryTimeoutMs;
       let lastStatus = null;
-      const failureText = String(failedRequestError?.message || failedRequestError?.cause?.message || "");
-      const likelySlowConnection = /timed out|timeout|time out/i.test(failureText)
-        || failedRequestError?.name === "TimeoutError";
       const publishNetworkStatus = (status) => {
         if (status !== lastStatus) {
           lastStatus = status;
