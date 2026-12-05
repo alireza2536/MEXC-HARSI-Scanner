@@ -384,10 +384,11 @@ export function createLocalSqliteStore(sqliteConnection) {
           operations = [];
           await executeScanOperations(batch, signal);
         }
-        async function queueOperation(operation) {
+        // Queue synchronously; only cross the async boundary when a native
+        // SQLite chunk is full. This avoids one Promise/await per SQL row.
+        function queueOperation(operation) {
           throwIfAborted(signal);
           operations.push(operation);
-          if (operations.length >= 500) await flushOperations();
         }
 
         // Delete existing 4h rows once per completed batch, before its inserts.
@@ -399,24 +400,26 @@ export function createLocalSqliteStore(sqliteConnection) {
           }
           const symbols = [...symbolSet];
           if (symbols.length) {
-            await queueOperation({
+            queueOperation({
               statement: `DELETE FROM mexc_futures_ohlcv_4h
                 WHERE symbol IN (${symbols.map(() => "?").join(", ")})`,
               values: symbols
             });
+            if (operations.length >= 500) await flushOperations();
           }
         }
 
         for (const item of items) {
           throwIfAborted(signal);
           for (const candle of item.historicalCandles || []) {
-            await queueOperation({ statement: candleStatement, values: valuesFor(candle, CANDLE_COLUMNS) });
+            queueOperation({ statement: candleStatement, values: valuesFor(candle, CANDLE_COLUMNS) });
+            if (operations.length >= 500) await flushOperations();
           }
-          await queueOperation({ statement: candleStatement, values: valuesFor(item.current, CANDLE_COLUMNS) });
-          await queueOperation({ statement: harsiStatement, values: valuesFor(item.currentHarsi, HARSI_COLUMNS) });
+          queueOperation({ statement: candleStatement, values: valuesFor(item.current, CANDLE_COLUMNS) });
+          queueOperation({ statement: harsiStatement, values: valuesFor(item.currentHarsi, HARSI_COLUMNS) });
           if (timeframe === "Min15") {
             const utcDate = item.currentVwap?.utc_date || item.current.open_time.slice(0, 10);
-            await queueOperation({
+            queueOperation({
               statement: `INSERT INTO mexc_daily_vwap
                 (symbol, utc_date, vwap_daily, daily_candle_count)
                 VALUES (?, ?, ?, ?)
@@ -428,6 +431,7 @@ export function createLocalSqliteStore(sqliteConnection) {
                 item.currentVwap?.vwap_daily ?? null, item.currentVwap?.daily_candle_count ?? 0]
             });
           }
+          if (operations.length >= 500) await flushOperations();
 
           if (timeframe === "Min60") {
             // The scanner supplies the newest eight fully closed 1h candles;
@@ -452,7 +456,7 @@ export function createLocalSqliteStore(sqliteConnection) {
             const aggregates = aggregateRollingFourHourCandles(rollingCandles);
             rollingRows.push(...aggregates);
             for (const row of aggregates) {
-              await queueOperation({
+              queueOperation({
                 statement: `INSERT INTO mexc_futures_ohlcv_4h
                   (symbol, open_time, close_time, open_price, high_price, low_price,
                    close_price, volume, amount)
@@ -460,6 +464,7 @@ export function createLocalSqliteStore(sqliteConnection) {
                 values: [row.symbol, row.open_time, row.close_time, row.open_price,
                   row.high_price, row.low_price, row.close_price, row.volume, row.amount]
               });
+              if (operations.length >= 500) await flushOperations();
             }
           }
         }
