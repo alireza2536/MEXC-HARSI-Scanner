@@ -19,11 +19,11 @@ const average = (values) => values.length
   ? Number((values.reduce((sum, value) => sum + value, 0) / values.length).toFixed(1))
   : 0;
 
-async function runScenario({ label, fixedWorkers = null }) {
+async function runScenario({ label, fixedWorkers = null, initialWorkers = INITIAL_WORKERS }) {
   const limiter = createMexcRequestLimiter();
   const controller = fixedWorkers === null
     ? createAdaptiveWorkerController({
-      initialWorkerCount: INITIAL_WORKERS,
+      initialWorkerCount: initialWorkers,
       minWorkerCount: MIN_WORKERS,
       maxWorkerCount: MAX_WORKERS,
       windowRequestCount: 20,
@@ -109,7 +109,7 @@ async function runScenario({ label, fixedWorkers = null }) {
     requests: metrics.requestAttempts,
     elapsedMs: Math.round(elapsedMs),
     requestsPerSecond: Number((metrics.requestAttempts / (elapsedMs / 1000)).toFixed(2)),
-    configuredWorkers: fixedWorkers ?? INITIAL_WORKERS,
+    configuredWorkers: fixedWorkers ?? initialWorkers,
     finalWorkers: controller?.getWorkerCount() ?? fixedWorkers,
     maxActiveRequests,
     maxWaitingForLimiter,
@@ -149,6 +149,7 @@ for (const workers of FIXED_WORKER_CASES) {
   results.push(await runScenario({ label: `fixed-${workers}-workers`, fixedWorkers: workers }));
 }
 results.push(await runScenario({ label: "adaptive-24-start-15-to-30" }));
+results.push(await runScenario({ label: "adaptive-15-start-15-to-30", initialWorkers: MIN_WORKERS }));
 
 console.log(JSON.stringify({
   event: "limiter_worker_diagnostic_summary",
