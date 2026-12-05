@@ -664,6 +664,43 @@ test("historical backfill retries a missing candle and completes the window", as
   assert.equal(timingMetrics.historyMaxRequestsPerSymbol, 2);
   assert.equal(timingMetrics.historyRetryAttempts, 1);
   assert.equal(timingMetrics.historyDownloadedCandles, 1);
+  assert.equal(timingMetrics.historyUniqueDownloadedCandles, 1);
+  assert.equal(timingMetrics.historyRemainingMissingCandles, 0);
+  assert.equal(timingMetrics.historyRemainingMissingRanges, 0);
+  assert.equal(timingMetrics.historySymbolsWithRemainingMissingCandles || 0, 0);
+});
+
+test("historical backfill reports unresolved old gaps when HARSI tail remains usable", async () => {
+  const symbol = "PARTIAL_HISTORY_USDT";
+  const currentOpen = 1_800_000_000;
+  const intervalSeconds = 900;
+  const history = Array.from({ length: 2323 }, (_, index) => {
+    const openSeconds = currentOpen - (2323 - index) * intervalSeconds;
+    return candle(symbol, openSeconds, index);
+  }).filter((item, index) => index !== 100);
+  let attempts = 0;
+  const store = {
+    async getHistoricalCandles() { return history; },
+    async upsertCandles() { assert.fail("Historical backfill must remain in RAM until scan commit."); }
+  };
+  const mexc = {
+    async getCandles(_symbol, timeframe) {
+      assert.equal(timeframe, "Min15");
+      attempts += 1;
+      return [];
+    }
+  };
+  const timingMetrics = {};
+  const result = await getLocalHistoricalCandles(
+    store, mexc, symbol, currentOpen, undefined, "Min15", intervalSeconds, null, timingMetrics
+  );
+  assert.equal(attempts, 3);
+  assert.equal(result.candles.length, 2222);
+  assert.equal(result.newCandles.length, 0);
+  assert.equal(timingMetrics.historyUniqueDownloadedCandles, 0);
+  assert.equal(timingMetrics.historyRemainingMissingCandles, 1);
+  assert.equal(timingMetrics.historyRemainingMissingRanges, 1);
+  assert.equal(timingMetrics.historySymbolsWithRemainingMissingCandles, 1);
 });
 
 
