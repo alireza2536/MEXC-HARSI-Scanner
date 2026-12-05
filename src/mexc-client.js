@@ -436,7 +436,7 @@ export class MexcClient {
           this.onNetworkStatus?.(status);
         }
       };
-      publishNetworkStatus("offline");
+      if (!this.getDeviceNetworkStatus) publishNetworkStatus("offline");
       while (!this.signal?.aborted && Date.now() < deadline) {
         // Android's validated active-network capability is authoritative for
         // device connectivity. A connected-but-unvalidated network is weak or
@@ -456,7 +456,6 @@ export class MexcClient {
               if (remaining > 0) await sleep(Math.min(this.networkProbeIntervalMs, remaining), this.signal);
               continue;
             }
-            
           } catch (error) {
             if (this.signal?.aborted || error?.name === "AbortError") {
               throw new DOMException("Scan was stopped.", "AbortError");
