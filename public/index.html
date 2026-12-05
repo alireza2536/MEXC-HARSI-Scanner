@@ -247,9 +247,8 @@
 <script>
 (() => {
   const diagnosticLogs = [];
-  // A full 525-symbol scan can emit several request-attempt records per symbol.
-  // Keep a bounded history large enough to retain preparation and scan diagnostics.
-  const maxDiagnosticLogs = 3000;
+  // Keep only actionable warnings/errors and compact performance milestones.
+  const maxDiagnosticLogs = 250;
   const originalConsole = {};
   const formatDiagnosticValue = (value) => {
     if (value instanceof Error) return value.stack || value.message || String(value);
@@ -260,8 +259,8 @@
     originalConsole[level] = console[level].bind(console);
     console[level] = (...args) => {
       const line = args.map(formatDiagnosticValue).join(" ");
-      const importantInfo = /\[Harsi (performance|startup|lifecycle)\]|local_scan_(started|completed)|adaptive_worker_count_changed|candle_history_retry|event":"(?:mexc_request_attempt_diagnostic|mexc_limiter_wait_diagnostic|mexc_contract_detail_timing|mexc_contract_discovery_timing|mexc_server_time_attempt|mexc_server_time_attempt_failed|mexc_route_health_probe|ticker_fetch_failed)"/i.test(line);
-      if (level !== "info" || importantInfo) {
+      const importantPerformance = /\[Harsi performance\] (timeframe completed|timeframe failed|finalization completed)/i.test(line);
+      if (level === "warn" || level === "error" || importantPerformance) {
         diagnosticLogs.push({ at: new Date().toISOString(), level, line });
         if (diagnosticLogs.length > maxDiagnosticLogs) diagnosticLogs.splice(0, diagnosticLogs.length - maxDiagnosticLogs);
       }
@@ -286,80 +285,110 @@
     const generalErrors = allErrors.filter(item =>
       item && (!item.symbol || item.symbol === "برنامه") && item.category !== "insufficient_history"
     );
-    const consoleHasError = diagnosticLogs.some(item =>
-      item && (item.level === "warn" || item.level === "error")
-    );
-    const hasVisibleErrors = coinErrors.length > 0 || generalErrors.length > 0 ||
-      (Array.isArray(localDisplayErrors) && localDisplayErrors.length > 0) || consoleHasError;
-    diagnosticsToggle.hidden = false;
-    const coinDiagnosticLogs = diagnosticLogs.filter(item =>
-      item && (item.level === "warn" || item.level === "error") &&
-      /"symbol"\s*:/.test(item.line)
-    );
-    const generalLogs = diagnosticLogs.filter(item => {
-      // Symbol-specific warnings/errors are retained in the compact coin-error section.
-      if (/"symbol"\s*:/.test(item.line)) return false;
-      if (/local_contract_(failed|skipped_insufficient_history)/i.test(item.line)) return false;
-      return true;
-    });
-    const generalLines = generalLogs.map(item =>
-      "[" + item.at + "] [" + item.level.toUpperCase() + "] " + item.line
-    );
-    // General scan errors are listed once, separately from per-symbol failures.
-    for (const item of generalErrors) {
-      generalLines.push("[APP] [" + (item.category || "other") + "] " + (item.message || "خطای عمومی بدون توضیح"));
-    }
-    // Bridge/UI errors are also general and must not be attributed to a symbol.
-    for (const item of (Array.isArray(localDisplayErrors) ? localDisplayErrors : [])) {
-      if (!item || !item.message) continue;
-      generalLines.push("[APP] [" + (item.category || "other") + "] " + item.message);
-    }
-    const generalText = generalLines.length
-      ? generalLines.join("\n")
-      : "اطلاعات عمومی فنی ثبت نشده است.";
-    // Merge the structured scan errors and symbol-tagged console diagnostics
-    // without listing the same currency failure twice.
-    const coinErrorLines = [];
-    const seenCoinErrors = new Set();
-    const normalizeCoinErrorPart = value => String(value ?? "").trim().toUpperCase();
-    const addCoinError = (parts, displayLine) => {
-      const key = parts.map(normalizeCoinErrorPart).join("|");
-      const fallbackKey = normalizeCoinErrorPart(displayLine).replace(/\s+/g, " ");
-      const hasStructuredIdentity = Boolean(String(parts[0] ?? "").trim()) &&
-        parts.slice(1).some(value => String(value ?? "").trim());
-      const uniqueKey = hasStructuredIdentity ? key : fallbackKey;
-      if (!uniqueKey || seenCoinErrors.has(uniqueKey)) return;
-      seenCoinErrors.add(uniqueKey);
-      coinErrorLines.push(displayLine);
+    const bridgeErrors = Array.isArray(localDisplayErrors) ? localDisplayErrors.filter(item => item && item.message) : [];
+    const parseDiagnostic = item => {
+      const match = String(item?.line || "").match(/\{.*\}/);
+      if (!match) return {};
+      try { return JSON.parse(match[0]); } catch { return {}; }
     };
-    for (const item of coinErrors) {
-      addCoinError(
-        [item.symbol, item.timeframe, item.category, item.message],
-        [item.symbol, item.timeframe, item.category, item.stage, item.message]
-          .filter(Boolean).join(" | ")
-      );
-    }
-    for (const item of coinDiagnosticLogs) {
-      let diagnostic = {};
-      const objectText = String(item.line || "").match(/\{.*\}/);
-      if (objectText) {
-        try { diagnostic = JSON.parse(objectText[0]); } catch {}
+    const seconds = value => Number.isFinite(Number(value))
+      ? (Number(value) / 1000).toFixed(1) + " ثانیه"
+      : "—";
+    const timeframeNames = { Min5: "۵ دقیقه", Min15: "۱۵ دقیقه", Min60: "۱ ساعت", Min240: "۴ ساعت" };
+    const performance = diagnosticLogs
+      .filter(item => item && item.level === "info" && /\[Harsi performance\]/i.test(item.line))
+      .map(item => ({ item, data: parseDiagnostic(item) }));
+    const timeframeRuns = performance.filter(entry =>
+      /\[Harsi performance\] timeframe completed/i.test(entry.item.line)
+    );
+    const timeframeFailures = performance.filter(entry =>
+      /\[Harsi performance\] timeframe failed/i.test(entry.item.line)
+    );
+    const finalization = performance.filter(entry =>
+      /\[Harsi performance\] finalization completed/i.test(entry.item.line)
+    ).at(-1);
+    const lines = ["گزارش فنی اسکن"];
+    if (timeframeRuns.length || timeframeFailures.length || finalization) {
+      lines.push("", "خلاصه عملکرد:");
+      const allRuns = [...timeframeRuns, ...timeframeFailures];
+      const totals = allRuns.reduce((sum, entry) => {
+        sum.updated += Number(entry.data.updatedContracts) || 0;
+        sum.failed += Number(entry.data.failedContracts) || 0;
+        sum.skipped += Number(entry.data.skippedContracts) || 0;
+        return sum;
+      }, { updated: 0, failed: 0, skipped: 0 });
+      lines.push("ارزهای به‌روزشده: " + totals.updated +
+        " | ناموفق: " + totals.failed + " | ردشده: " + totals.skipped);
+      for (const entry of timeframeRuns) {
+        const name = timeframeNames[entry.data.timeframe] || entry.data.timeframe || "نامشخص";
+        lines.push(name + ": " + seconds(entry.data.durationMs) +
+          " | موفق: " + (Number(entry.data.updatedContracts) || 0) +
+          " | خطا: " + (Number(entry.data.failedContracts) || 0));
       }
-      addCoinError(
-        [
-          diagnostic.symbol,
-          diagnostic.timeframe,
-          diagnostic.category || diagnostic.type,
-          diagnostic.message || diagnostic.error || diagnostic.reason
-        ],
-        "[" + item.at + "] [" + item.level.toUpperCase() + "] " + item.line
-      );
+      for (const entry of timeframeFailures) {
+        const name = timeframeNames[entry.data.timeframe] || entry.data.timeframe || "نامشخص";
+        lines.push(name + ": ناموفق پس از " + seconds(entry.data.durationMs) +
+          " | علت: " + String(entry.data.error || "نامشخص").slice(0, 180));
+      }
+      if (finalization) {
+        const metrics = finalization.data.finalizationTimingMetrics || {};
+        const storageMs = ["harsiCleanupMs", "candleCleanupMs", "dailyVwapCleanupMs", "refreshStateWriteMs", "sqliteCommitMs"]
+          .reduce((sum, key) => sum + (Number(metrics[key]) || 0), 0);
+        lines.push("ذخیره‌سازی نهایی: " + seconds(storageMs) +
+          (metrics.scanTransactionOpenMs != null ? " | کل تراکنش: " + seconds(metrics.scanTransactionOpenMs) : ""));
+        lines.push("کل عملیات اسکن: " + seconds(finalization.data.scanLifecycleTotalMs));
+      }
+    } else {
+      lines.push("", "هنوز اطلاعات عملکرد اسکن ثبت نشده است.");
     }
-    const coinText = coinErrorLines.length
-      ? "\n\n=== خطاهای ارزها (" + coinErrorLines.length + ") ===\n" + coinErrorLines.join("\n")
-      : "";
-    output.value = "=== گزارش فنی اسکن ===\n" + generalText + coinText;
-    output.scrollTop = output.scrollHeight;
+
+    const uniqueCoinErrors = new Map();
+    const addCoinError = (symbol, timeframe, category, message) => {
+      const cleanSymbol = String(symbol || "").trim().toUpperCase();
+      if (!cleanSymbol) return;
+      const cleanTimeframe = timeframeNames[timeframe] || timeframe || "تایم‌فریم نامشخص";
+      const reason = String(message || category || "علت ثبت نشده").replace(/\s+/g, " ").trim().slice(0, 220);
+      const key = [cleanSymbol, cleanTimeframe, reason].join("|").toUpperCase();
+      if (!uniqueCoinErrors.has(key)) uniqueCoinErrors.set(key, cleanSymbol + " | " + cleanTimeframe + " | " + reason);
+    };
+    for (const item of coinErrors) addCoinError(item.symbol, item.timeframe, item.category, item.message || item.stage);
+    for (const item of diagnosticLogs) {
+      if (!item || (item.level !== "warn" && item.level !== "error") || !/"symbol"\s*:/.test(item.line)) continue;
+      const data = parseDiagnostic(item);
+      addCoinError(data.symbol, data.timeframe, data.category || data.type, data.message || data.error || data.reason);
+    }
+    if (uniqueCoinErrors.size) {
+      lines.push("", "خطاهای ارزها (" + uniqueCoinErrors.size + "):", ...uniqueCoinErrors.values());
+    }
+
+    const generalLines = [];
+    for (const item of generalErrors) {
+      generalLines.push((item.category ? "[" + item.category + "] " : "") +
+        String(item.message || "خطای عمومی").replace(/\s+/g, " ").slice(0, 220));
+    }
+    for (const item of bridgeErrors) {
+      generalLines.push((item.category ? "[" + item.category + "] " : "") +
+        String(item.message).replace(/\s+/g, " ").slice(0, 220));
+    }
+    const seenGeneral = new Set();
+    for (const item of diagnosticLogs) {
+      if (!item || (item.level !== "warn" && item.level !== "error") || /"symbol"\s*:/.test(item.line)) continue;
+      const data = parseDiagnostic(item);
+      const message = String(data.message || data.error || item.line)
+        .replace(/^.*?\] \[(?:WARN|ERROR)\] /, "")
+        .replace(/\s+/g, " ").trim().slice(0, 220);
+      if (message) generalLines.push((item.level === "error" ? "[خطا] " : "[هشدار] ") + message);
+    }
+    for (const line of generalLines) {
+      const key = line.toUpperCase();
+      if (seenGeneral.has(key)) continue;
+      seenGeneral.add(key);
+    }
+    const compactGeneral = [...seenGeneral];
+    if (compactGeneral.length) lines.push("", "خطاها و هشدارهای عمومی:", ...compactGeneral);
+    if (!uniqueCoinErrors.size && !compactGeneral.length) lines.push("", "خطای ثبت‌شده‌ای وجود ندارد.");
+    output.value = lines.join("\n");
+    output.scrollTop = 0;
   };
   document.getElementById("diagnosticsToggle").addEventListener("click", () => {
     renderLogs();
