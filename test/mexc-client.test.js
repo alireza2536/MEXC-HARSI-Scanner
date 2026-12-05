@@ -135,7 +135,7 @@ test("MEXC Min60 candle parsing preserves the complete legacy output shape", asy
     close: [101.5, "102.5"], vol: ["10", 20], amount: [1015, "2050"]
   }}), { status: 200, headers: { "content-type": "application/json" } });
   try {
-    const client = createDirectReadyClient({ requestLimiter: async () => {} });
+    const client = createDirectReadyClient({ requestLimiter: async () => {}, networkRecoveryEnabled: false });
     const candles = await client.getCandles("TEST_USDT", "Min60", 1_800_000_000, 1_800_007_200);
     assert.deepEqual(candles, [
       {
