@@ -592,7 +592,11 @@ export class MexcClient {
           maxAttempts,
           validateData,
           transformData,
-          routeMode: "auto"
+          routeMode: "auto",
+          // Recovery is deliberately bounded to one retry. If the device is
+          // online but this API route remains unavailable, surface that
+          // endpoint failure instead of recursively retrying forever.
+          skipConnectivityRecovery: true
         });
       });
     }
