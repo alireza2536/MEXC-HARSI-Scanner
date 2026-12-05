@@ -430,16 +430,13 @@ export class MexcClient {
     this.networkRecoveryPromise = (async () => {
       const deadline = Date.now() + this.networkRecoveryTimeoutMs;
       let lastStatus = null;
-      const failureText = String(failedRequestError?.message || failedRequestError?.cause?.message || "");
-      const likelySlowConnection = /timed out|timeout|time out/i.test(failureText)
-        || failedRequestError?.name === "TimeoutError";
       const publishNetworkStatus = (status) => {
         if (status !== lastStatus) {
           lastStatus = status;
           this.onNetworkStatus?.(status);
         }
       };
-      publishNetworkStatus("offline");
+      if (!this.getDeviceNetworkStatus) publishNetworkStatus("offline");
       while (!this.signal?.aborted && Date.now() < deadline) {
         // Android's validated active-network capability is authoritative for
         // device connectivity. A connected-but-unvalidated network is weak or
@@ -447,7 +444,9 @@ export class MexcClient {
         if (this.getDeviceNetworkStatus) {
           try {
             const deviceStatus = await this.getDeviceNetworkStatus();
-            if (deviceStatus && deviceStatus.validated === true && !likelySlowConnection) {
+            if (deviceStatus && deviceStatus.validated === true) {
+              // Device connectivity is independent of MEXC response latency.
+              // A slow or timed-out exchange endpoint must not mark the phone offline.
               publishNetworkStatus("online");
               return true;
             }
@@ -456,11 +455,6 @@ export class MexcClient {
               const remaining = deadline - Date.now();
               if (remaining > 0) await sleep(Math.min(this.networkProbeIntervalMs, remaining), this.signal);
               continue;
-            }
-            if (deviceStatus && deviceStatus.validated === true && likelySlowConnection) {
-              publishNetworkStatus("weak");
-              // A validated network can still be too slow for the exchange.
-              // Require a successful lightweight probe before resuming workers.
             }
           } catch (error) {
             if (this.signal?.aborted || error?.name === "AbortError") {
@@ -608,7 +602,7 @@ export class MexcClient {
           if (!candidate || seen.has(candidate)) return false;
           seen.add(candidate);
           if (candidate.name === "MexcNetworkError") return true;
-          if (/failed to fetch|network request failed|load failed/i.test(String(candidate.message || ""))) return true;
+          if (/failed to fetch|network request failed|load failed|timed out|timeout|time out/i.test(String(candidate.message || ""))) return true;
           return hasNetworkCause(candidate.cause, seen);
         };
         if (!hasNetworkCause(error)) throw error;

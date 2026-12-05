@@ -137,6 +137,7 @@ async function startAndroidLocalAppOnce({ onStatus } = {}) {
   }
 
   let startupReady = false;
+  let startupClockRetryTimer = null;
 
   // Seed the exchange-clock anchor while saved rows are loading. Defer the
   // status publish until the saved-result snapshot is ready to avoid an empty
@@ -170,6 +171,10 @@ async function startAndroidLocalAppOnce({ onStatus } = {}) {
       const serverTime = await startupClockClient.getServerTimeMs();
       serverNowMs = serverTime;
       serverTimeObservedAtMs = Date.now();
+      if (startupClockRetryTimer !== null) {
+        clearTimeout(startupClockRetryTimer);
+        startupClockRetryTimer = null;
+      }
       lastError = null;
       if (currentProgress?.stage === "network_wait") currentProgress = null;
       if (activeJob === "failed") activeJob = "idle";
@@ -182,9 +187,28 @@ async function startAndroidLocalAppOnce({ onStatus } = {}) {
         activeJob = "paused";
         lastError = null;
       } else {
-        activeJob = "failed";
-        lastError = error?.message || "دریافت ساعت سرور MEXC ناموفق بود؛ اتصال اینترنت را بررسی و برنامه را دوباره راه‌اندازی کنید.";
-        currentProgress = null;
+        let deviceNetworkStatus = null;
+        try {
+          deviceNetworkStatus = await BackgroundScan.getNetworkStatus();
+        } catch (networkStatusError) {
+          console.warn("Unable to read Android connectivity during startup clock retry.", networkStatusError);
+        }
+        if (deviceNetworkStatus?.connected === true && deviceNetworkStatus?.validated === true) {
+          // Device internet is available; an MEXC endpoint timeout must not
+          // lock the app. Keep waiting for the exchange clock and retry in 3s.
+          activeJob = "idle";
+          lastError = null;
+          currentProgress = null;
+          if (startupClockRetryTimer !== null) clearTimeout(startupClockRetryTimer);
+          startupClockRetryTimer = setTimeout(() => {
+            startupClockRetryTimer = null;
+            void syncStartupClock();
+          }, 3_000);
+        } else {
+          activeJob = "failed";
+          lastError = error?.message || "دریافت ساعت سرور MEXC ناموفق بود؛ اتصال اینترنت را بررسی و برنامه را دوباره راه‌اندازی کنید.";
+          currentProgress = null;
+        }
       }
       if (startupReady) publish();
     }

@@ -413,3 +413,39 @@ test("a shared network pause aborts other in-flight requests and resumes them af
     config.mexcProxyBaseUrl = originalProxyBaseUrl;
   }
 });
+
+
+test("a MEXC ping timeout does not mark a validated Android internet connection offline or weak", async () => {
+  const originalFetch = globalThis.fetch;
+  const originalDirectBaseUrl = config.mexcDirectBaseUrl;
+  const originalProxyBaseUrl = config.mexcProxyBaseUrl;
+  const testBaseUrl = "https://validated-timeout-test.mexc.invalid";
+  const networkStates = [];
+  let requestCount = 0;
+  config.mexcDirectBaseUrl = testBaseUrl;
+  config.mexcProxyBaseUrl = testBaseUrl;
+  globalThis.fetch = async () => {
+    requestCount += 1;
+    throw new DOMException("signal timed out", "TimeoutError");
+  };
+
+  try {
+    const client = new MexcClient({
+      requestLimiter: async () => {},
+      networkRecoveryTimeoutMs: 1000,
+      getDeviceNetworkStatus: async () => ({ connected: true, validated: true }),
+      onNetworkStatus: (status) => networkStates.push(status)
+    });
+
+    await assert.rejects(
+      client.getServerTimeMs(),
+      (error) => error?.name === "TimeoutError" && /signal timed out/.test(error.message)
+    );
+    assert.deepEqual(networkStates, ["online"]);
+    assert.equal(requestCount, 2, "the configured server-time request performs its two attempts without marking validated device connectivity offline");
+  } finally {
+    globalThis.fetch = originalFetch;
+    config.mexcDirectBaseUrl = originalDirectBaseUrl;
+    config.mexcProxyBaseUrl = originalProxyBaseUrl;
+  }
+});
