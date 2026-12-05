@@ -477,9 +477,10 @@ export class MexcClient {
     if (routeMode === "auto") {
       const directHealthy = this.waitForRequestSlot.isDirectRouteHealthy?.(routeGroup) === true;
       const preferredRoute = this.waitForRequestSlot.getPreferredRoute?.(routeGroup);
+      let routeRequest;
       if ((directHealthy || preferredRoute === "direct")
           && config.mexcDirectBaseUrl !== config.mexcProxyBaseUrl) {
-        return this.#get(path, params, {
+        routeRequest = this.#get(path, params, {
           timeoutMs: requestedTimeoutMs,
           maxAttempts,
           validateData,
@@ -488,60 +489,60 @@ export class MexcClient {
           fallbackToProxy: true,
           fallbackToDirect: false
         });
-      }
-
-      // The probe uses its own low-priority pacing lane and cannot reserve a
-      // slot in the main scan queue.
-      const proxyRequest = this.#get(path, params, {
-        timeoutMs: requestedTimeoutMs,
-        maxAttempts,
-        validateData,
-        transformData,
-        routeMode: "proxy",
-        fallbackToProxy: false,
-        fallbackToDirect: true
-      });
-      if (config.mexcDirectBaseUrl !== config.mexcProxyBaseUrl
-          && this.waitForRequestSlot.beginDirectRouteProbe?.(routeGroup)) {
-        const probeStartedAt = Date.now();
-        void this.#get(path, params, {
-          timeoutMs: 1000,
-          maxAttempts: 1,
+      } else {
+        // The probe uses its own low-priority pacing lane and cannot reserve a
+        // slot in the main scan queue.
+        routeRequest = this.#get(path, params, {
+          timeoutMs: requestedTimeoutMs,
+          maxAttempts,
           validateData,
           transformData,
-          routeMode: "direct",
-          routeProbe: true,
-          fallbackToProxy: false
-        }).then(() => {
-          this.waitForRequestSlot.finishDirectRouteProbe?.(routeGroup, true);
-          this.waitForRequestSlot.setPreferredRoute?.(routeGroup, "direct");
-          console.info(JSON.stringify({
-            event: "mexc_route_health_probe",
-            group: routeGroup,
-            route: "direct",
-            outcome: "success",
-            timeoutMs: 1000,
-            elapsedMs: Date.now() - probeStartedAt
-          }));
-        }).catch((error) => {
-          this.waitForRequestSlot.finishDirectRouteProbe?.(
-            routeGroup,
-            false,
-            this.signal?.aborted ? 0 : 30_000
-          );
-          console.info(JSON.stringify({
-            event: "mexc_route_health_probe",
-            group: routeGroup,
-            route: "direct",
-            outcome: this.signal?.aborted ? "cancelled" : "failed",
-            timeoutMs: 1000,
-            elapsedMs: Date.now() - probeStartedAt,
-            error: error?.message || String(error)
-          }));
+          routeMode: "proxy",
+          fallbackToProxy: false,
+          fallbackToDirect: true
         });
+        if (config.mexcDirectBaseUrl !== config.mexcProxyBaseUrl
+            && this.waitForRequestSlot.beginDirectRouteProbe?.(routeGroup)) {
+          const probeStartedAt = Date.now();
+          void this.#get(path, params, {
+            timeoutMs: 1000,
+            maxAttempts: 1,
+            validateData,
+            transformData,
+            routeMode: "direct",
+            routeProbe: true,
+            fallbackToProxy: false
+          }).then(() => {
+            this.waitForRequestSlot.finishDirectRouteProbe?.(routeGroup, true);
+            this.waitForRequestSlot.setPreferredRoute?.(routeGroup, "direct");
+            console.info(JSON.stringify({
+              event: "mexc_route_health_probe",
+              group: routeGroup,
+              route: "direct",
+              outcome: "success",
+              timeoutMs: 1000,
+              elapsedMs: Date.now() - probeStartedAt
+            }));
+          }).catch((error) => {
+            this.waitForRequestSlot.finishDirectRouteProbe?.(
+              routeGroup,
+              false,
+              this.signal?.aborted ? 0 : 30_000
+            );
+            console.info(JSON.stringify({
+              event: "mexc_route_health_probe",
+              group: routeGroup,
+              route: "direct",
+              outcome: this.signal?.aborted ? "cancelled" : "failed",
+              timeoutMs: 1000,
+              elapsedMs: Date.now() - probeStartedAt,
+              error: error?.message || String(error)
+            }));
+          });
+        }
       }
-      if (skipConnectivityRecovery) return proxyRequest;
-      return proxyRequest.catch(async (error) => {
+      if (skipConnectivityRecovery) return routeRequest;
+      return routeRequest.catch(async (error) => {
         const hasNetworkCause = (candidate, seen = new Set()) => {
           if (!candidate || seen.has(candidate)) return false;
           seen.add(candidate);
@@ -566,7 +567,6 @@ export class MexcClient {
         });
       });
     }
-
     // Preserve the caller's retry policy for route fallback. Direct uses a
     // bounded policy locally; Proxy must retain the original timeout/retries.
     const originalRequestedTimeoutMs = requestedTimeoutMs;
