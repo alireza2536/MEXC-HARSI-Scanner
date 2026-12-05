@@ -289,6 +289,12 @@ test("saved daily VWAP is joined to Min15 and Min5 results, but not Min60", asyn
   await store.getLatestHarsiResults(100, "Min5", "2026-11-24");
   assert.match(db.queries.at(-1).statement, /LEFT JOIN mexc_daily_vwap/);
   assert.deepEqual(db.queries.at(-1).values, ["2026-11-24", 100]);
+
+  const latestResultsSql = db.queries.at(-1).statement;
+  assert.match(latestResultsSql, /MAX\(open_time\) AS latest_open_time/);
+  assert.match(latestResultsSql, /GROUP BY symbol/);
+  assert.match(latestResultsSql, /latest_key\.latest_open_time = latest\.open_time/);
+  assert.doesNotMatch(latestResultsSql, /ROW_NUMBER\(\) OVER/);
 });
 
 test("saved 4h results do not join daily VWAP", async () => {
