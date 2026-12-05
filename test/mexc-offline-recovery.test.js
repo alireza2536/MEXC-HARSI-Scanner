@@ -5,7 +5,7 @@ import { config } from "../src/config.js";
 import { createLocalSqliteStore } from "../src/local-sqlite-store.js";
 import { runLocalHarsiScan } from "../src/local-scanner.js";
 
-test("MEXC client reports device-offline state and recovers within the bounded wait", async () => {
+test("MEXC client surfaces an offline error after its recovery window expires", async () => {
   const originalFetch = globalThis.fetch;
   const originalDirectBaseUrl = config.mexcDirectBaseUrl;
   const originalProxyBaseUrl = config.mexcProxyBaseUrl;
@@ -39,7 +39,7 @@ test("MEXC client reports device-offline state and recovers within the bounded w
     await assert.rejects(
       client.getServerTimeMs(),
       (error) => error?.name === "MexcNetworkError"
-        && /Network request failed/.test(error.message)
+        && /اینترنت دستگاه قطع است/.test(error.message)
     );
     assert.equal(requestCount, 1, "an offline transport error must not be retried as an API/rate-limit error");
 
