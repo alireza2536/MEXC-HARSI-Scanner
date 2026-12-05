@@ -413,8 +413,8 @@ export class MexcClient {
     this.signal = signal;
     this.waitForRequestSlot = requestLimiter || createMexcRequestLimiter();
     this.onNetworkStatus = onNetworkStatus;
-    this.networkRecoveryTimeoutMs = Math.max(0, Number(networkRecoveryTimeoutMs) || 60_000);
-    this.networkProbeIntervalMs = Math.max(250, Number(networkProbeIntervalMs) || 3_000);
+    this.networkRecoveryTimeoutMs = Math.max(0, Number(networkRecoveryTimeoutMs ?? 60_000));
+    this.networkProbeIntervalMs = Math.max(250, Number(networkProbeIntervalMs ?? 3_000));
     this.networkRecoveryPromise = null;
   }
 
