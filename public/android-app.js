@@ -261,8 +261,23 @@ async function startAndroidLocalAppOnce({ onStatus } = {}) {
       requestLimiter.resetMetrics?.();
       const dailyVwapCache = new Map();
       const progressByTimeframe = new Map();
+      const completedTimeframes = new Set();
+      let activeTimeframe = null;
       const pendingProgressResults = [];
       let latestProgressUpdate = null;
+      const getTimeframeProgress = () => timeframes.map((timeframe) => {
+        const progress = progressByTimeframe.get(timeframe);
+        const isCompleted = completedTimeframes.has(timeframe);
+        const total = Number(progress?.total) || eligibleContracts.length;
+        const processed = isCompleted ? total : Math.min(total, Number(progress?.processed) || 0);
+        return {
+          timeframe,
+          processed,
+          total,
+          percent: total > 0 ? Math.round(processed / total * 100) : 0,
+          status: isCompleted ? "completed" : timeframe === activeTimeframe ? "active" : "pending"
+        };
+      });
       function flushProgressPublish() {
         if (progressPublishTimer !== null) {
           clearTimeout(progressPublishTimer);
@@ -278,15 +293,18 @@ async function startAndroidLocalAppOnce({ onStatus } = {}) {
         // counters and stage; taking max(processed) across old timeframe
         // snapshots falsely displays 523/523 while the next timeframe is
         // still running, and forcing "scanning" hides SQLite finalization.
-        const timeframeProgress = [...progressByTimeframe.values()];
+        const timeframeSnapshots = [...progressByTimeframe.values()];
+        const perTimeframeProgress = getTimeframeProgress();
+        const aggregateTotal = eligibleContracts.length * timeframes.length;
+        const aggregateProcessed = perTimeframeProgress.reduce((sum, item) => sum + item.processed, 0);
         const combined = {
           stage: progress.stage || "scanning",
-          processed: Number(progress.processed) || 0,
-          total: Number(progress.total) || 0,
-          remaining: Number(progress.remaining) || 0,
-          updated: Number(progress.updated) || 0,
-          failed: Number(progress.failed) || 0,
-          skipped: Number(progress.skipped) || 0,
+          processed: aggregateProcessed,
+          total: aggregateTotal,
+          remaining: Math.max(0, aggregateTotal - aggregateProcessed),
+          updated: timeframeSnapshots.reduce((sum, item) => sum + (Number(item.updated) || 0), 0),
+          failed: timeframeSnapshots.reduce((sum, item) => sum + (Number(item.failed) || 0), 0),
+          skipped: timeframeSnapshots.reduce((sum, item) => sum + (Number(item.skipped) || 0), 0),
           errors: timeframeProgress.flatMap((item) => item.errors || []),
           errorCounts: Object.fromEntries([...new Set(timeframeProgress.flatMap((item) => Object.keys(item.errorCounts || {})))]
             .map((key) => [key, timeframeProgress.reduce((sum, item) => sum + (Number(item.errorCounts?.[key]) || 0), 0)]))
@@ -299,7 +317,8 @@ async function startAndroidLocalAppOnce({ onStatus } = {}) {
           errors: uniqueErrors,
           results: [],
           resultsDelta: pendingProgressResults.splice(0),
-          timeframes: [...progressByTimeframe.keys()]
+          timeframes: [...timeframes],
+          timeframeProgress: perTimeframeProgress
         };
         onStatus?.(getStatus());
         if (progress.processed === 1 || progress.processed % 5 === 0 || progress.processed === progress.total) {
@@ -380,8 +399,10 @@ async function startAndroidLocalAppOnce({ onStatus } = {}) {
       await store.beginScanTransaction(controller.signal);
       transactionOpen = true;
       currentProgress = {
-        stage: "scanning", processed: 0, total: eligibleContracts.length,
-        remaining: eligibleContracts.length, updated: 0, failed: 0, errors: [], errorCounts: {}, results: []
+        stage: "scanning", processed: 0, total: eligibleContracts.length * timeframes.length,
+        remaining: eligibleContracts.length * timeframes.length, updated: 0, failed: 0, errors: [], errorCounts: {}, results: [],
+        timeframes: [...timeframes],
+        timeframeProgress: getTimeframeProgress()
       };
       publish();
 
@@ -392,6 +413,14 @@ async function startAndroidLocalAppOnce({ onStatus } = {}) {
       );
       const outcomes = [];
       for (const timeframe of scanOrder) {
+        activeTimeframe = timeframe;
+        currentProgress = {
+          ...(currentProgress || {}),
+          stage: "scanning",
+          timeframes: [...timeframes],
+          timeframeProgress: getTimeframeProgress()
+        };
+        publish();
         const timeframeStartedAt = Date.now();
         const metricsBeforeTimeframe = requestLimiter.getMetrics?.() || null;
         try {
@@ -438,6 +467,20 @@ async function startAndroidLocalAppOnce({ onStatus } = {}) {
           }
           });
           outcomes.push({ status: "fulfilled", value });
+          completedTimeframes.add(timeframe);
+          progressByTimeframe.set(timeframe, {
+            ...(progressByTimeframe.get(timeframe) || {}),
+            processed: Number(value.updatedContracts || 0) + Number(value.failedContracts || 0) + Number(value.skippedContracts || 0),
+            total: Number(value.eligibleContracts) || eligibleContracts.length,
+            updated: value.updatedContracts,
+            failed: value.failedContracts,
+            skipped: value.skippedContracts
+          });
+          currentProgress = {
+            ...(currentProgress || {}),
+            timeframeProgress: getTimeframeProgress()
+          };
+          publish();
           const metricsAfterTimeframe = requestLimiter.getMetrics?.() || null;
           console.info("[Harsi performance] timeframe completed", JSON.stringify({
             timeframe,
