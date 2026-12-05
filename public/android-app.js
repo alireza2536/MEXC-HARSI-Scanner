@@ -141,24 +141,58 @@ async function startAndroidLocalAppOnce({ onStatus } = {}) {
   // Seed the exchange-clock anchor while saved rows are loading. Defer the
   // status publish until the saved-result snapshot is ready to avoid an empty
   // initial render.
-  const startupClockClient = new MexcClient({ requestLimiter: sharedMexcRequestLimiter });
+  const startupClockClient = new MexcClient({
+    requestLimiter: sharedMexcRequestLimiter,
+    // Startup uses the same bounded offline-recovery policy as scan requests.
+    networkRecoveryTimeoutMs: 60_000,
+    networkProbeIntervalMs: 3_000,
+    onNetworkStatus: (networkStatus) => {
+      if (networkStatus === "offline") {
+        lastError = "اینترنت دستگاه قطع است؛ برای دریافت ساعت سرور تا ۶۰ ثانیه منتظر اتصال مجدد می‌مانیم.";
+        currentProgress = {
+          stage: "network_wait",
+          networkMessage: lastError
+        };
+      } else if (networkStatus === "online") {
+        lastError = null;
+        if (currentProgress?.stage === "network_wait") currentProgress = null;
+      } else if (networkStatus === "timeout") {
+        activeJob = "failed";
+        lastError = "اینترنت دستگاه تا ۶۰ ثانیه وصل نشد؛ ساعت سرور دریافت نشد و اسکن قابل شروع نیست.";
+        currentProgress = null;
+      }
+      if (startupReady) publish();
+    }
+  });
   async function syncStartupClock() {
     try {
       const serverTime = await startupClockClient.getServerTimeMs();
       serverNowMs = serverTime;
       serverTimeObservedAtMs = Date.now();
+      lastError = null;
+      if (currentProgress?.stage === "network_wait") currentProgress = null;
+      if (activeJob === "failed") activeJob = "idle";
       if (startupReady) publish();
     } catch (error) {
-      // Retry transient startup failures. The UI blocks timeframe selection
-      // until this clock anchor exists, so freshness is never guessed.
-      console.warn("Unable to sync MEXC server time during startup; retrying freshness clock sync.", error);
-      setTimeout(() => { void syncStartupClock(); }, 2000);
+      // Do not retry forever: transport failures already receive one bounded
+      // 60-second connectivity-recovery window inside MexcClient.
+      console.warn("Unable to sync MEXC server time during startup.", error);
+      if (error?.name === "AbortError") {
+        activeJob = "paused";
+        lastError = null;
+      } else {
+        activeJob = "failed";
+        lastError = error?.message || "دریافت ساعت سرور MEXC ناموفق بود؛ اتصال اینترنت را بررسی و برنامه را دوباره راه‌اندازی کنید.";
+        currentProgress = null;
+      }
+      if (startupReady) publish();
     }
   }
   void syncStartupClock();
 
   await loadSavedRows();
   startupReady = true;
+  publish();
 
   function getStatus() {
     return {
@@ -662,6 +696,9 @@ async function startAndroidLocalAppOnce({ onStatus } = {}) {
     publish();
     try {
       if (!selected.length) throw new Error("حداقل یک تایم‌فریم را انتخاب کنید.");
+      if (!Number.isFinite(serverNowMs) || serverNowMs <= 0) {
+        throw new Error("ساعت سرور MEXC هنوز دریافت نشده است؛ تا دریافت ساعت معتبر، اسکن شروع نمی‌شود.");
+      }
 
       if (serviceStopUnconfirmed) {
         console.warn("[Harsi lifecycle] previous service stop was unconfirmed; retrying stop before new scan");
