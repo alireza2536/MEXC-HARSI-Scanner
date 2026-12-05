@@ -341,6 +341,8 @@ async function startAndroidLocalAppOnce({ onStatus } = {}) {
             updatedContracts: value.updatedContracts,
             failedContracts: value.failedContracts,
             skippedContracts: value.skippedContracts,
+            historyCacheHits: value.historyCacheHits || 0,
+            historyBackfills: value.historyBackfills || 0,
             scanTimingMetrics: value.timingMetrics || null,
             requestMetrics: metricsBeforeTimeframe && metricsAfterTimeframe
               ? (() => {
