@@ -659,7 +659,7 @@ async function startAndroidLocalAppOnce({ onStatus } = {}) {
       } else {
         const failedDuringPreparation = currentProgress?.stage === "preparing";
         const isMexcServerError = Number.isInteger(error?.httpStatus)
-          || /MEXC HTTP \\d{3}/i.test(String(error?.message || ""));
+          || /MEXC HTTP \d{3}/i.test(String(error?.message || ""));
         activeJob = "failed";
         if (isMexcServerError) {
           lastError = "درخواست به سرور MEXC با خطا مواجه شد.";
