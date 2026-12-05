@@ -194,6 +194,11 @@ function addScanTiming(metrics, key, elapsedMs, count = 1) {
   metrics[countKey] = (metrics[countKey] || 0) + count;
 }
 
+function addScanCount(metrics, key, count = 1) {
+  if (!metrics || !Number.isFinite(count) || count <= 0) return;
+  metrics[key] = (metrics[key] || 0) + count;
+}
+
 function scanTimer() { return Date.now(); }
 
 // Coalesce the active workers' history reads into bounded multi-symbol queries.
@@ -267,6 +272,9 @@ export async function getLocalHistoricalCandles(store, mexc, symbol, currentOpen
   const expectedLastOpen = (currentOpen - candleSeconds) * 1000;
 
   if (hasCompleteCandleWindow(cached, HISTORY_CANDLES, expectedLastOpen, intervalMs)) {
+    addScanCount(timingMetrics, "historyExpectedCandles", HISTORY_CANDLES);
+    addScanCount(timingMetrics, "historyCachedCandles", HISTORY_CANDLES);
+    addScanCount(timingMetrics, "historyCompleteCacheSymbols");
     return { candles: cached, cacheHit: true };
   }
 
@@ -277,6 +285,15 @@ export async function getLocalHistoricalCandles(store, mexc, symbol, currentOpen
     HISTORY_CANDLES,
     intervalMs
   );
+  const missingCandleCount = missingRanges.reduce((sum, range) =>
+    sum + Math.floor((range.endOpenTime - range.startOpenTime) / intervalMs) + 1, 0);
+  const cachedExpectedCount = HISTORY_CANDLES - missingCandleCount;
+  addScanCount(timingMetrics, "historyExpectedCandles", HISTORY_CANDLES);
+  addScanCount(timingMetrics, "historyCachedCandles", cachedExpectedCount);
+  addScanCount(timingMetrics, "historyMissingCandles", missingCandleCount);
+  addScanCount(timingMetrics, "historyMissingRanges", missingRanges.length);
+  if (cachedExpectedCount === 0) addScanCount(timingMetrics, "historyEmptyCacheSymbols");
+  else addScanCount(timingMetrics, "historyPartialCacheSymbols");
   const downloaded = [];
   let historyRequestMade = false;
 
@@ -298,6 +315,7 @@ export async function getLocalHistoricalCandles(store, mexc, symbol, currentOpen
       let chunkCandles = [];
       for (let attempt = 0; attempt < 3; attempt += 1) {
         if (signal?.aborted) throw new DOMException("Scan was stopped.", "AbortError");
+        if (attempt > 0) addScanCount(timingMetrics, "historyRetryAttempts");
         const missing = getMissingCandleRanges(
           chunkCandles, chunkStartOpen, expectedChunkCount, intervalMs
         );
@@ -308,19 +326,25 @@ export async function getLocalHistoricalCandles(store, mexc, symbol, currentOpen
           const retryEndSeconds = Math.floor((missingRange.endOpenTime + intervalMs - 1000) / 1000);
           try {
             historyRequestMade = true;
+            addScanCount(timingMetrics, "historyMexcRequests");
             const requestStartedAt = scanTimer();
             let response;
             try {
               response = await mexc.getCandles(symbol, timeframe, retryStartSeconds, retryEndSeconds);
+            } catch (error) {
+              addScanCount(timingMetrics, "historyMexcRequestFailures");
+              throw error;
             } finally {
               addScanTiming(timingMetrics, "mexcCandleRequestMs", scanTimer() - requestStartedAt);
             }
             if (signal?.aborted) throw new DOMException("Scan was stopped.", "AbortError");
-            chunkCandles = mergeCandleHistory(chunkCandles, response.filter((candle) => {
+            const validResponseCandles = response.filter((candle) => {
               const openTime = Date.parse(candle.open_time);
               return openTime >= chunkStartOpen && openTime <= chunkEndOpen
                 && hasValidCandleOhlc(candle);
-            }), expectedChunkCount);
+            });
+            addScanCount(timingMetrics, "historyDownloadedCandles", validResponseCandles.length);
+            chunkCandles = mergeCandleHistory(chunkCandles, validResponseCandles, expectedChunkCount);
           } catch (error) {
             if (signal?.aborted || error?.name === "AbortError") throw error;
             if (!/invalid|malformed|non-numeric|missing .*candle|OHLC/i.test(String(error?.message || ""))) throw error;
@@ -351,6 +375,7 @@ export async function getLocalHistoricalCandles(store, mexc, symbol, currentOpen
   // 211 consecutive closed candles (210 price changes). Use the latest uninterrupted run.
   const consecutiveHistory = getConsecutiveCandleTail(merged, expectedLastOpen, intervalMs);
   if (consecutiveHistory.length < MIN_HARSI_HISTORY_CANDLES) {
+    addScanCount(timingMetrics, "historyIncompleteSymbols");
     const latestEight = consecutiveHistory.slice(-8);
     const rollingWindowInvalid = timeframe === "Min60" && (
       !hasCompleteCandleWindow(latestEight, 8, expectedLastOpen, intervalMs)
