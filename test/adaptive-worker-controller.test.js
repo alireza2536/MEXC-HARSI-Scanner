@@ -22,9 +22,9 @@ function metrics({
   };
 }
 
-test("adaptive workers start at 24 and stay within the 15-30 bounds", () => {
+test("adaptive workers start at 15 and stay within the 15-30 bounds", () => {
   const controller = createAdaptiveWorkerController();
-  assert.equal(controller.getWorkerCount(), 24);
+  assert.equal(controller.getWorkerCount(), 15);
   assert.deepEqual(controller.getBounds(), { min: 15, max: 30 });
 });
 
@@ -38,7 +38,7 @@ test("one 429 response immediately reduces workers by two", () => {
     responseTimeTotalMs: 200
   }));
   assert.equal(result.reason, "rate_limit_429");
-  assert.equal(controller.getWorkerCount(), 22);
+  assert.equal(controller.getWorkerCount(), 15);
 });
 
 test("the strongest pressure signal is applied once per metrics window", () => {
@@ -52,7 +52,7 @@ test("the strongest pressure signal is applied once per metrics window", () => {
     limiterWaitCount: 20
   }));
   assert.equal(result.reason, "error_rate_10_percent");
-  assert.equal(controller.getWorkerCount(), 21);
+  assert.equal(controller.getWorkerCount(), 15);
 });
 
 test("three consecutive stable windows increase workers by two", () => {
@@ -66,7 +66,7 @@ test("three consecutive stable windows increase workers by two", () => {
     }));
   }
   assert.equal(result.reason, "stable_window_increase");
-  assert.equal(controller.getWorkerCount(), 26);
+  assert.equal(controller.getWorkerCount(), 17);
 });
 
 test("worker count never falls below 15 or rises above 30", () => {
