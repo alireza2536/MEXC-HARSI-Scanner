@@ -292,9 +292,11 @@ async function startAndroidLocalAppOnce({ onStatus } = {}) {
         requestLimiter,
         getDeviceNetworkStatus: () => BackgroundScan.getNetworkStatus(),
         onNetworkStatus: (networkStatus) => {
-          if (networkStatus === "offline") {
+          if (networkStatus === "offline" || networkStatus === "weak") {
             progressBeforeNetworkWait = currentProgress;
-            lastError = "اینترنت دستگاه قطع است؛ تا ۶۰ ثانیه برای اتصال مجدد صبر می‌کنیم.";
+            lastError = networkStatus === "weak"
+              ? "اینترنت بسیار ضعیف است؛ تمام به‌روزرسانی‌ها متوقف شدند. تا ۳۰ ثانیه منتظر اتصال می‌مانیم."
+              : "اینترنت دستگاه قطع است؛ تمام به‌روزرسانی‌ها متوقف شدند. تا ۳۰ ثانیه منتظر اتصال می‌مانیم.";
             currentProgress = {
               ...(currentProgress || {}),
               stage: "network_wait",
@@ -302,7 +304,7 @@ async function startAndroidLocalAppOnce({ onStatus } = {}) {
             };
             publish();
             void BackgroundScan.update({
-              message: "اینترنت دستگاه قطع است؛ انتظار برای اتصال مجدد",
+              message: networkStatus === "weak" ? "اینترنت بسیار ضعیف است؛ انتظار برای اتصال" : "اینترنت دستگاه قطع است؛ انتظار برای اتصال",
               processed: Number(currentProgress?.processed) || 0,
               total: Number(currentProgress?.total) || 0
             }).catch(() => {});
@@ -319,7 +321,7 @@ async function startAndroidLocalAppOnce({ onStatus } = {}) {
               total: Number(currentProgress?.total) || 0
             }).catch(() => {});
           } else if (networkStatus === "timeout") {
-            lastError = "اینترنت دستگاه تا ۶۰ ثانیه وصل نشد؛ اسکن لغو و تغییرات ذخیره‌نشده بازگردانی می‌شوند.";
+            lastError = "اینترنت دستگاه پس از ۳۰ ثانیه وصل نشد؛ تمام به‌روزرسانی‌ها لغو و تغییرات ذخیره‌نشده بازگردانی می‌شوند.";
             publish();
           }
         }
