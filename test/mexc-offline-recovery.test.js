@@ -437,7 +437,10 @@ test("a MEXC ping timeout does not mark a validated Android internet connection 
       onNetworkStatus: (status) => networkStates.push(status)
     });
 
-    await assert.rejects(client.getServerTimeMs(), /MEXC request timed out/);
+    await assert.rejects(
+      client.getServerTimeMs(),
+      (error) => error?.name === "TimeoutError" && /signal timed out/.test(error.message)
+    );
     assert.deepEqual(networkStates, ["online"]);
     assert.equal(requestCount, 4, "the failed ping is retried once after device connectivity is confirmed");
   } finally {
