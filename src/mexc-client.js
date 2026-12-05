@@ -562,8 +562,7 @@ export class MexcClient {
           maxAttempts,
           validateData,
           transformData,
-          routeMode: "auto",
-          skipConnectivityRecovery: true
+          routeMode: "auto"
         });
       });
     }
