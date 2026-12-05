@@ -363,6 +363,10 @@ test("a shared network pause aborts other in-flight requests and resumes them af
     requestCount += 1;
     if (requestCount === 1) throw new TypeError("Failed to fetch");
     if (requestCount === 2) {
+      if (options.signal.aborted) {
+        secondRequestAborted = true;
+        throw new DOMException("Aborted by shared network pause", "AbortError");
+      }
       return new Promise((_resolve, reject) => {
         options.signal.addEventListener("abort", () => {
           secondRequestAborted = true;
