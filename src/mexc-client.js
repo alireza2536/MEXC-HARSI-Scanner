@@ -409,13 +409,13 @@ export function clearMexcContractDetailsCache() {
 }
 
 export class MexcClient {
-  constructor({ signal, requestLimiter, onNetworkStatus, getDeviceNetworkStatus, networkRecoveryEnabled = true, networkRecoveryTimeoutMs = 60_000, networkProbeIntervalMs = 3_000 } = {}) {
+  constructor({ signal, requestLimiter, onNetworkStatus, getDeviceNetworkStatus, networkRecoveryEnabled = true, networkRecoveryTimeoutMs = 30_000, networkProbeIntervalMs = 3_000 } = {}) {
     this.signal = signal;
     this.waitForRequestSlot = requestLimiter || createMexcRequestLimiter();
     this.onNetworkStatus = onNetworkStatus;
     this.getDeviceNetworkStatus = typeof getDeviceNetworkStatus === "function" ? getDeviceNetworkStatus : null;
     this.networkRecoveryEnabled = networkRecoveryEnabled !== false;
-    this.networkRecoveryTimeoutMs = Math.max(0, Number(networkRecoveryTimeoutMs ?? 60_000));
+    this.networkRecoveryTimeoutMs = Math.max(0, Number(networkRecoveryTimeoutMs ?? 30_000));
     this.networkProbeIntervalMs = Math.max(250, Number(networkProbeIntervalMs ?? 3_000));
     this.networkRecoveryPromise = null;
   }
@@ -424,19 +424,27 @@ export class MexcClient {
     if (this.networkRecoveryPromise) return this.networkRecoveryPromise;
     this.networkRecoveryPromise = (async () => {
       const deadline = Date.now() + this.networkRecoveryTimeoutMs;
-      this.onNetworkStatus?.("offline");
+      let lastStatus = null;
+      const publishNetworkStatus = (status) => {
+        if (status !== lastStatus) {
+          lastStatus = status;
+          this.onNetworkStatus?.(status);
+        }
+      };
+      publishNetworkStatus("offline");
       while (!this.signal?.aborted && Date.now() < deadline) {
         // Android's validated active-network capability is authoritative for
-        // device connectivity. Exchange/proxy availability is not a device
-        // internet signal: HTTP 429/5xx must never be reported as offline.
+        // device connectivity. A connected-but-unvalidated network is weak or
+        // has no usable internet; HTTP 429/5xx alone are never device-offline.
         if (this.getDeviceNetworkStatus) {
           try {
             const deviceStatus = await this.getDeviceNetworkStatus();
             if (deviceStatus && deviceStatus.validated === true) {
-              this.onNetworkStatus?.("online");
+              publishNetworkStatus("online");
               return true;
             }
             if (deviceStatus && deviceStatus.validated === false) {
+              publishNetworkStatus(deviceStatus.connected === true ? "weak" : "offline");
               const remaining = deadline - Date.now();
               if (remaining > 0) await sleep(Math.min(this.networkProbeIntervalMs, remaining), this.signal);
               continue;
@@ -457,7 +465,7 @@ export class MexcClient {
             skipConnectivityRecovery: true
           });
           if (Number.isFinite(Number(serverTime)) && Number(serverTime) > 0) {
-            this.onNetworkStatus?.("online");
+            publishNetworkStatus("online");
             return true;
           }
         } catch (error) {
@@ -467,7 +475,7 @@ export class MexcClient {
           // An HTTP response proves a working network path even if the
           // exchange is rate-limiting or temporarily unavailable.
           if (Number.isInteger(error?.httpStatus)) {
-            this.onNetworkStatus?.("online");
+            publishNetworkStatus("online");
             return true;
           }
         }
@@ -475,7 +483,7 @@ export class MexcClient {
         if (remaining > 0) await sleep(Math.min(this.networkProbeIntervalMs, remaining), this.signal);
       }
       if (this.signal?.aborted) throw new DOMException("Scan was stopped.", "AbortError");
-      this.onNetworkStatus?.("timeout");
+      publishNetworkStatus("timeout");
       return false;
     })().finally(() => {
       this.networkRecoveryPromise = null;
@@ -503,6 +511,14 @@ export class MexcClient {
     skipConnectivityRecovery = false
   } = {}) {
     const routeGroup = getMexcRouteGroup(path);
+    if (routeMode === "auto" && this.networkRecoveryPromise && !skipConnectivityRecovery) {
+      const recovered = await this.networkRecoveryPromise;
+      if (!recovered) {
+        const offlineError = new Error("اینترنت دستگاه پس از ۳۰ ثانیه وصل نشد؛ تمام به‌روزرسانی‌ها لغو شدند.");
+        offlineError.name = "MexcNetworkError";
+        throw offlineError;
+      }
+    }
     if (routeMode === "auto") {
       const directHealthy = this.waitForRequestSlot.isDirectRouteHealthy?.(routeGroup) === true;
       const preferredRoute = this.waitForRequestSlot.getPreferredRoute?.(routeGroup);
@@ -582,7 +598,7 @@ export class MexcClient {
         if (!hasNetworkCause(error)) throw error;
         const recovered = await this.#waitForNetworkRecovery();
         if (!recovered) {
-          const offlineError = new Error("اینترنت دستگاه قطع است و پس از ۶۰ ثانیه وصل نشد؛ اسکن لغو شد.");
+          const offlineError = new Error("اینترنت دستگاه پس از ۳۰ ثانیه وصل نشد؛ تمام به‌روزرسانی‌ها لغو شدند.");
           offlineError.name = "MexcNetworkError";
           offlineError.cause = error;
           throw offlineError;
