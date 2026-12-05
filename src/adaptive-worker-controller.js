@@ -1,5 +1,5 @@
 const DEFAULTS = Object.freeze({
-  initialWorkerCount: 24,
+  initialWorkerCount: 15,
   minWorkerCount: 15,
   maxWorkerCount: 30,
   windowRequestCount: 20,
@@ -48,14 +48,12 @@ export function createAdaptiveWorkerController({
   let lastMetrics = snapshot(initialMetrics);
   let lastDecision = { changed: false, previous: start, current: start, reason: "initial" };
 
-  function adjust(delta, reason, currentMetrics) {
-    const previous = workerCount;
-    workerCount = Math.max(minimum, Math.min(maximum, workerCount + delta));
+  function hold(reason, currentMetrics) {
     stableWindows = 0;
     lastMetrics = currentMetrics;
     lastDecision = {
-      changed: workerCount !== previous,
-      previous,
+      changed: false,
+      previous: workerCount,
       current: workerCount,
       reason
     };
@@ -66,8 +64,10 @@ export function createAdaptiveWorkerController({
     const current = snapshot(metrics);
     const delta = difference(current, lastMetrics);
 
+    // Rate limits and pressure signals may stop further growth, but workers
+    // are intentionally never reduced during a scan.
     if (delta.rateLimitResponses > 0) {
-      return adjust(-2, "rate_limit_429", current);
+      return hold("rate_limit_hold", current);
     }
 
     if (delta.requestAttempts < sampleSize) {
@@ -86,18 +86,15 @@ export function createAdaptiveWorkerController({
       ? delta.limiterWaitTotalMs / delta.limiterWaitCount
       : 0;
 
-    const reductions = [];
-    if (errorRate >= 0.10) reductions.push({ amount: 3, reason: "error_rate_10_percent" });
-    if (averageResponseMs > 1500) reductions.push({ amount: 2, reason: "response_time_over_1500ms" });
-    if (averageLimiterWaitMs > 500) reductions.push({ amount: 2, reason: "limiter_wait_over_500ms" });
+    const underPressure = errorRate >= 0.10
+      || averageResponseMs > 1500
+      || averageLimiterWaitMs > 500;
 
-    if (reductions.length) {
-      const strongest = reductions.sort((a, b) => b.amount - a.amount)[0];
-      return adjust(-strongest.amount, strongest.reason, current);
+    if (underPressure) {
+      return hold("pressure_hold", current);
     }
 
     const stable = errorRate < 0.02
-      && delta.rateLimitResponses === 0
       && averageResponseMs < 800
       && averageLimiterWaitMs < 200;
 

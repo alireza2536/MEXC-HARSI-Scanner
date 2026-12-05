@@ -255,7 +255,7 @@ async function startAndroidLocalAppOnce({ onStatus } = {}) {
     let progressPublishTimer = null;
 
     try {
-      const initialWorkerCount = 24;
+      const initialWorkerCount = 15;
       const minWorkerCount = 15;
       const maxWorkerCount = 30;
       requestLimiter.resetMetrics?.();
