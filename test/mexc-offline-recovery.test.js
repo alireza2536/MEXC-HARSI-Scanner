@@ -102,6 +102,7 @@ test("native Android validated connectivity controls recovery without treating M
   const states = [false, false, true];
   const networkEvents = [];
   let fetchCount = 0;
+  let deviceOnline = false;
   config.mexcDirectBaseUrl = testBaseUrl;
   config.mexcProxyBaseUrl = testBaseUrl;
   globalThis.fetch = async (url) => {
@@ -119,18 +120,14 @@ test("native Android validated connectivity controls recovery without treating M
       requestLimiter: async () => {},
       networkRecoveryTimeoutMs: 1000,
       networkProbeIntervalMs: 10,
-      getDeviceNetworkStatus: async () => { const state = states.shift(); return { connected: state, validated: state }; },
+      getDeviceNetworkStatus: async () => { const state = states.shift(); if (state) deviceOnline = true; return { connected: state, validated: state }; },
       onNetworkStatus: (status) => networkEvents.push(status)
     });
     // First request fails at transport level, then native reports offline twice
     // and finally validated internet. The native status decides device connectivity.
-    let first = true;
     globalThis.fetch = async (url) => {
       fetchCount += 1;
-      if (first) {
-        first = false;
-        throw new TypeError("Failed to fetch");
-      }
+      if (!deviceOnline) throw new TypeError("Failed to fetch");
       if (String(url).includes("/api/v1/contract/ping")) {
         return new Response("rate limited", { status: 429 });
       }
@@ -164,7 +161,7 @@ test("an HTTP 429 from the recovery probe is not classified as device offline", 
       return new Response("rate limited", { status: 429 });
     }
     originalRequestCount += 1;
-    if (originalRequestCount === 1) throw new TypeError("Failed to fetch");
+    if (probeCount === 0) throw new TypeError("Failed to fetch");
     return new Response(JSON.stringify({ success: true, data: 1_800_000_000_000 }), {
       status: 200,
       headers: { "content-type": "application/json" }
