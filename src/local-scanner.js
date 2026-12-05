@@ -316,11 +316,11 @@ export async function getLocalHistoricalCandles(store, mexc, symbol, currentOpen
       let chunkCandles = [];
       for (let attempt = 0; attempt < 3; attempt += 1) {
         if (signal?.aborted) throw new DOMException("Scan was stopped.", "AbortError");
-        if (attempt > 0) addScanCount(timingMetrics, "historyRetryAttempts");
         const missing = getMissingCandleRanges(
           chunkCandles, chunkStartOpen, expectedChunkCount, intervalMs
         );
         if (missing.length === 0) break;
+        if (attempt > 0) addScanCount(timingMetrics, "historyRetryAttempts");
         let invalidResponse = false;
         for (const missingRange of missing) {
           const retryStartSeconds = Math.floor(missingRange.startOpenTime / 1000);
