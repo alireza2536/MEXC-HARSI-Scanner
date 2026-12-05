@@ -337,13 +337,14 @@ async function startAndroidLocalAppOnce({ onStatus } = {}) {
           } else if (networkStatus === "online") {
             lastError = null;
             const networkNotice = "اتصال اینترنت برقرار شد. به‌روزرسانی ادامه پیدا می‌کند";
+            currentProgress = progressBeforeNetworkWait || {};
+            progressBeforeNetworkWait = null;
+            flushProgressPublish();
             currentProgress = {
-              ...(progressBeforeNetworkWait || currentProgress || {}),
+              ...(currentProgress || {}),
               networkNotice
             };
-            progressBeforeNetworkWait = null;
             publish();
-            flushProgressPublish();
             void BackgroundScan.update({
               message: networkNotice,
               processed: Number(currentProgress?.processed) || 0,
