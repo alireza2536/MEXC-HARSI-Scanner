@@ -421,7 +421,7 @@ export class MexcClient {
     this.networkPauseController = new AbortController();
   }
 
-  async #waitForNetworkRecovery() {
+  async #waitForNetworkRecovery(failedRequestError = null) {
     if (this.networkRecoveryPromise) return this.networkRecoveryPromise;
     const pauseController = this.networkPauseController;
     // Abort every in-flight request immediately. Each request captured this
@@ -430,6 +430,9 @@ export class MexcClient {
     this.networkRecoveryPromise = (async () => {
       const deadline = Date.now() + this.networkRecoveryTimeoutMs;
       let lastStatus = null;
+      const failureText = String(failedRequestError?.message || failedRequestError?.cause?.message || "");
+      const likelySlowConnection = /timed out|timeout|time out/i.test(failureText)
+        || failedRequestError?.name === "TimeoutError";
       const publishNetworkStatus = (status) => {
         if (status !== lastStatus) {
           lastStatus = status;
@@ -444,7 +447,7 @@ export class MexcClient {
         if (this.getDeviceNetworkStatus) {
           try {
             const deviceStatus = await this.getDeviceNetworkStatus();
-            if (deviceStatus && deviceStatus.validated === true) {
+            if (deviceStatus && deviceStatus.validated === true && !likelySlowConnection) {
               publishNetworkStatus("online");
               return true;
             }
@@ -453,6 +456,11 @@ export class MexcClient {
               const remaining = deadline - Date.now();
               if (remaining > 0) await sleep(Math.min(this.networkProbeIntervalMs, remaining), this.signal);
               continue;
+            }
+            if (deviceStatus && deviceStatus.validated === true && likelySlowConnection) {
+              publishNetworkStatus("weak");
+              // A validated network can still be too slow for the exchange.
+              // Require a successful lightweight probe before resuming workers.
             }
           } catch (error) {
             if (this.signal?.aborted || error?.name === "AbortError") {
@@ -467,7 +475,8 @@ export class MexcClient {
             routeMode: "proxy",
             fallbackToProxy: false,
             fallbackToDirect: true,
-            skipConnectivityRecovery: true
+            skipConnectivityRecovery: true,
+            skipNetworkPause: true
           });
           if (Number.isFinite(Number(serverTime)) && Number(serverTime) > 0) {
             publishNetworkStatus("online");
@@ -514,7 +523,8 @@ export class MexcClient {
     routeProbe = false,
     fallbackToProxy = true,
     fallbackToDirect = false,
-    skipConnectivityRecovery = false
+    skipConnectivityRecovery = false,
+    skipNetworkPause = false
   } = {}) {
     const routeGroup = getMexcRouteGroup(path);
     if (routeMode === "auto" && this.networkRecoveryPromise && !skipConnectivityRecovery) {
@@ -602,7 +612,7 @@ export class MexcClient {
           return hasNetworkCause(candidate.cause, seen);
         };
         if (!hasNetworkCause(error)) throw error;
-        const recovered = await this.#waitForNetworkRecovery();
+        const recovered = await this.#waitForNetworkRecovery(error);
         if (!recovered) {
           const offlineError = new Error("اینترنت دستگاه پس از ۳۰ ثانیه وصل نشد؛ تمام به‌روزرسانی‌ها لغو شدند.");
           offlineError.name = "MexcNetworkError";
@@ -656,9 +666,12 @@ export class MexcClient {
       const limiterWaitElapsedMs = Math.max(0, Date.now() - limiterWaitStartedAt);
       const timeoutSignal = AbortSignal.timeout(timeoutMs);
       const requestPauseSignal = this.networkPauseController.signal;
-      const requestSignals = [timeoutSignal, requestPauseSignal];
+      const requestSignals = [timeoutSignal];
+      if (!skipNetworkPause) requestSignals.push(requestPauseSignal);
       if (this.signal) requestSignals.push(this.signal);
-      const requestSignal = AbortSignal.any(requestSignals);
+      const requestSignal = requestSignals.length > 1
+        ? AbortSignal.any(requestSignals)
+        : timeoutSignal;
       let requestStage = "fetch";
       const attemptStartedAt = Date.now();
       const requestRoute = routeMode;
@@ -801,7 +814,7 @@ export class MexcClient {
         if (this.signal?.aborted) {
           throw new DOMException("Scan was stopped.", "AbortError");
         }
-        if (requestPauseSignal.aborted) {
+        if (!skipNetworkPause && requestPauseSignal.aborted) {
           const pausedError = new Error("درخواست به‌دلیل توقف سراسری اسکن هنگام بررسی اینترنت متوقف شد.");
           pausedError.name = "MexcNetworkError";
           pausedError.cause = error;
