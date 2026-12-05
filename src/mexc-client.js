@@ -409,10 +409,11 @@ export function clearMexcContractDetailsCache() {
 }
 
 export class MexcClient {
-  constructor({ signal, requestLimiter, onNetworkStatus, networkRecoveryTimeoutMs = 60_000, networkProbeIntervalMs = 3_000 } = {}) {
+  constructor({ signal, requestLimiter, onNetworkStatus, networkRecoveryEnabled = true, networkRecoveryTimeoutMs = 60_000, networkProbeIntervalMs = 3_000 } = {}) {
     this.signal = signal;
     this.waitForRequestSlot = requestLimiter || createMexcRequestLimiter();
     this.onNetworkStatus = onNetworkStatus;
+    this.networkRecoveryEnabled = networkRecoveryEnabled !== false;
     this.networkRecoveryTimeoutMs = Math.max(0, Number(networkRecoveryTimeoutMs ?? 60_000));
     this.networkProbeIntervalMs = Math.max(250, Number(networkProbeIntervalMs ?? 3_000));
     this.networkRecoveryPromise = null;
@@ -541,7 +542,7 @@ export class MexcClient {
           });
         }
       }
-      if (skipConnectivityRecovery) return routeRequest;
+      if (skipConnectivityRecovery || !this.networkRecoveryEnabled) return routeRequest;
       return routeRequest.catch(async (error) => {
         const hasNetworkCause = (candidate, seen = new Set()) => {
           if (!candidate || seen.has(candidate)) return false;
