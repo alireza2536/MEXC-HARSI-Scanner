@@ -660,6 +660,8 @@ test("historical backfill retries a missing candle and completes the window", as
   assert.equal(timingMetrics.historyPartialCacheSymbols, 1);
   assert.equal(timingMetrics.historyEmptyCacheSymbols || 0, 0);
   assert.equal(timingMetrics.historyMexcRequests, 2);
+  assert.equal(timingMetrics.historySymbolsWithMexcRequest, 1);
+  assert.equal(timingMetrics.historyMaxRequestsPerSymbol, 2);
   assert.equal(timingMetrics.historyRetryAttempts, 1);
   assert.equal(timingMetrics.historyDownloadedCandles, 1);
 });
