@@ -5,6 +5,7 @@ on:
     branches:
       - benchmark/worker-concurrency
       - benchmark/request-spacing-100ms
+      - benchmark/limiter-worker-diagnostics
   workflow_dispatch:
 
 permissions:
@@ -29,3 +30,5 @@ jobs:
         run: npm run build
       - name: Benchmark Min60 scan concurrency
         run: npm run benchmark:scan
+      - name: Diagnose production limiter and adaptive workers
+        run: npm run diagnose:limiter-workers
