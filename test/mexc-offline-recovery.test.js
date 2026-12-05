@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { MexcClient } from "../src/mexc-client.js";
 import { config } from "../src/config.js";
+import { createLocalSqliteStore } from "../src/local-sqlite-store.js";
 
 test("MEXC client fails fast while the device is offline and recovers after connectivity returns", async () => {
   const originalFetch = globalThis.fetch;
