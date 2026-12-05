@@ -409,10 +409,11 @@ export function clearMexcContractDetailsCache() {
 }
 
 export class MexcClient {
-  constructor({ signal, requestLimiter, onNetworkStatus, networkRecoveryEnabled = true, networkRecoveryTimeoutMs = 60_000, networkProbeIntervalMs = 3_000 } = {}) {
+  constructor({ signal, requestLimiter, onNetworkStatus, getDeviceNetworkStatus, networkRecoveryEnabled = true, networkRecoveryTimeoutMs = 60_000, networkProbeIntervalMs = 3_000 } = {}) {
     this.signal = signal;
     this.waitForRequestSlot = requestLimiter || createMexcRequestLimiter();
     this.onNetworkStatus = onNetworkStatus;
+    this.getDeviceNetworkStatus = typeof getDeviceNetworkStatus === "function" ? getDeviceNetworkStatus : null;
     this.networkRecoveryEnabled = networkRecoveryEnabled !== false;
     this.networkRecoveryTimeoutMs = Math.max(0, Number(networkRecoveryTimeoutMs ?? 60_000));
     this.networkProbeIntervalMs = Math.max(250, Number(networkProbeIntervalMs ?? 3_000));
@@ -425,6 +426,27 @@ export class MexcClient {
       const deadline = Date.now() + this.networkRecoveryTimeoutMs;
       this.onNetworkStatus?.("offline");
       while (!this.signal?.aborted && Date.now() < deadline) {
+        // Android's validated active-network capability is authoritative for
+        // device connectivity. Exchange/proxy availability is not a device
+        // internet signal: HTTP 429/5xx must never be reported as offline.
+        if (this.getDeviceNetworkStatus) {
+          try {
+            const deviceStatus = await this.getDeviceNetworkStatus();
+            if (deviceStatus && deviceStatus.validated === true) {
+              this.onNetworkStatus?.("online");
+              return true;
+            }
+            if (deviceStatus && deviceStatus.validated === false) {
+              const remaining = deadline - Date.now();
+              if (remaining > 0) await sleep(Math.min(this.networkProbeIntervalMs, remaining), this.signal);
+              continue;
+            }
+          } catch (error) {
+            if (this.signal?.aborted || error?.name === "AbortError") {
+              throw new DOMException("Scan was stopped.", "AbortError");
+            }
+          }
+        }
         try {
           const serverTime = await this.#get("/api/v1/contract/ping", {}, {
             timeoutMs: 2000,
@@ -441,6 +463,12 @@ export class MexcClient {
         } catch (error) {
           if (this.signal?.aborted || error?.name === "AbortError") {
             throw new DOMException("Scan was stopped.", "AbortError");
+          }
+          // An HTTP response proves a working network path even if the
+          // exchange is rate-limiting or temporarily unavailable.
+          if (Number.isInteger(error?.httpStatus)) {
+            this.onNetworkStatus?.("online");
+            return true;
           }
         }
         const remaining = deadline - Date.now();
@@ -648,7 +676,9 @@ export class MexcClient {
             if (response.status === 429) this.waitForRequestSlot.recordRateLimit?.();
           }
           if (![429, 500, 502, 503, 504].includes(response.status) || attempt === effectiveMaxAttempts - 1) {
-            throw new Error(`MEXC HTTP ${response.status} for ${path}`);
+            const httpError = new Error(`MEXC HTTP ${response.status} for ${path}`);
+            httpError.httpStatus = response.status;
+            throw httpError;
           }
           if (response.status === 429) {
             // Honor Retry-After when supplied; otherwise use a conservative
