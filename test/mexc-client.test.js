@@ -197,7 +197,7 @@ test("server-time ping does not use the device clock when direct and proxy reque
     throw options.signal.reason;
   };
   try {
-    const client = createDirectReadyClient();
+    const client = createDirectReadyClient({ requestLimiter: async () => {} });
     await assert.rejects(client.getServerTimeMs(), /MEXC request timed out after 1000 ms.*2 attempts/);
     assert.equal(attempts, 4, "two direct attempts are followed by two proxy attempts");
   } finally {
