@@ -546,7 +546,7 @@ async function startAndroidLocalAppOnce({ onStatus } = {}) {
         activeJob = "failed";
         lastError = "بازگردانی تراکنش SQLite ناموفق بود: " + (rollbackError?.message || String(rollbackError));
         currentProgress = null;
-      } else if (error.name === "AbortError" || controller.signal.aborted) {
+      } else if (error.name === "AbortError" || (controller.signal.aborted && error.name !== "MexcNetworkError")) {
         activeJob = "paused";
         currentProgress = null;
       } else {
