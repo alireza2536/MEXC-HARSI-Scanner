@@ -686,16 +686,17 @@ export function createLocalSqliteStore(sqliteConnection) {
                   LIMIT 1
                 ) AS previous_close_price,
                 ${vwapSelect}
-         FROM (
-           SELECT symbol, open_time, close_time, ha_close, ha_open, ha_high, ha_low,
-                  rsi_close, scan_match, calculation_version,
-                  ROW_NUMBER() OVER (PARTITION BY symbol ORDER BY open_time DESC) AS position
+         FROM ${tables.harsi} latest
+         INNER JOIN (
+           SELECT symbol, MAX(open_time) AS latest_open_time
            FROM ${tables.harsi}
-         ) latest
+           GROUP BY symbol
+         ) latest_key
+           ON latest_key.symbol = latest.symbol
+          AND latest_key.latest_open_time = latest.open_time
          LEFT JOIN ${tables.candles} current_candle
            ON current_candle.symbol = latest.symbol AND current_candle.open_time = latest.open_time
          ${vwapJoin}
-         WHERE latest.position = 1
          ORDER BY latest.close_time DESC, latest.symbol ASC LIMIT ?`,
         queryValues
       );
