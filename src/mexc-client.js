@@ -521,6 +521,7 @@ export class MexcClient {
     fallbackToProxy = true,
     fallbackToDirect = false,
     deferAdaptiveFailure = false,
+    suppressAdaptiveFailureFinalization = false,
     skipConnectivityRecovery = false,
     skipNetworkPause = false
   } = {}) {
@@ -844,7 +845,8 @@ export class MexcClient {
               routeMode: "direct",
               fallbackToProxy: false,
               fallbackToDirect: false,
-              deferAdaptiveFailure: true
+              deferAdaptiveFailure: true,
+              suppressAdaptiveFailureFinalization: true
             });
           } catch (directError) {
             if (this.signal?.aborted || directError?.name === "AbortError") {
@@ -881,7 +883,7 @@ export class MexcClient {
             throw fallbackError;
           }
         }
-        if (deferAdaptiveFailure && !fallbackToDirect) {
+        if (deferAdaptiveFailure && !fallbackToDirect && !suppressAdaptiveFailureFinalization) {
           this.waitForRequestSlot.recordAdaptiveFailure?.();
         }
         if (error?.retryableMexcResponse && attempt < effectiveMaxAttempts - 1) {
