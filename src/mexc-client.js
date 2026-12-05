@@ -524,7 +524,7 @@ export class MexcClient {
     if (routeMode === "auto" && this.networkRecoveryPromise && !skipConnectivityRecovery) {
       const recovered = await this.networkRecoveryPromise;
       if (!recovered) {
-        const offlineError = new Error("اینترنت دستگاه پس از ۳۰ ثانیه وصل نشد؛ تمام به‌روزرسانی‌ها لغو شدند.");
+        const offlineError = new Error("اینترنت دستگاه پس از ۳۰ ثانیه وصل نشد؛ تمام به‌روزرسانی‌ها لغو و تغییرات ذخیره‌نشده بازگردانی شدند.");
         offlineError.name = "MexcNetworkError";
         throw offlineError;
       }
@@ -608,7 +608,7 @@ export class MexcClient {
         if (!hasNetworkCause(error)) throw error;
         const recovered = await this.#waitForNetworkRecovery(error);
         if (!recovered) {
-          const offlineError = new Error("اینترنت دستگاه پس از ۳۰ ثانیه وصل نشد؛ تمام به‌روزرسانی‌ها لغو شدند.");
+          const offlineError = new Error("اینترنت دستگاه پس از ۳۰ ثانیه وصل نشد؛ تمام به‌روزرسانی‌ها لغو و تغییرات ذخیره‌نشده بازگردانی شدند.");
           offlineError.name = "MexcNetworkError";
           offlineError.cause = error;
           throw offlineError;
