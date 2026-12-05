@@ -1226,16 +1226,18 @@ function render(job){
   }
   const showUpdateStats=scanActive;
   document.querySelector(".progress-details").style.display=showUpdateStats?"flex":"none";
-  const timeframeProgressEl=document.getElementById("timeframeProgress");
-  const timeframeProgress=Array.isArray(job.progress?.timeframeProgress)?job.progress.timeframeProgress:[];
-  timeframeProgressEl.hidden=!scanActive||timeframeProgress.length===0;
-  if(!timeframeProgressEl.hidden){
-    const timeframeLabels={Min5:"۵ دقیقه",Min15:"۱۵ دقیقه",Min60:"۶۰ دقیقه"};
-    timeframeProgressEl.innerHTML=timeframeProgress.map(item=>{
-      const state=item.status==="active"?"is-active":item.status==="completed"?"is-completed":"";
-      const percent=Math.max(0,Math.min(100,Number(item.percent)||0));
-      return `<span class="timeframe-progress-item ${state}">${timeframeLabels[item.timeframe]||item.timeframe} ${percent}٪</span>`;
-    }).join("");
+  const timeframeProgressEl=document.getElementById?.("timeframeProgress");
+  if(timeframeProgressEl){
+    const timeframeProgress=Array.isArray(job.progress?.timeframeProgress)?job.progress.timeframeProgress:[];
+    timeframeProgressEl.hidden=!scanActive||timeframeProgress.length===0;
+    if(!timeframeProgressEl.hidden){
+      const timeframeLabels={Min5:"۵ دقیقه",Min15:"۱۵ دقیقه",Min60:"۶۰ دقیقه"};
+      timeframeProgressEl.innerHTML=timeframeProgress.map(item=>{
+        const state=item.status==="active"?"is-active":item.status==="completed"?"is-completed":"";
+        const percent=Math.max(0,Math.min(100,Number(item.percent)||0));
+        return `<span class="timeframe-progress-item ${state}">${timeframeLabels[item.timeframe]||item.timeframe} ${percent}٪</span>`;
+      }).join("");
+    }
   }
   message.textContent=job.progress?.warning||job.progress?.networkMessage||job.progress?.networkNotice|| (cancelling?"در حال توقف کامل پردازش...":queued?"در حال آماده‌سازی تایم‌فریم بعدی...":preparing?"دریافت اطلاعات بازار از MEXC...":job.progress?.stage==="committing"?"در حال ثبت نهایی تراکنش SQLite...":job.progress?.stage==="finalizing"?"در حال نهایی‌سازی: "+(job.progress.finalizationStage||"آماده‌سازی ذخیره‌سازی"):"پردازش کل: "+Number(processed).toLocaleString("en-US")+" از "+Number(total).toLocaleString("en-US"));
   errorCount.textContent="خطا: "+Number(failed).toLocaleString("en-US");
