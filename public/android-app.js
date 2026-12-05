@@ -305,9 +305,9 @@ async function startAndroidLocalAppOnce({ onStatus } = {}) {
           updated: timeframeSnapshots.reduce((sum, item) => sum + (Number(item.updated) || 0), 0),
           failed: timeframeSnapshots.reduce((sum, item) => sum + (Number(item.failed) || 0), 0),
           skipped: timeframeSnapshots.reduce((sum, item) => sum + (Number(item.skipped) || 0), 0),
-          errors: timeframeProgress.flatMap((item) => item.errors || []),
-          errorCounts: Object.fromEntries([...new Set(timeframeProgress.flatMap((item) => Object.keys(item.errorCounts || {})))]
-            .map((key) => [key, timeframeProgress.reduce((sum, item) => sum + (Number(item.errorCounts?.[key]) || 0), 0)]))
+          errors: timeframeSnapshots.flatMap((item) => item.errors || []),
+          errorCounts: Object.fromEntries([...new Set(timeframeSnapshots.flatMap((item) => Object.keys(item.errorCounts || {})))]
+            .map((key) => [key, timeframeSnapshots.reduce((sum, item) => sum + (Number(item.errorCounts?.[key]) || 0), 0)]))
         };
         const uniqueErrors = [...new Map(combined.errors.map((item) =>
           [String(item.timeframe) + "|" + String(item.symbol).toUpperCase() + "|" + (item.stage || "scan"), item]
@@ -476,9 +476,15 @@ async function startAndroidLocalAppOnce({ onStatus } = {}) {
             failed: value.failedContracts,
             skipped: value.skippedContracts
           });
+          const completedProgress = getTimeframeProgress();
+          const completedAggregate = completedProgress.reduce((sum, item) => sum + item.processed, 0);
+          const completedTotal = eligibleContracts.length * timeframes.length;
           currentProgress = {
             ...(currentProgress || {}),
-            timeframeProgress: getTimeframeProgress()
+            processed: completedAggregate,
+            total: completedTotal,
+            remaining: Math.max(0, completedTotal - completedAggregate),
+            timeframeProgress: completedProgress
           };
           publish();
           const metricsAfterTimeframe = requestLimiter.getMetrics?.() || null;
