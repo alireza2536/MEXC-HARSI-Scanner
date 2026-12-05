@@ -645,13 +645,23 @@ test("historical backfill retries a missing candle and completes the window", as
       return attempts === 1 ? [] : [missing];
     }
   };
+  const timingMetrics = {};
   const result = await getLocalHistoricalCandles(
-    store, mexc, symbol, currentOpen, undefined, "Min15", intervalSeconds
+    store, mexc, symbol, currentOpen, undefined, "Min15", intervalSeconds, null, timingMetrics
   );
   assert.equal(attempts, 2);
   assert.equal(result.candles.length, 2323);
   assert.equal(result.candles[1161].open_time, missing.open_time);
   assert.ok(result.newCandles.some((item) => item.open_time === missing.open_time));
+  assert.equal(timingMetrics.historyExpectedCandles, 2323);
+  assert.equal(timingMetrics.historyCachedCandles, 2322);
+  assert.equal(timingMetrics.historyMissingCandles, 1);
+  assert.equal(timingMetrics.historyMissingRanges, 1);
+  assert.equal(timingMetrics.historyPartialCacheSymbols, 1);
+  assert.equal(timingMetrics.historyEmptyCacheSymbols || 0, 0);
+  assert.equal(timingMetrics.historyMexcRequests, 2);
+  assert.equal(timingMetrics.historyRetryAttempts, 1);
+  assert.equal(timingMetrics.historyDownloadedCandles, 1);
 });
 
 
