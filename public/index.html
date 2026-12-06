@@ -357,11 +357,13 @@
         addHistory("کندل باقی‌مانده پس از Backfill", "historyRemainingMissingCandles");
         addHistory("بازه باقی‌مانده پس از Backfill", "historyRemainingMissingRanges");
         addHistory("ارزهای دارای تاریخچه ناقص پس از Backfill", "historySymbolsWithRemainingMissingCandles");
-        addHistory("درخواست تاریخچه", "historyMexcRequests");
+        addHistory("فراخوانی‌های تاریخچه", "historyMexcRequests");
+        addHistory("تلاش‌های واقعی HTTP تاریخچه", "historyMexcNetworkAttempts");
+        addHistory("بیشترین تلاش HTTP برای هر بازه", "historyMaxNetworkAttemptsPerChunk");
         addHistory("ارزهای دارای درخواست", "historySymbolsWithMexcRequest");
-        addHistory("بیشترین درخواست برای یک ارز", "historyMaxRequestsPerSymbol");
-        addHistory("تلاش مجدد", "historyRetryAttempts");
-        addHistory("خطای درخواست تاریخچه", "historyMexcRequestFailures");
+        addHistory("بیشترین فراخوانی برای یک ارز", "historyMaxRequestsPerSymbol");
+        addHistory("تلاش مجدد Backfill", "historyRetryAttempts");
+        addHistory("فراخوانی‌های تاریخچه ناموفق", "historyMexcRequestFailures");
         addHistory("تاریخچه ناکامل", "historyIncompleteSymbols");
         if (historyParts.length) lines.push("جزئیات تاریخچه: " + historyParts.join(" | "));
         const timingParts = [];
@@ -384,6 +386,23 @@
           requestParts.push("موفق " + numberOrDash(requests.successfulRequests));
           requestParts.push("ناموفق " + numberOrDash(requests.failedAttempts));
           requestParts.push("محدودیت 429 " + numberOrDash(requests.rateLimitResponses));
+        }
+        const failureLabels = {
+          timeout: "Timeout", transport: "Network", http_429: "HTTP 429",
+          http_5xx: "HTTP 5xx", http_error: "HTTP other", api_rate_limit: "API limit",
+          api_error: "API error", json_parse: "JSON", validation_or_other: "Other"
+        };
+        const categorizedFailures = Object.entries(requests.failureCategories || {})
+          .filter(([, count]) => Number(count) > 0)
+          .map(([category, count]) => (failureLabels[category] || category) + " " + numberOrDash(count));
+        if (categorizedFailures.length) requestParts.push("نوع خطا: " + categorizedFailures.join(" | "));
+        const failureSamples = Array.isArray(requests.failureSamples) ? requests.failureSamples : [];
+        if (failureSamples.length) {
+          requestParts.push("نمونه خطا: " + failureSamples.map((sample) => [
+            sample.category, sample.route, sample.timeframe, sample.symbol,
+            sample.stage, sample.httpStatus ? "HTTP " + sample.httpStatus : "",
+            sample.durationMs != null ? msValue(sample.durationMs) : ""
+          ].filter(Boolean).join("/")).join("; "));
         }
         if (requests.responseTimeAverageMs != null) requestParts.push("میانگین پاسخ " + msValue(requests.responseTimeAverageMs));
         if (requests.responseTimeMaxMs != null) requestParts.push("بیشترین پاسخ " + msValue(requests.responseTimeMaxMs));
