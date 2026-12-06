@@ -88,8 +88,7 @@ test("scan batches write directly inside one open SQLite transaction", async () 
     contract: { symbol: "BTC_USDT" },
     historicalCandles: [historical],
     current,
-    currentHarsi: harsiRow(current),
-    currentVwap: { vwap_daily: 1.2, daily_candle_count: 20 }
+    currentHarsi: harsiRow(current)
   }], "Min15");
 
   assert.deepEqual(db.events, ["begin"]);
@@ -98,8 +97,21 @@ test("scan batches write directly inside one open SQLite transaction", async () 
   const sql = db.sets[0].set.map((operation) => operation.statement).join("\n");
   assert.match(sql, /mexc_futures_ohlcv_15m/);
   assert.match(sql, /mexc_harsi_results_15m/);
-  assert.match(sql, /mexc_daily_vwap/);
-  assert.equal(db.sets[0].set.length, 4);
+  assert.doesNotMatch(sql, /mexc_daily_vwap/, "VWAP must not be written with per-symbol candle batches");
+  assert.equal(db.sets[0].set.length, 3);
+
+  const persistedCount = await store.persistDailyVwapBatch([{
+    symbol: "BTC_USDT",
+    utc_date: "2026-11-24",
+    vwap_daily: 1.2,
+    daily_candle_count: 20
+  }]);
+  assert.equal(persistedCount, 1);
+  assert.equal(db.sets.length, 2);
+  assert.equal(db.sets[1].transaction, false, "VWAP batch must join the same open scan transaction");
+  const vwapSql = db.sets[1].set.map((operation) => operation.statement).join("\n");
+  assert.match(vwapSql, /INSERT INTO mexc_daily_vwap/);
+  assert.deepEqual(db.sets[1].set[0].values, ["BTC_USDT", "2026-11-24", 1.2, 20]);
   await store.rollbackScanTransaction();
   assert.deepEqual(db.events, ["begin", "rollback"]);
 });
@@ -416,7 +428,7 @@ test("persistCurrentBatch flushes SQLite operations in bounded 500-entry chunks"
     currentHarsi: harsiRow(current)
   }], "Min15");
 
-  assert.deepEqual(db.sets.map(({ set }) => set.length), [500, 4]);
+  assert.deepEqual(db.sets.map(({ set }) => set.length), [500, 3]);
   assert.ok(db.sets.every(({ transaction }) => transaction === false));
   assert.deepEqual(db.events, ["begin"]);
   await store.rollbackScanTransaction();

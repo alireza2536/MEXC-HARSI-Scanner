@@ -91,12 +91,13 @@ test("15-minute scanner uses only the last fully closed candle for HARSI and res
   );
   const lastClosed = history.at(-1);
   const previousClosed = history.at(-2);
-  const calls = { maxPrice: null, persist: [], pruneHistory: 0, pruneResults: 0, candleRequests: 0 };
+  const calls = { maxPrice: null, persist: [], persistVwap: [], pruneHistory: 0, pruneResults: 0, candleRequests: 0 };
   const store = {
     async initialize() {},
     async pruneExpiredHarsi() { calls.pruneResults += 1; },
     async getHistoricalCandles() { return history; },
     async persistCurrentBatch(items) { calls.persist.push(...items); },
+    async persistDailyVwapBatch(rows) { calls.persistVwap.push(rows); },
     async pruneCandleHistory() { calls.pruneHistory += 1; },
     async upsertCandles() { assert.fail("A complete cache must not be backfilled."); }
   };
@@ -132,8 +133,15 @@ test("15-minute scanner uses only the last fully closed candle for HARSI and res
   assert.equal(progress[0].total, 1);
   assert.deepEqual(progress[0].resultsDelta, []);
   assert.equal(progress.at(-1).processed, 1);
-  assert.equal(progress.flatMap((item) => item.resultsDelta || []).length, summary.results.length);
-  assert.deepEqual(progress.flatMap((item) => item.resultsDelta || []), summary.results);
+  assert.equal(progress.filter((item) => item.stage === "vwap_completed").flatMap((item) => item.resultsDelta || []).length, summary.results.length);
+  const vwapCompletedProgress = progress.find((item) => item.stage === "vwap_completed");
+  assert.ok(vwapCompletedProgress, "VWAP must publish a single completion stage after symbol scanning");
+  assert.deepEqual(vwapCompletedProgress.resultsDelta, summary.results);
+  assert.equal(progress.filter((item) => item.stage === "calculating_vwap").length, 1);
+  assert.equal(calls.persistVwap.length, 1);
+  assert.equal(calls.persistVwap[0].length, 1);
+  assert.equal(calls.persistVwap[0][0].symbol, symbol);
+  assert.equal(typeof calls.persistVwap[0][0].vwap_daily, "number");
   assert.equal(progress.every((item) => !Object.hasOwn(item, "results")), true);
   assert.equal(progress[0].errors, progress.at(-1).errors);
   assert.equal(progress[0].errorCounts, progress.at(-1).errorCounts);
@@ -160,7 +168,7 @@ test("15-minute scanner uses only the last fully closed candle for HARSI and res
   assert.equal(calls.persist[0].currentHarsi.open_time, lastClosed.open_time);
   assert.equal(typeof summary.results[0].haClose, "number");
   assert.equal(typeof summary.results[0].vwapDaily, "number");
-  assert.equal(typeof calls.persist[0].currentVwap.vwap_daily, "number");
+  assert.equal(Object.hasOwn(calls.persist[0], "currentVwap"), false);
 });
 
 test("local scanner supports the 1-hour timeframe with hourly candle spacing", async () => {
@@ -449,7 +457,7 @@ test("5-minute scanner reads shared daily VWAP without requesting or calculating
   assert.equal(persisted.current.open_time, lastClosed.open_time);
   assert.equal(persisted.previous.open_time, previousClosed.open_time);
   assert.equal(persisted.currentHarsi.open_time, lastClosed.open_time);
-  assert.equal(persisted.currentVwap, null);
+  assert.equal(Object.hasOwn(persisted, "currentVwap"), false);
   assert.equal(Object.hasOwn(summary.results[0], "vwapDaily"), false);
   assert.equal(summary.results[0].candleClose, lastClosed.close_price);
   assert.equal(summary.results[0].previousCandleClose, previousClosed.close_price);

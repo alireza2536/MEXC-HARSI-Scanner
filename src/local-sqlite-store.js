@@ -417,20 +417,6 @@ export function createLocalSqliteStore(sqliteConnection) {
           }
           queueOperation({ statement: candleStatement, values: valuesFor(item.current, CANDLE_COLUMNS) });
           queueOperation({ statement: harsiStatement, values: valuesFor(item.currentHarsi, HARSI_COLUMNS) });
-          if (timeframe === "Min15") {
-            const utcDate = item.currentVwap?.utc_date || item.current.open_time.slice(0, 10);
-            queueOperation({
-              statement: `INSERT INTO mexc_daily_vwap
-                (symbol, utc_date, vwap_daily, daily_candle_count)
-                VALUES (?, ?, ?, ?)
-                ON CONFLICT(symbol, utc_date) DO UPDATE SET
-                  vwap_daily = excluded.vwap_daily,
-                  daily_candle_count = excluded.daily_candle_count,
-                  updated_at = CURRENT_TIMESTAMP`,
-              values: [item.current.symbol, utcDate,
-                item.currentVwap?.vwap_daily ?? null, item.currentVwap?.daily_candle_count ?? 0]
-            });
-          }
           if (operations.length >= 500) await flushOperations();
 
           if (timeframe === "Min60") {
@@ -471,6 +457,39 @@ export function createLocalSqliteStore(sqliteConnection) {
 
         await flushOperations();
         return rollingRows;
+      }, signal);
+    },
+    // Persist all daily VWAP values together after the complete Min15 symbol
+    // fetch phase, still inside the caller-owned scan-wide transaction.
+    async persistDailyVwapBatch(rows, signal) {
+      throwIfAborted(signal);
+      if (!Array.isArray(rows)) throw new TypeError("Daily VWAP rows must be an array.");
+      if (rows.length === 0) return 0;
+      await initialize();
+      return serializeWrite(async () => {
+        throwIfAborted(signal);
+        if (!scanTransactionActive) throw new Error("Daily VWAP persistence requires an active scan transaction.");
+        const statement = `INSERT INTO mexc_daily_vwap
+          (symbol, utc_date, vwap_daily, daily_candle_count)
+          VALUES (?, ?, ?, ?)
+          ON CONFLICT(symbol, utc_date) DO UPDATE SET
+            vwap_daily = excluded.vwap_daily,
+            daily_candle_count = excluded.daily_candle_count,
+            updated_at = CURRENT_TIMESTAMP`;
+        const operations = rows.map((row) => {
+          if (typeof row.symbol !== "string" || !row.symbol
+              || typeof row.utc_date !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(row.utc_date)
+              || !Number.isInteger(row.daily_candle_count) || row.daily_candle_count < 0
+              || (row.vwap_daily !== null && !Number.isFinite(row.vwap_daily))) {
+            throw new TypeError("Invalid daily VWAP row.");
+          }
+          return {
+            statement,
+            values: [row.symbol, row.utc_date, row.vwap_daily, row.daily_candle_count]
+          };
+        });
+        await executeScanOperations(operations, signal);
+        return operations.length;
       }, signal);
     },
     async commitScan(
