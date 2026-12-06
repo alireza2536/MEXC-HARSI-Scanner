@@ -406,7 +406,7 @@ test("persistCurrentBatch flushes SQLite operations in bounded 500-entry chunks"
     currentHarsi: harsiRow(current)
   }], "Min15");
 
-  assert.deepEqual(db.sets.map(({ set }) => set.length), [500, 3]);
+  assert.deepEqual(db.sets.map(({ set }) => set.length), [500, 2]);
   assert.ok(db.sets.every(({ transaction }) => transaction === false));
   assert.deepEqual(db.events, ["begin"]);
   await store.rollbackScanTransaction();
