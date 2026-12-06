@@ -212,6 +212,8 @@ test("network timeout failures remain diagnostic but do not increase limiter pre
   const originalFetch = globalThis.fetch;
   const requestLimiter = createMexcRequestLimiter();
   globalThis.fetch = async () => {
+    // Ensure the diagnostic duration is measurably positive even on fast CI runners.
+    await new Promise((resolve) => setTimeout(resolve, 10));
     throw new TypeError("Network timeout");
   };
 
