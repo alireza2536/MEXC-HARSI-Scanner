@@ -96,9 +96,9 @@ test("scan batches write directly inside one open SQLite transaction", async () 
   assert.equal(db.sets[0].transaction, false, "batch must join the already-open transaction");
   const sql = db.sets[0].set.map((operation) => operation.statement).join("\n");
   assert.match(sql, /mexc_futures_ohlcv_15m/);
-  assert.match(sql, /mexc_harsi_results_15m/);
+  assert.doesNotMatch(sql, /mexc_harsi_results_/);
   assert.doesNotMatch(sql, /mexc_daily_vwap/, "VWAP must not be written with per-symbol candle batches");
-  assert.equal(db.sets[0].set.length, 3);
+  assert.equal(db.sets[0].set.length, 2);
 
   const persistedCount = await store.persistDailyVwapBatch([{
     symbol: "BTC_USDT",
@@ -116,7 +116,7 @@ test("scan batches write directly inside one open SQLite transaction", async () 
   assert.deepEqual(db.events, ["begin", "rollback"]);
 });
 
-test("Min5 candle batches persist HARSI immediately and never write daily VWAP", async () => {
+test("Min5 candle batches persist candles only and never write daily VWAP", async () => {
   const db = fakeConnection();
   const store = createLocalSqliteStore(db);
   await store.initialize();
@@ -128,7 +128,7 @@ test("Min5 candle batches persist HARSI immediately and never write daily VWAP",
   }], "Min5");
   const candleSql = db.sets[0].set.map((operation) => operation.statement).join("\\n");
   assert.match(candleSql, /mexc_futures_ohlcv_5m/);
-  assert.match(candleSql, /mexc_harsi_results_5m/);
+  assert.doesNotMatch(candleSql, /mexc_harsi_results_/);
   assert.doesNotMatch(candleSql, /mexc_daily_vwap/);
 
 
@@ -169,7 +169,7 @@ test("scan can abort during finalization before the SQLite COMMIT boundary", asy
     { name: "AbortError" }
   );
 
-  assert.deepEqual(stages, ["پاک‌سازی نتایج HARSI"]);
+  assert.deepEqual(stages, ["پاک‌سازی تاریخچه کندل‌ها"]);
   assert.equal(beforeCommitCalled, false);
   assert.deepEqual(db.events, ["begin"]);
   await store.rollbackScanTransaction();
@@ -193,7 +193,6 @@ test("onBeforeCommit fires only after every cancellable finalization stage", asy
   });
 
   assert.deepEqual(events, [
-    "پاک‌سازی نتایج HARSI",
     "پاک‌سازی تاریخچه کندل‌ها",
     "پاک‌سازی تاریخچه VWAP روزانه",
     "ذخیره زمان‌های به‌روزرسانی",
@@ -218,13 +217,11 @@ test("final cleanup and refresh metadata commit the scan transaction exactly onc
   });
 
   assert.deepEqual(db.events, ["begin", "commit"]);
-  assert.equal(db.sets.length, 5, "initial batch plus four separately timed finalization stages");
+  assert.equal(db.sets.length, 4, "initial batch plus three separately timed finalization stages");
   assert.ok(db.sets.every((batch) => batch.transaction === false));
-  const harsiCleanupSql = db.sets[1].set.map((operation) => operation.statement).join("\n");
-  const candleCleanupSql = db.sets[2].set.map((operation) => operation.statement).join("\n");
-  const vwapCleanup = db.sets[3].set;
-  const refreshSql = db.sets[4].set.map((operation) => operation.statement).join("\n");
-  assert.match(harsiCleanupSql, /DELETE FROM mexc_harsi_results_15m/);
+  const candleCleanupSql = db.sets[1].set.map((operation) => operation.statement).join("\n");
+  const vwapCleanup = db.sets[2].set;
+  const refreshSql = db.sets[3].set.map((operation) => operation.statement).join("\n");
   assert.match(candleCleanupSql, /DELETE FROM mexc_futures_ohlcv_15m/);
   assert.match(vwapCleanup[0].statement, /DELETE FROM mexc_daily_vwap WHERE utc_date < \?/);
   assert.deepEqual(vwapCleanup[0].values, ["2026-11-17"]);
@@ -232,7 +229,6 @@ test("final cleanup and refresh metadata commit the scan transaction exactly onc
   assert.deepEqual(result.timeframes, ["Min15"]);
   assert.ok(result.timingMetrics);
   for (const key of [
-    "harsiCleanupMs",
     "candleCleanupMs",
     "dailyVwapCleanupMs",
     "refreshStateWriteMs",
@@ -246,7 +242,7 @@ test("final cleanup and refresh metadata commit the scan transaction exactly onc
   assert.ok(result.timingMetrics.scanTransactionOpenMs >= result.timingMetrics.sqliteCommitMs);
 });
 
-test("Min240 batch persists direct 4h candles and HARSI in the scan transaction", async () => {
+test("Min240 batch persists direct 4h candles without a historical HARSI table", async () => {
   const db = fakeConnection();
   const store = createLocalSqliteStore(db);
   await store.initialize();
@@ -260,54 +256,68 @@ test("Min240 batch persists direct 4h candles and HARSI in the scan transaction"
   const operations = db.sets.flatMap((entry) => entry.set);
   const sql = operations.map((operation) => operation.statement).join("\n");
   assert.match(sql, /INSERT INTO mexc_futures_ohlcv_4h/);
-  assert.match(sql, /INSERT INTO mexc_harsi_results_4h/);
+  assert.doesNotMatch(sql, /mexc_harsi_results_/);
   assert.doesNotMatch(sql, /mexc_futures_ohlcv_1h/);
   assert.equal(db.sets.every((entry) => entry.transaction === false), true);
   await store.rollbackScanTransaction();
 });
 
-test("saved daily VWAP joins Min15, Min60, and Min240 results, but never Min5", async () => {
+test("latest HARSI display is read from compact state and separate price-filter candles", async () => {
   const db = fakeConnection();
   const store = createLocalSqliteStore(db);
   await store.initialize();
 
-  await store.getLatestHarsiResults(100, "Min15", "2026-11-24");
+  await store.getIncrementalHarsiResultsBatch(["BTC_USDT"], "Min15", "2026-11-24");
+  assert.match(db.queries.at(-1).statement, /mexc_incremental_harsi_state/);
+  assert.match(db.queries.at(-1).statement, /mexc_price_filter_candles/);
   assert.match(db.queries.at(-1).statement, /LEFT JOIN mexc_daily_vwap/);
-  assert.deepEqual(db.queries.at(-1).values, ["Min15", "Min15", "2026-11-24", 100]);
+  assert.doesNotMatch(db.queries.at(-1).statement, /mexc_harsi_results_/);
+  assert.deepEqual(db.queries.at(-1).values, ["2026-11-24", "Min15", "BTC_USDT"]);
 
-  await store.getLatestHarsiResults(100, "Min60", "2026-11-24");
-  assert.match(db.queries.at(-1).statement, /LEFT JOIN mexc_daily_vwap/);
-  assert.deepEqual(db.queries.at(-1).values, ["Min60", "Min60", "2026-11-24", 100]);
-
-  await store.getLatestHarsiResults(100, "Min240", "2026-11-24");
-  assert.match(db.queries.at(-1).statement, /mexc_harsi_results_4h/);
-  assert.match(db.queries.at(-1).statement, /LEFT JOIN mexc_daily_vwap/);
-  assert.deepEqual(db.queries.at(-1).values, ["Min240", "Min240", "2026-11-24", 100]);
-
-  await store.getLatestHarsiResults(100, "Min5", "2026-11-24");
+  await store.getIncrementalHarsiResultsBatch(["BTC_USDT"], "Min5", "2026-11-24");
   assert.doesNotMatch(db.queries.at(-1).statement, /mexc_daily_vwap/);
-  assert.deepEqual(db.queries.at(-1).values, ["Min5", "Min5", 100]);
-
-  const latestResultsSql = db.queries.at(-1).statement;
-  assert.match(latestResultsSql, /MAX\(open_time\) AS latest_open_time/);
-  assert.match(latestResultsSql, /GROUP BY symbol/);
-  assert.match(latestResultsSql, /latest_key\.latest_open_time = latest\.open_time/);
-  assert.doesNotMatch(latestResultsSql, /ROW_NUMBER\(\) OVER/);
+  assert.deepEqual(db.queries.at(-1).values, ["Min5", "BTC_USDT"]);
 });
 
-test("saved 4h result compatibility method reads direct 4h HARSI rows with daily VWAP", async () => {
-  const db = fakeConnection();
-  const store = createLocalSqliteStore(db);
-  await store.initialize();
+test("initialization drops legacy historical HARSI result tables", async (t) => {
+  const { DatabaseSync } = await import("node:sqlite");
+  const database = new DatabaseSync(":memory:");
+  const connection = {
+    async execute(statement) { database.exec(statement); },
+    async query(statement, values = []) {
+      return { values: database.prepare(statement).all(...values) };
+    },
+    async run(statement, values = []) {
+      const result = database.prepare(statement).run(...values);
+      return { changes: { changes: Number(result.changes) } };
+    },
+    async executeSet(operations, transaction) {
+      if (transaction) database.exec("BEGIN");
+      try {
+        for (const operation of operations) database.prepare(operation.statement).run(...(operation.values || []));
+        if (transaction) database.exec("COMMIT");
+        return { changes: { changes: operations.length } };
+      } catch (error) {
+        if (transaction) database.exec("ROLLBACK");
+        throw error;
+      }
+    },
+    async beginTransaction() { database.exec("BEGIN"); },
+    async commitTransaction() { database.exec("COMMIT"); },
+    async rollbackTransaction() { database.exec("ROLLBACK"); }
+  };
+  t.after(() => database.close());
 
-  await store.getLatestFourHourResults(100);
-  assert.match(db.queries.at(-1).statement, /mexc_harsi_results_4h/);
-  assert.match(db.queries.at(-1).statement, /LEFT JOIN mexc_daily_vwap/);
-  assert.equal(db.queries.at(-1).values[0], "Min240");
-  assert.equal(db.queries.at(-1).values[1], "Min240");
-  assert.equal(db.queries.at(-1).values[3], 100);
-  assert.equal(typeof db.queries.at(-1).values[2], "string");
-  assert.equal(db.queries.at(-1).values[2].length, 10);
+  database.exec("CREATE TABLE mexc_harsi_results_15m (symbol TEXT, open_time TEXT)");
+  database.exec("CREATE TABLE mexc_harsi_results_5m (symbol TEXT, open_time TEXT)");
+  database.exec("CREATE TABLE mexc_harsi_results_1h (symbol TEXT, open_time TEXT)");
+  database.exec("CREATE TABLE mexc_harsi_results_4h (symbol TEXT, open_time TEXT)");
+  const store = createLocalSqliteStore(connection);
+  await store.initialize();
+  const legacyTables = database.prepare(
+    "SELECT name FROM sqlite_master WHERE type = 'table' AND name LIKE 'mexc_harsi_results_%'"
+  ).all();
+  assert.deepEqual(legacyTables, []);
 });
 
 test("commitScan rejects when a scan transaction was not started", async () => {
