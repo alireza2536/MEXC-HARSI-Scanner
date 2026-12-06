@@ -19,6 +19,23 @@ export function calculateDailyVwap(candles,nowMs=Date.now()){
  return {vwap_daily:totalVolume>0?priceVolume/totalVolume:null,daily_candle_count:dailyCandleCount};
 }
 
+/**
+ * Calculate the daily VWAP rows only after the caller has collected all
+ * symbols' closed 15m candles. This keeps network work out of the VWAP phase.
+ */
+export function calculateDailyVwapBatch(symbolCandles, nowMs = Date.now()) {
+ if (!Array.isArray(symbolCandles)) throw new TypeError("VWAP batch must be an array.");
+ if (!Number.isFinite(nowMs)) throw new TypeError("VWAP calculation time must be a finite timestamp.");
+ const utcDayStart = new Date(nowMs);
+ utcDayStart.setUTCHours(0, 0, 0, 0);
+ const utcDate = utcDayStart.toISOString().slice(0, 10);
+ return symbolCandles.map(({ symbol, candles }) => {
+  if (typeof symbol !== "string" || !symbol) throw new TypeError("A symbol is required for daily VWAP.");
+  const result = calculateDailyVwap(candles, nowMs);
+  return { symbol, utc_date: utcDate, ...result };
+ });
+}
+
 /** Validate values shared by VWAP crossing predicates. */
 function validCrossValues(previousClose, currentClose, vwap) {
  const validInput = (value) => value !== null && value !== undefined
