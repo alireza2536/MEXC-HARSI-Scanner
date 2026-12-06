@@ -288,51 +288,107 @@ export function createLocalSqliteStore(sqliteConnection) {
       const tables = tablesFor(timeframe);
       const safeLimit = Math.max(1, Math.min(HISTORY_CANDLES, Math.floor(Number(limit) || HISTORY_CANDLES)));
       let result;
-      if (timeframe === "Min5" || timeframe === "Min60") {
-        // Min5 and Min60 both use bounded primary-key range scans per symbol.
-        // One UNION ALL query handles each 50-symbol batch without ranking every
-        // matching row; the batch stays below SQLite's compound-SELECT limit.
-        const perSymbolQueries = uniqueSymbols.map(() =>
-          `SELECT * FROM (
+      let compactHistories = null;
+      if (timeframe === "Min5") {
+        // Compact JSON rows reduce repeated object keys and native-to-JS
+        // marshalling across the Capacitor bridge for the 1.2M-row HARSI read.
+        // Each inner query remains a bounded primary-key range scan.
+        const compactQueries = uniqueSymbols.map(() =>
+          `SELECT ? AS symbol,
+             (SELECT json_group_array(json_array(
+                open_time, close_time, open_price, high_price, low_price,
+                close_price, volume, amount
+              ))
+              FROM (
+                SELECT open_time, close_time, open_price, high_price, low_price,
+                       close_price, volume, amount
+                FROM (
+                  SELECT open_time, close_time, open_price, high_price, low_price,
+                         close_price, volume, amount
+                  FROM ${tables.candles}
+                  WHERE symbol = ? AND open_time < ?
+                  ORDER BY open_time DESC
+                  LIMIT ?
+                ) AS newest
+                ORDER BY open_time ASC
+              )) AS candles_json`
+        );
+        try {
+          result = await sqliteConnection.query(
+            compactQueries.join("\nUNION ALL\n"),
+            uniqueSymbols.flatMap((symbol) => [symbol, symbol, beforeOpenTime, safeLimit])
+          );
+          compactHistories = Object.create(null);
+          for (const row of result.values || []) {
+            const candles = JSON.parse(row.candles_json || "[]");
+            compactHistories[row.symbol] = candles.map((values) => ({
+              symbol: row.symbol,
+              open_time: values[0],
+              close_time: values[1],
+              open_price: values[2],
+              high_price: values[3],
+              low_price: values[4],
+              close_price: values[5],
+              volume: values[6],
+              amount: values[7]
+            }));
+          }
+        } catch (error) {
+          const message = String(error?.message || error).toLowerCase();
+          if (!message.includes("json")) throw error;
+          // Compatibility fallback for older SQLite builds without JSON1.
+          compactHistories = null;
+          result = null;
+        }
+      }
+      if (!compactHistories) {
+        if (timeframe === "Min5" || timeframe === "Min60") {
+          // Bounded primary-key range scans; one UNION ALL query per 50 symbols.
+          const perSymbolQueries = uniqueSymbols.map(() =>
+            `SELECT * FROM (
+               SELECT ${CANDLE_COLUMNS.join(", ")}
+               FROM ${tables.candles}
+               WHERE symbol = ? AND open_time < ?
+               ORDER BY open_time DESC
+               LIMIT ?
+             )`
+          );
+          result = await sqliteConnection.query(
+            `SELECT ${CANDLE_COLUMNS.join(", ")}
+             FROM (${perSymbolQueries.join("\nUNION ALL\n")}) AS recent_history`,
+            uniqueSymbols.flatMap((symbol) => [symbol, beforeOpenTime, safeLimit])
+          );
+        } else {
+          const placeholders = uniqueSymbols.map(() => "?").join(", ");
+          result = await sqliteConnection.query(
+            `WITH ranked_history AS (
+               SELECT ${CANDLE_COLUMNS.join(", ")},
+                      ROW_NUMBER() OVER (
+                        PARTITION BY symbol ORDER BY open_time DESC
+                      ) AS history_rank
+               FROM ${tables.candles}
+               WHERE symbol IN (${placeholders}) AND open_time < ?
+             )
              SELECT ${CANDLE_COLUMNS.join(", ")}
-             FROM ${tables.candles}
-             WHERE symbol = ? AND open_time < ?
-             ORDER BY open_time DESC
-             LIMIT ?
-           )`
-        );
-        result = await sqliteConnection.query(
-          `SELECT ${CANDLE_COLUMNS.join(", ")}
-           FROM (${perSymbolQueries.join("\nUNION ALL\n")}) AS recent_history`,
-          uniqueSymbols.flatMap((symbol) => [symbol, beforeOpenTime, safeLimit])
-        );
-      } else {
-        const placeholders = uniqueSymbols.map(() => "?").join(", ");
-        result = await sqliteConnection.query(
-          `WITH ranked_history AS (
-             SELECT ${CANDLE_COLUMNS.join(", ")},
-                    ROW_NUMBER() OVER (
-                      PARTITION BY symbol ORDER BY open_time DESC
-                    ) AS history_rank
-             FROM ${tables.candles}
-             WHERE symbol IN (${placeholders}) AND open_time < ?
-           )
-           SELECT ${CANDLE_COLUMNS.join(", ")}
-           FROM ranked_history
-           WHERE history_rank <= ?
-           ORDER BY symbol ASC, open_time DESC`,
-          [...uniqueSymbols, beforeOpenTime, safeLimit]
-        );
+             FROM ranked_history
+             WHERE history_rank <= ?
+             ORDER BY symbol ASC, open_time DESC`,
+            [...uniqueSymbols, beforeOpenTime, safeLimit]
+          );
+        }
       }
       const histories = Object.create(null);
-      for (const symbol of uniqueSymbols) histories[symbol] = [];
-      for (const candle of result.values || []) {
-        histories[candle.symbol]?.push(candle);
+      for (const symbol of uniqueSymbols) {
+        histories[symbol] = compactHistories?.[symbol] || [];
+      }
+      if (!compactHistories) {
+        for (const candle of result.values || []) {
+          histories[candle.symbol]?.push(candle);
+        }
       }
       for (const symbol of uniqueSymbols) {
+        if (timeframe === "Min5" && compactHistories) continue;
         if (timeframe === "Min5" || timeframe === "Min60") {
-          // UNION ALL does not guarantee row order. Sort each symbol's bounded
-          // history locally instead of sorting the entire multi-symbol result in SQLite.
           histories[symbol].sort((a, b) => a.open_time.localeCompare(b.open_time));
         } else {
           histories[symbol].reverse();
