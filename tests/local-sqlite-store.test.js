@@ -116,26 +116,35 @@ test("scan batches write directly inside one open SQLite transaction", async () 
   assert.deepEqual(db.events, ["begin", "rollback"]);
 });
 
-test("Min5 batches never persist daily VWAP even if one is supplied", async () => {
+test("Min5 candle batches defer HARSI persistence and never write daily VWAP", async () => {
   const db = fakeConnection();
   const store = createLocalSqliteStore(db);
   await store.initialize();
   await store.beginScanTransaction();
   const current = candle("BTC_USDT", "2026-11-24T00:00:00.000Z");
   await store.persistCurrentBatch([{
-    current, currentHarsi: harsiRow(current),
+    current, currentHarsi: null,
     currentVwap: { utc_date: "2026-11-24", vwap_daily: 1.2, daily_candle_count: 20 }
   }], "Min5");
-  const batchSql = db.sets[0].set.map((operation) => operation.statement).join("\n");
-  assert.match(batchSql, /mexc_futures_ohlcv_5m/);
-  assert.match(batchSql, /mexc_harsi_results_5m/);
-  assert.doesNotMatch(batchSql, /mexc_daily_vwap/);
+  const candleSql = db.sets[0].set.map((operation) => operation.statement).join("\\n");
+  assert.match(candleSql, /mexc_futures_ohlcv_5m/);
+  assert.doesNotMatch(candleSql, /mexc_harsi_results_5m/);
+  assert.doesNotMatch(candleSql, /mexc_daily_vwap/);
+
+  const persistedCount = await store.persistHarsiBatch([harsiRow(current)], "Min5");
+  assert.equal(persistedCount, 1);
+  assert.equal(db.sets.length, 2);
+  assert.equal(db.sets[1].transaction, false, "deferred HARSI must join the scan-wide transaction");
+  const harsiSql = db.sets[1].set.map((operation) => operation.statement).join("\\n");
+  assert.match(harsiSql, /mexc_harsi_results_5m/);
+  assert.doesNotMatch(harsiSql, /mexc_daily_vwap/);
+
   await store.commitScan({
     timeframes: ["Min5"],
     serverNowIso: "2026-11-24T00:01:00.000Z",
     refreshEntries: [{ timeframe: "Min5", candleCloseTime: current.close_time }]
   });
-  const allSql = db.sets.flatMap((batch) => batch.set).map((operation) => operation.statement).join("\n");
+  const allSql = db.sets.flatMap((batch) => batch.set).map((operation) => operation.statement).join("\\n");
   assert.match(allSql, /DELETE FROM mexc_daily_vwap/);
   assert.doesNotMatch(allSql, /INSERT INTO mexc_daily_vwap/);
   assert.deepEqual(db.events, ["begin", "commit"]);
