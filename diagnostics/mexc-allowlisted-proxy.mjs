@@ -16,6 +16,7 @@ const CACHE_TTL_MS = {
   "/api/v1/contract/ticker": 3_000
 };
 const cache = new Map();
+const clients = new Map();
 const upstreamLimiter = createSharedMexcUpstreamLimiter({
   spacingMs: UPSTREAM_SPACING_MS,
   defaultCooldownMs: DEFAULT_UPSTREAM_COOLDOWN_MS
@@ -49,6 +50,25 @@ function applyCors(request, response) {
   response.setHeader("access-control-allow-methods", "GET, OPTIONS");
   response.setHeader("access-control-allow-headers", "Accept");
   response.setHeader("access-control-max-age", "600");
+  return true;
+}
+
+function isClientRateAllowed(ip) {
+  const now = Date.now();
+  const current = clients.get(ip) || { tokens: 30, updatedAt: now };
+  current.tokens = Math.min(30, current.tokens + ((now - current.updatedAt) / 1000) * 12);
+  current.updatedAt = now;
+  if (current.tokens < 1) {
+    clients.set(ip, current);
+    return false;
+  }
+  current.tokens -= 1;
+  clients.set(ip, current);
+  if (clients.size > 10_000) {
+    for (const [key, value] of clients) {
+      if (now - value.updatedAt > 60_000) clients.delete(key);
+    }
+  }
   return true;
 }
 
@@ -115,7 +135,7 @@ async function proxyRequest(path, url, response) {
     return;
   }
 
-  if (inFlight >= MAX_IN_FLIGHT && queued >= MAX_PENDING) {
+  if (queued >= MAX_PENDING) {
     return sendJson(response, 503, { success: false, code: "PROXY_BUSY", message: "Proxy queue is full; retry shortly." });
   }
 
@@ -208,6 +228,12 @@ const server = http.createServer(async (request, response) => {
       normalizedPath: path || null,
       receivedQuery
     });
+  }
+
+  const forwarded = request.headers["x-forwarded-for"]?.split(",")[0]?.trim();
+  const clientIp = forwarded || request.socket.remoteAddress || "unknown";
+  if (!isClientRateAllowed(clientIp)) {
+    return sendJson(response, 429, { success: false, code: "PROXY_CLIENT_RATE_LIMIT", message: "Too many requests from this client; retry shortly." }, { "retry-after": "1" });
   }
 
   await proxyRequest(path, url, response);
