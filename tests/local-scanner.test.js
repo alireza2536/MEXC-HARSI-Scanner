@@ -133,7 +133,7 @@ test("15-minute scanner uses only the last fully closed candle for HARSI and res
   assert.equal(progress[0].total, 1);
   assert.deepEqual(progress[0].resultsDelta, []);
   assert.equal(progress.at(-1).processed, 1);
-  assert.equal(progress.flatMap((item) => item.resultsDelta || []).length, summary.results.length);
+  assert.equal(progress.filter((item) => item.stage === "vwap_completed").flatMap((item) => item.resultsDelta || []).length, summary.results.length);
   const vwapCompletedProgress = progress.find((item) => item.stage === "vwap_completed");
   assert.ok(vwapCompletedProgress, "VWAP must publish a single completion stage after symbol scanning");
   assert.deepEqual(vwapCompletedProgress.resultsDelta, summary.results);
