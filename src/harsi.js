@@ -64,7 +64,7 @@ function toFiniteNumber(value, field, symbol) {
  * settings: HARSI RSI length 210 and Open Smoothing 1.
  * Inputs must be chronological, closed OHLCV candles.
  */
-function calculateHarsiInternal(candles, targetOpenTime = null, onlyTarget = false, assumeChronological = false) {
+function calculateHarsiInternal(candles, targetOpenTime = null, onlyTarget = false, assumeChronological = false, initialState = null, indexOffset = 0, returnState = false) {
   if (!Array.isArray(candles)) throw new TypeError("Candles must be an array.");
 
   // The scanner may skip this check only after getConsecutiveCandleTail
@@ -90,32 +90,33 @@ function calculateHarsiInternal(candles, targetOpenTime = null, onlyTarget = fal
 
   // Keep only rolling Wilder RSI state for close/high/low. This removes
   // three 2323-element RSI arrays and lets HARSI consume each bar immediately.
-  const closeState = createRsiState();
-  const highState = createRsiState();
-  const lowState = createRsiState();
+  const cloneRsiState = (state) => state ? { ...state } : createRsiState();
+  const closeState = cloneRsiState(initialState?.closeState);
+  const highState = cloneRsiState(initialState?.highState);
+  const lowState = cloneRsiState(initialState?.lowState);
   const output = onlyTarget ? null : [];
-  let previousCloseRsi = null;
-  let previousHaOpen = null;
-  let previousHaClose = null;
+  let previousCloseRsi = initialState?.previousCloseRsi ?? null;
+  let previousHaOpen = initialState?.previousHaOpen ?? null;
+  let previousHaClose = initialState?.previousHaClose ?? null;
 
   for (let index = 0; index < ordered.length; index += 1) {
     const candle = ordered[index];
     const closeRsiRaw = updateRsiState(
       closeState,
       toFiniteNumber(candle.close_price, "close_price", candle.symbol),
-      index,
+      index + indexOffset,
       HARSI_LENGTH
     );
     const highRsiRaw = updateRsiState(
       highState,
       toFiniteNumber(candle.high_price, "high_price", candle.symbol),
-      index,
+      index + indexOffset,
       HARSI_LENGTH
     );
     const lowRsiRaw = updateRsiState(
       lowState,
       toFiniteNumber(candle.low_price, "low_price", candle.symbol),
-      index,
+      index + indexOffset,
       HARSI_LENGTH
     );
 
@@ -173,6 +174,19 @@ function calculateHarsiInternal(candles, targetOpenTime = null, onlyTarget = fal
     previousCloseRsi = closeRsiRaw;
   }
 
+  if (returnState) {
+    return {
+      rows: output,
+      state: {
+        closeState: { ...closeState },
+        highState: { ...highState },
+        lowState: { ...lowState },
+        previousCloseRsi,
+        previousHaOpen,
+        previousHaClose
+      }
+    };
+  }
   return output;
 }
 
@@ -202,4 +216,20 @@ export function calculateHarsiForOrderedCandle(candles, targetOpenTime) {
     throw new TypeError("A target candle open_time is required.");
   }
   return calculateHarsiInternal(candles, targetOpenTime, true, true);
+}
+
+/**
+ * Calculate HARSI in two stages while carrying Wilder RSI and Heikin-Ashi
+ * state across the history/update boundary. This is equivalent to processing
+ * the complete chronological candle series in one pass.
+ */
+export function calculateHarsiIncremental(historyCandles, updateCandles) {
+  if (!Array.isArray(historyCandles) || !Array.isArray(updateCandles)) {
+    throw new TypeError("History and update candles must be arrays.");
+  }
+  const history = calculateHarsiInternal(historyCandles, null, false, false, null, 0, true);
+  const updates = calculateHarsiInternal(
+    updateCandles, null, false, true, history.state, historyCandles.length, false
+  );
+  return { historyRows: history.rows, updateRows: updates };
 }
