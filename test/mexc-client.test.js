@@ -313,7 +313,7 @@ test("MEXC candle parsing retries null OHLC values instead of converting them to
   }
 });
 
-test("MEXC candle parsing falls back to proxy and stops after three proxy attempts for impossible OHLC", async () => {
+test("MEXC candle parsing shares a three-attempt budget across direct and proxy fallback", async () => {
   const originalFetch = globalThis.fetch;
   let attempts = 0;
   globalThis.fetch = async () => {
@@ -329,7 +329,7 @@ test("MEXC candle parsing falls back to proxy and stops after three proxy attemp
       client.getCandles("TEST_USDT", "Min15", 1_800_000_000, 1_800_000_900),
       /Invalid OHLC/
     );
-    assert.equal(attempts, 4, "one invalid direct response is followed by three invalid proxy attempts");
+    assert.equal(attempts, 3, "direct and proxy fallback share a maximum of three actual HTTP attempts");
   } finally {
     globalThis.fetch = originalFetch;
   }
