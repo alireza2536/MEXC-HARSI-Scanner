@@ -159,6 +159,7 @@ export function createMexcRequestLimiter() {
   let nextRequestAt = 0;
   let nextProbeRequestAt = 0;
   let cooldownUntil = 0;
+  let cooldownRevision = 0;
   let currentGlobalSpacingMs = Math.max(100, Number(config.requestSpacingMs) || 110);
   let stableWindows = 0;
   let windowRequests = 0;
@@ -258,6 +259,7 @@ export function createMexcRequestLimiter() {
       const endpointPacingWaitMs = Math.max(0, endpointAt - Math.max(now, nextRequestAt));
       const cooldownWaitMs = Math.max(0, cooldownUntil - Math.max(now, nextRequestAt, endpointAt));
       const scheduledAt = Math.max(now, nextRequestAt, endpointAt, cooldownUntil);
+      const reservationRevision = cooldownRevision;
       nextRequestAt = scheduledAt + currentGlobalSpacingMs;
       nextEndpointRequestAt.set(endpoint.key, scheduledAt + endpoint.spacingMs);
       const wait = scheduledAt - now;
@@ -313,6 +315,9 @@ export function createMexcRequestLimiter() {
         }
       }
       if (signal?.aborted) throw new DOMException("Scan was stopped.", "AbortError");
+      // A 429 may have invalidated this reservation while it was sleeping.
+      // Re-enter the scheduler so pre-cooldown slots cannot burst together.
+      if (reservationRevision !== cooldownRevision) continue;
       if (Date.now() >= cooldownUntil) return;
     }
   };
@@ -329,8 +334,11 @@ export function createMexcRequestLimiter() {
     const duration = Math.max(0, Number(milliseconds) || 0);
     const until = Date.now() + duration;
     cooldownUntil = Math.max(cooldownUntil, until);
-    // cooldownUntil is already part of scheduledAt; keep it separate from
-    // nextRequestAt so its contribution remains measurable without changing pacing.
+    // Invalidate every slot reserved before this cooldown. Waiting callers
+    // will re-enter the scheduler and receive fresh, spaced slots after it.
+    cooldownRevision += 1;
+    nextRequestAt = cooldownUntil;
+    nextEndpointRequestAt.clear();
     metrics.cooldownEvents += 1;
   };
   waitForRequestSlot.recordAttempt = () => { metrics.requestAttempts += 1; };
