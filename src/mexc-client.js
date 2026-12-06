@@ -650,14 +650,16 @@ export class MexcClient {
             const probeMessage = String(error?.message || error);
             const probeCategory = error?.name === "TimeoutError" || /timed?\s*out|timeout/i.test(probeMessage)
               ? "route_probe_timeout" : "route_probe_error";
-            this.waitForRequestSlot.recordDiagnosticFailure?.({
-              category: probeCategory,
-              details: {
-                route: "direct", path, symbol: path.includes("/kline/") ? decodeURIComponent(path.split("/").at(-1) || "") : null,
-                timeframe: params.interval || null, attempt: 1, stage: "route_probe",
-                timeoutMs: 1000, durationMs: probeElapsedMs, message: probeMessage.slice(0, 180)
-              }
-            });
+            if (!this.signal?.aborted) {
+              this.waitForRequestSlot.recordDiagnosticFailure?.({
+                category: probeCategory,
+                details: {
+                  route: "direct", path, symbol: path.includes("/kline/") ? decodeURIComponent(path.split("/").at(-1) || "") : null,
+                  timeframe: params.interval || null, attempt: 1, stage: "route_probe",
+                  timeoutMs: 1000, durationMs: probeElapsedMs, message: probeMessage.slice(0, 180)
+                }
+              });
+            }
             console.info(JSON.stringify({
               event: "mexc_route_health_probe",
               group: routeGroup,
