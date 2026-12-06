@@ -385,8 +385,8 @@ async function startAndroidLocalAppOnce({ onStatus } = {}) {
       };
       publish();
 
-      // Min15 must finish first when selected so its shared daily VWAP is
-      // committed in the open transaction before Min5/Min60 read it.
+      // Min15 builds the shared daily VWAP from 15m candles. When selected, it
+      // runs first so every timeframe can use the same daily VWAP value.
       const scanOrder = [...timeframes].sort((a, b) =>
         (a === "Min15" ? 0 : a === "Min5" ? 1 : 2) - (b === "Min15" ? 0 : b === "Min5" ? 1 : 2)
       );
@@ -624,8 +624,8 @@ async function startAndroidLocalAppOnce({ onStatus } = {}) {
       publish();
 
       // Read the committed display values from the compact HARSI checkpoint
-      // and the independent two-candle price-filter table. Daily VWAP is
-      // attached only to 15m, 1h, and 4h; 5m never reads VWAP.
+      // and the independent two-candle price-filter table. The daily VWAP is
+      // always sourced from the 15m calculation and shared by all four timeframes.
       for (const summary of summaries) {
         const timeframe = summary.timeframe;
         try {
@@ -649,14 +649,12 @@ async function startAndroidLocalAppOnce({ onStatus } = {}) {
               candleClose: saved.candleClose ?? item.candleClose,
               previousCandleClose: saved.previousCandleClose ?? item.previousCandleClose,
               candleOpenTime: saved.candleOpenTime || item.candleOpenTime,
-              ...(timeframe === "Min5" ? {} : { vwapDaily: saved.vwapDaily })
+              vwapDaily: saved.vwapDaily
             };
           });
         } catch (error) {
           console.warn("[HARSI state] bulk " + timeframe + " result lookup failed", error);
-          if (timeframe !== "Min5") {
-            summary.results = summary.results.map((item) => ({ ...item, vwapDaily: null }));
-          }
+          summary.results = summary.results.map((item) => ({ ...item, vwapDaily: null }));
         }
       }
 
