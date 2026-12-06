@@ -401,7 +401,8 @@ async function startAndroidLocalAppOnce({ onStatus } = {}) {
       console.info("[Harsi startup] requesting eligible contracts");
       const allEligibleContracts = await sharedMexc.getEligibleUsdtContracts(config.maxPrice);
       // Temporary 10-symbol validation build requested for installation testing.
-      const eligibleContracts = allEligibleContracts.slice(0, 10);
+      // The production scanner always processes the full eligible MEXC universe.
+      const eligibleContracts = allEligibleContracts;
       console.info("[Harsi startup] eligible contracts received", {
         exchangeCount: allEligibleContracts.length,
         count: eligibleContracts.length,
@@ -930,8 +931,94 @@ async function startAndroidLocalAppOnce({ onStatus } = {}) {
     }
   }
 
+  async function downloadTenSymbolHistory() {
+    if (running || refreshInFlight) throw new Error("ابتدا منتظر پایان اسکن جاری بمانید.");
+    activeJob = "starting";
+    lastError = null;
+    currentProgress = { stage: "preparing", message: "دریافت ۲۴۰۰ کندل ۵ دقیقه‌ای برای ۱۰ ارز..." };
+    publish();
+    const testClient = new MexcClient({
+      requestLimiter: sharedMexcRequestLimiter,
+      getDeviceNetworkStatus: () => BackgroundScan.getNetworkStatus(),
+      networkRecoveryTimeoutMs: 60000,
+      networkProbeIntervalMs: 3000
+    });
+    try {
+      const serverNowMs = await testClient.getServerTimeMs();
+      const contracts = await testClient.getEligibleUsdtContracts(config.maxPrice);
+      const selected = contracts.slice(0, 10);
+      if (selected.length !== 10) throw new Error("MEXC کمتر از ۱۰ ارز واجد شرایط برگرداند.");
+      const intervalMs = 300000;
+      const latestClosedOpenMs = Math.floor(serverNowMs / intervalMs) * intervalMs - intervalMs;
+      const firstOpenMs = latestClosedOpenMs - 2399 * intervalMs;
+      const allRows = [];
+      const progressRows = [];
+      for (let symbolIndex = 0; symbolIndex < selected.length; symbolIndex += 1) {
+        const symbol = selected[symbolIndex].symbol;
+        const symbolCandles = [];
+        for (let offset = 0; offset < 2400; offset += 2000) {
+          const count = Math.min(2000, 2400 - offset);
+          const chunkStartMs = firstOpenMs + offset * intervalMs;
+          const chunkEndMs = chunkStartMs + (count - 1) * intervalMs;
+          const response = await testClient.getCandles(
+            symbol, "Min5", Math.floor(chunkStartMs / 1000),
+            Math.floor((chunkEndMs + intervalMs - 1000) / 1000)
+          );
+          for (const candle of response) {
+            const openMs = Date.parse(candle.open_time);
+            if (Number.isFinite(openMs) && openMs >= chunkStartMs && openMs <= chunkEndMs
+                && openMs <= latestClosedOpenMs) symbolCandles.push(candle);
+          }
+        }
+        const byOpenTime = new Map(symbolCandles.map((candle) => [candle.open_time, candle]));
+        const ordered = [];
+        for (let index = 0; index < 2400; index += 1) {
+          const expectedOpen = new Date(firstOpenMs + index * intervalMs).toISOString();
+          const candle = byOpenTime.get(expectedOpen);
+          if (!candle) throw new Error(symbol + ": کندل‌ها کامل و پیوسته نیستند؛ انتظار دقیقاً ۲۴۰۰ کندل بسته‌شده بود.");
+          ordered.push(candle);
+        }
+        allRows.push(...ordered.map((candle) => ({
+          symbol, open_time: candle.open_time, close_time: candle.close_time,
+          open_price: Number(candle.open_price), high_price: Number(candle.high_price),
+          low_price: Number(candle.low_price), close_price: Number(candle.close_price),
+          volume: candle.volume == null ? null : Number(candle.volume),
+          amount: candle.amount == null ? null : Number(candle.amount)
+        })));
+        progressRows.push({ symbol, candleCount: ordered.length });
+        currentProgress = { stage: "scanning", processed: symbolIndex + 1, total: 10,
+          message: "دریافت کندل‌ها: " + (symbolIndex + 1) + " از ۱۰ ارز" };
+        publish();
+      }
+      const saved = await store.replaceTenSymbolTestCandles(allRows);
+      const rows = await store.getTenSymbolTestCandles();
+      if (rows.length !== 24000) throw new Error("تأیید ذخیره‌سازی ناموفق بود؛ تعداد رکوردهای جدول ۲۴۰۰۰ نیست.");
+      const headers = ["symbol","open_time","close_time","open_price","high_price","low_price","close_price","volume","amount"];
+      const csv = [headers.join(","), ...rows.map((row) => headers.map((key) => {
+        const value = row[key] == null ? "" : String(row[key]);
+        return /[",\n]/.test(value) ? '"' + value.replace(/"/g, '""') + '"' : value;
+      }).join(","))].join("\n");
+      const fileName = "mexc_5m_10_symbols_2400_candles.csv";
+      const fileResult = await BackgroundScan.saveTextToDownloads({ content: csv, fileName });
+      activeJob = "completed";
+      currentProgress = null;
+      lastError = null;
+      publish();
+      return { symbols: saved.symbols, candleCount: saved.candleCount,
+        fileName: fileResult?.fileName || fileName,
+        location: fileResult?.location || "Downloads/Harsi/" + fileName, rows: progressRows };
+    } catch (error) {
+      activeJob = "failed";
+      currentProgress = null;
+      lastError = error?.message || String(error);
+      publish();
+      throw error;
+    }
+  }
+
   return {
     getStatus,
+    downloadTenSymbolHistory,
     async cancelNow() {
       if (!refreshInFlight || commitStarted) return getStatus();
       cancelRequested = true;
