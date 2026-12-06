@@ -762,12 +762,14 @@ export class MexcClient {
               this.waitForRequestSlot.recordRateLimit?.();
               this.waitForRequestSlot.deferFor?.(config.rateLimitCooldownMs);
             }
+            if (!routeProbe && !failureRecorded) {
+              // Count every explicit API-level rate-limit response, including the final
+              // attempt that will be surfaced to the caller rather than retried.
+              this.waitForRequestSlot.recordFailure?.({ pressure: true });
+              failureRecorded = true;
+            }
             const ipScopedLimit = /scope\s*:\s*IP/i.test(apiMessage);
             if (attempt < effectiveMaxAttempts - 1 && !(ipScopedLimit && attempt >= 1)) {
-              if (!routeProbe) {
-                this.waitForRequestSlot.recordFailure?.({ pressure: true });
-                failureRecorded = true;
-              }
               attemptOutcome = "api_rate_limit_retry";
               attemptError = apiMessage;
               continue;
