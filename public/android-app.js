@@ -933,6 +933,7 @@ async function startAndroidLocalAppOnce({ onStatus } = {}) {
 
   async function downloadTenSymbolHistory() {
     if (running || refreshInFlight) throw new Error("ابتدا منتظر پایان اسکن جاری بمانید.");
+    running = true;
     activeJob = "starting";
     lastError = null;
     currentProgress = { stage: "preparing", message: "دریافت ۲۴۰۰ کندل ۵ دقیقه‌ای برای ۱۰ ارز..." };
@@ -1013,6 +1014,8 @@ async function startAndroidLocalAppOnce({ onStatus } = {}) {
       lastError = error?.message || String(error);
       publish();
       throw error;
+    } finally {
+      running = false;
     }
   }
 
