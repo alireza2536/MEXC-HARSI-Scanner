@@ -495,13 +495,13 @@ export async function getLocalHistoricalCandles(store, mexc, symbol, currentOpen
         (timingMetrics.historySymbolsWithRemainingMissingCandles || 0) + 1;
     }
   }
-  // A full 4800-candle warmup is used to closely match TradingView; HARSI RSI(210) requires
-  // 211 consecutive closed candles (210 price changes). Use the latest uninterrupted run.
+  // Use the configured timeframe history for the initial HARSI calculation.
+  // RSI(210) requires 211 consecutive closed candles (210 price changes).
   const consecutiveHistory = getConsecutiveCandleTail(merged, expectedLastOpen, intervalMs);
-  if (consecutiveHistory.length < MIN_HARSI_historyCandles) {
+  if (consecutiveHistory.length < MIN_HARSI_HISTORY_CANDLES) {
     addScanCount(timingMetrics, "historyIncompleteSymbols");
     throw new IncompleteCandleHistoryError(
-      MIN_HARSI_historyCandles,
+      MIN_HARSI_HISTORY_CANDLES,
       consecutiveHistory.length
     );
   }
