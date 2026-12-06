@@ -23,7 +23,7 @@ export async function getSharedDailyVwap({ mexc, symbol, serverNowMs, nowSeconds
   // MEXC timestamps 15m candles by their open time. At 12:30 UTC,
   // 12:15 is the latest fully closed candle; 12:30 is still forming.
   const lastClosed15mOpen = Math.floor(effectiveNowSeconds / 900) * 900 - 900;
-  const cacheKey = `${symbol}|${utcDate}`;
+  const cacheKey = `${symbol}|${utcDate}|${lastClosed15mOpen}`;
 
   if (!cache.has(cacheKey)) {
     const request = (async () => {
