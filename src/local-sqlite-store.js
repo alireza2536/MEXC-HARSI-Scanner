@@ -325,11 +325,19 @@ export function createLocalSqliteStore(sqliteConnection) {
         );
       }
       const histories = Object.create(null);
-      for (const symbol of uniqueSymbols) histories[symbol] = [];
-      for (const candle of result.values || []) {
-        histories[candle.symbol]?.push(candle);
+      for (const symbol of uniqueSymbols) {
+        histories[symbol] = compactHistories?.[symbol] || [];
+      }
+      if (!compactHistories) {
+        for (const candle of result.values || []) {
+          histories[candle.symbol]?.push(candle);
+        }
       }
       for (const symbol of uniqueSymbols) {
+        if (timeframe === "Min5" && compactHistories) {
+          // Compact rows were reversed into chronological order while decoding.
+          continue;
+        }
         if (timeframe === "Min5" || timeframe === "Min60") {
           // UNION ALL does not guarantee row order. Sort each symbol's bounded
           // history locally instead of sorting the entire multi-symbol result in SQLite.
