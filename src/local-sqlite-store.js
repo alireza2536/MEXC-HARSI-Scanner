@@ -587,7 +587,7 @@ export function createLocalSqliteStore(sqliteConnection) {
       await serializeWrite(() => sqliteConnection.executeSet(operations, true), signal);
     },
     async setTimeframeRefreshTime(timeframe, candleCloseTime, signal) {
-      if (!["Min5", "Min15", "Min60"].includes(timeframe)) {
+      if (!["Min5", "Min15", "Min60", "Min240"].includes(timeframe)) {
         throw new TypeError("Unsupported timeframe refresh state.");
       }
       if (typeof candleCloseTime !== "string" || !Number.isFinite(Date.parse(candleCloseTime))) {
