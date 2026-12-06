@@ -86,8 +86,8 @@ function candle(symbol, openSeconds, index) {
 
 test("15-minute scanner uses only the last fully closed candle for HARSI and result time", async () => {
   const symbol = "TEST_USDT";
-  const history = Array.from({ length: 2323 }, (_, index) =>
-    candle(symbol, CURRENT_OPEN - (2323 - index) * INTERVAL_SECONDS, index)
+  const history = Array.from({ length: 4800 }, (_, index) =>
+    candle(symbol, CURRENT_OPEN - (4800 - index) * INTERVAL_SECONDS, index)
   );
   const lastClosed = history.at(-1);
   const previousClosed = history.at(-2);
@@ -186,8 +186,8 @@ test("local scanner supports the 1-hour timeframe with hourly candle spacing", a
       close_price: base + 0.25, volume: 10, amount: 1000
     };
   };
-  const history = Array.from({ length: 2323 }, (_, index) =>
-    hourlyCandle(currentOpen - (2323 - index) * intervalSeconds, index)
+  const history = Array.from({ length: 4800 }, (_, index) =>
+    hourlyCandle(currentOpen - (4800 - index) * intervalSeconds, index)
   );
   let persistedTimeframe = null;
   const store = {
@@ -341,8 +341,8 @@ test("hourly scanner does not invalidate 4h rows for a temporary MEXC network er
 
 test("SQLite batch persistence failure fails the scan so Android can roll back the open transaction", async () => {
   const symbol = "STORAGE_FAIL_USDT";
-  const history = Array.from({ length: 2323 }, (_, index) =>
-    candle(symbol, CURRENT_OPEN - (2323 - index) * INTERVAL_SECONDS, index)
+  const history = Array.from({ length: 4800 }, (_, index) =>
+    candle(symbol, CURRENT_OPEN - (4800 - index) * INTERVAL_SECONDS, index)
   );
   const store = {
     async initialize() {},
@@ -399,7 +399,7 @@ test("local scanner aborts before opening or writing when app is backgrounded", 
 });
 
 
-test("5-minute scanner defers HARSI until candle persistence and SQLite history read complete", async () => {
+test("5-minute scanner calculates HARSI incrementally during the fetch worker", async () => {
   const symbol = "TEST_USDT";
   const currentOpen = 1_800_000_000;
   const nowMs = (currentOpen + 60) * 1000;
@@ -414,8 +414,8 @@ test("5-minute scanner defers HARSI until candle persistence and SQLite history 
       close_price: base + 0.25, volume: 10, amount: 1000
     };
   };
-  const history5m = Array.from({ length: 2323 }, (_, index) =>
-    makeCandle(currentOpen - (2323 - index) * intervalSeconds, index)
+  const history5m = Array.from({ length: 4800 }, (_, index) =>
+    makeCandle(currentOpen - (4800 - index) * intervalSeconds, index)
   );
   const events = [];
   let batchHistoryReads = 0;
@@ -432,7 +432,7 @@ test("5-minute scanner defers HARSI until candle persistence and SQLite history 
       events.push(batchHistoryReads === 1 ? "read-initial-history" : "read-history-from-sqlite");
       assert.deepEqual(symbols, [symbol]);
       assert.equal(before, new Date(currentOpen * 1000).toISOString());
-      assert.equal(limit, 2323);
+      assert.equal(limit, 4800);
       assert.equal(timeframe, "Min5");
       return { [symbol]: history5m };
     },
@@ -466,7 +466,7 @@ test("5-minute scanner defers HARSI until candle persistence and SQLite history 
   });
   const lastClosed = history5m.at(-1);
   const previousClosed = history5m.at(-2);
-  assert.deepEqual(events, ["read-initial-history", "persist-candles", "read-history-from-sqlite", "persist-harsi"]);
+  assert.deepEqual(events, ["read-initial-history", "persist-candles"]);
   assert.equal(summary.updatedContracts, 1);
   assert.equal(summary.failedContracts, 0);
   assert.equal(summary.historyCacheHits, 1);
@@ -476,18 +476,16 @@ test("5-minute scanner defers HARSI until candle persistence and SQLite history 
   assert.equal(summary.candleCloseTime, lastClosed.close_time);
   assert.equal(persisted.current.open_time, lastClosed.open_time);
   assert.equal(persisted.previous.open_time, previousClosed.open_time);
-  assert.equal(persisted.currentHarsi, null, "HARSI must not be calculated in the fetch worker");
-  assert.equal(persistedHarsi.length, 1);
-  assert.equal(persistedHarsi[0].open_time, lastClosed.open_time);
-  assert.equal(summary.results[0].haClose, persistedHarsi[0].ha_close);
+  assert.equal(persisted.currentHarsi.open_time, lastClosed.open_time);
+  assert.equal(persistedHarsi.length, 0, "HARSI is no longer deferred to a second SQLite read"); 
+  assert.equal(summary.results[0].haClose, persisted.currentHarsi.ha_close);
   assert.equal(typeof summary.results[0].haClose, "number");
   assert.equal(Object.hasOwn(persisted, "currentVwap"), false);
   assert.equal(Object.hasOwn(summary.results[0], "vwapDaily"), false);
   assert.equal(summary.results[0].candleClose, lastClosed.close_price);
   assert.equal(summary.results[0].previousCandleClose, previousClosed.close_price);
-  assert.equal(typeof summary.timingMetrics.harsiHistoryReadMs, "number");
   assert.equal(typeof summary.timingMetrics.harsiCalculationMs, "number");
-  assert.equal(typeof summary.timingMetrics.harsiPersistenceMs, "number");
+  assert.equal(typeof summary.timingMetrics.sqlitePersistenceMs, "number");
 });
 
 test("rolling 4-hour aggregation builds two overlapping-window source candles", () => {
@@ -661,11 +659,11 @@ test("historical backfill retries a missing candle and completes the window", as
   const symbol = "RETRY_HISTORY_USDT";
   const currentOpen = 1_800_000_000;
   const intervalSeconds = 900;
-  const history = Array.from({ length: 2323 }, (_, index) => {
-    const openSeconds = currentOpen - (2323 - index) * intervalSeconds;
+  const history = Array.from({ length: 4800 }, (_, index) => {
+    const openSeconds = currentOpen - (4800 - index) * intervalSeconds;
     return candle(symbol, openSeconds, index);
   }).filter((item, index) => index !== 1161);
-  const missing = candle(symbol, currentOpen - (2323 - 1161) * intervalSeconds, 1161);
+  const missing = candle(symbol, currentOpen - (4800 - 1161) * intervalSeconds, 1161);
   let attempts = 0;
   const store = {
     async getHistoricalCandles() { return history; },
@@ -684,11 +682,11 @@ test("historical backfill retries a missing candle and completes the window", as
     store, mexc, symbol, currentOpen, undefined, "Min15", intervalSeconds, null, timingMetrics
   );
   assert.equal(attempts, 2);
-  assert.equal(result.candles.length, 2323);
+  assert.equal(result.candles.length, 4800);
   assert.equal(result.candles[1161].open_time, missing.open_time);
   assert.ok(result.newCandles.some((item) => item.open_time === missing.open_time));
-  assert.equal(timingMetrics.historyExpectedCandles, 2323);
-  assert.equal(timingMetrics.historyCachedCandles, 2322);
+  assert.equal(timingMetrics.historyExpectedCandles, 4800);
+  assert.equal(timingMetrics.historyCachedCandles, 4799);
   assert.equal(timingMetrics.historyMissingCandles, 1);
   assert.equal(timingMetrics.historyMissingRanges, 1);
   assert.equal(timingMetrics.historyPartialCacheSymbols, 1);
@@ -708,8 +706,8 @@ test("historical backfill reports unresolved old gaps when HARSI tail remains us
   const symbol = "PARTIAL_HISTORY_USDT";
   const currentOpen = 1_800_000_000;
   const intervalSeconds = 900;
-  const history = Array.from({ length: 2323 }, (_, index) => {
-    const openSeconds = currentOpen - (2323 - index) * intervalSeconds;
+  const history = Array.from({ length: 4800 }, (_, index) => {
+    const openSeconds = currentOpen - (4800 - index) * intervalSeconds;
     return candle(symbol, openSeconds, index);
   }).filter((item, index) => index !== 100);
   let attempts = 0;
