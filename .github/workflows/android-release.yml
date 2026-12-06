@@ -72,11 +72,16 @@ jobs:
           import fs from 'node:fs';
           const file = 'android/app/build.gradle';
           let gradle = fs.readFileSync(file, 'utf8');
+          const packageJson = JSON.parse(fs.readFileSync('package.json', 'utf8'));
+          const appVersion = packageJson.version;
+          if (!/^\d+\.\d+\.\d+$/.test(appVersion)) throw new Error('Invalid app semantic version: ' + appVersion);
           // Keep versionCode above legacy test builds (4000+) so they can update in place.
           const buildNumber = 5000 + Number(process.env.BUILD_NUMBER);
           if (!Number.isSafeInteger(buildNumber) || buildNumber < 5001) throw new Error('Invalid Android versionCode');
           if (!/versionCode\s+\d+/.test(gradle)) throw new Error('Could not locate generated Android versionCode');
+          if (!/versionName\s+["'][^"']*["']/.test(gradle)) throw new Error('Could not locate generated Android versionName');
           gradle = gradle.replace(/versionCode\s+\d+/, `versionCode ${buildNumber}`);
+          gradle = gradle.replace(/versionName\s+["'][^"']*["']/, `versionName "${appVersion}"`);
           const signing = `
               signingConfigs {
                   release {
