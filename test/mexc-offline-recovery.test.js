@@ -236,6 +236,7 @@ test("offline loss during a multi-contract scan stops workers, rolls back comple
         : []
     ])
   );
+  store.persistDailyVwapBatch = async () => 0;
 
   const warmContracts = Array.from({ length: 50 }, (_, index) => ({
     symbol: `WARM${String(index).padStart(2, "0")}_USDT`,
