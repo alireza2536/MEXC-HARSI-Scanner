@@ -395,13 +395,45 @@ export function createLocalSqliteStore(sqliteConnection) {
             if (operations.length >= 500) await flushOperations();
           }
           queueOperation({ statement: candleStatement, values: valuesFor(item.current, CANDLE_COLUMNS) });
-          queueOperation({ statement: harsiStatement, values: valuesFor(item.currentHarsi, HARSI_COLUMNS) });
+          // Min5 HARSI is written later in one deferred batch after all candle
+          // rows have been persisted and read back from SQLite.
+          if (timeframe !== "Min5") {
+            queueOperation({ statement: harsiStatement, values: valuesFor(item.currentHarsi, HARSI_COLUMNS) });
+          }
           if (operations.length >= 500) await flushOperations();
 
         }
 
         await flushOperations();
         return items.length;
+      }, signal);
+    },
+    // Write the deferred 5-minute HARSI results after the scanner has read
+    // each symbol's completed candle history back from SQLite.
+    async persistHarsiBatch(rows, timeframe = "Min5", signal) {
+      throwIfAborted(signal);
+      if (timeframe !== "Min5") {
+        throw new Error("Deferred HARSI persistence is currently supported only for Min5.");
+      }
+      if (!Array.isArray(rows)) throw new TypeError("HARSI rows must be an array.");
+      if (rows.length === 0) return 0;
+      await initialize();
+      return serializeWrite(async () => {
+        throwIfAborted(signal);
+        if (!scanTransactionActive) throw new Error("Deferred HARSI persistence requires an active scan transaction.");
+        const tables = tablesFor(timeframe);
+        const statement = upsertStatement(tables.harsi, HARSI_COLUMNS);
+        const operations = rows.map((row) => {
+          if (!row || typeof row.symbol !== "string" || !row.symbol
+              || !Number.isFinite(Date.parse(row.open_time))
+              || !Number.isFinite(Date.parse(row.close_time))
+              || !HARSI_COLUMNS.every((column) => column in row)) {
+            throw new TypeError("Invalid deferred HARSI row.");
+          }
+          return { statement, values: valuesFor(row, HARSI_COLUMNS) };
+        });
+        await executeScanOperations(operations, signal);
+        return operations.length;
       }, signal);
     },
     // Replace all affected rolling 4h rows in one deferred batch after the
