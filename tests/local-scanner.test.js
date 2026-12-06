@@ -91,6 +91,7 @@ test("15-minute scanner uses only the last fully closed candle for HARSI and res
   );
   const lastClosed = history.at(-1);
   const previousClosed = history.at(-2);
+  history.push(candle(symbol, CURRENT_OPEN, 4800));
   const calls = { maxPrice: null, persist: [], persistVwap: [], pruneHistory: 0, pruneResults: 0, candleRequests: 0 };
   const store = {
     async initialize() {},
@@ -115,10 +116,13 @@ test("15-minute scanner uses only the last fully closed candle for HARSI and res
       const lastClosed15mOpen = Math.floor((NOW_MS / 1000) / 900) * 900 - 900;
       assert.equal(start, utcDayStart);
       assert.equal(end, lastClosed15mOpen);
-      return history.filter((row) => {
-        const open = Date.parse(row.open_time) / 1000;
-        return open >= start && open <= end;
-      });
+      return [
+        ...history.filter((row) => {
+          const open = Date.parse(row.open_time) / 1000;
+          return open >= start && open <= end;
+        }),
+        formingCandle
+      ];
     }
   };
 
@@ -166,6 +170,8 @@ test("15-minute scanner uses only the last fully closed candle for HARSI and res
   assert.equal(calls.persist[0].current.open_time, lastClosed.open_time);
   assert.equal(calls.persist[0].previous.open_time, previousClosed.open_time);
   assert.equal(calls.persist[0].currentHarsi.open_time, lastClosed.open_time);
+  assert.notEqual(calls.persist[0].current.open_time, history.at(-1).open_time);
+  assert.notEqual(calls.persist[0].previous.open_time, history.at(-1).open_time);
   assert.equal(typeof summary.results[0].haClose, "number");
   assert.equal(typeof summary.results[0].vwapDaily, "number");
   assert.equal(Object.hasOwn(calls.persist[0], "currentVwap"), false);
@@ -189,6 +195,9 @@ test("local scanner supports 1h independently without producing derived 4h resul
   const history = Array.from({ length: 4800 }, (_, index) =>
     hourlyCandle(currentOpen - (4800 - index) * intervalSeconds, index)
   );
+  const lastClosed = history.at(-1);
+  const previousClosed = history.at(-2);
+  history.push(hourlyCandle(currentOpen, 4800));
   let persistedTimeframe = null;
   const store = {
     async initialize() {},
@@ -203,6 +212,9 @@ test("local scanner supports 1h independently without producing derived 4h resul
     async persistCurrentBatch(items, timeframe) {
       persistedTimeframe = timeframe;
       assert.equal(items.length, 1);
+      assert.equal(items[0].current.open_time, lastClosed.open_time);
+      assert.equal(items[0].previous.open_time, previousClosed.open_time);
+      assert.notEqual(items[0].current.open_time, history.at(-1).open_time);
     },
     async pruneCandleHistory(timeframe) { assert.equal(timeframe, "Min60"); },
     async upsertCandles() { assert.fail("A complete hourly cache must not be backfilled."); }
@@ -224,11 +236,11 @@ test("local scanner supports 1h independently without producing derived 4h resul
   assert.equal(summary.historyCacheHits, 1);
   assert.equal(summary.historyBackfills, 0);
   assert.equal(summary.results[0].timeframe, "Min60");
-  assert.equal(summary.results[0].candleOpenTime, history.at(-1).open_time);
+  assert.equal(summary.results[0].candleOpenTime, lastClosed.open_time);
   assert.equal(Object.hasOwn(summary.results[0], "vwapDaily"), false);
   assert.equal(persistedTimeframe, "Min60");
-  assert.equal(summary.candleOpenTime, history.at(-1).open_time);
-  assert.equal(summary.candleCloseTime, history.at(-1).close_time);
+  assert.equal(summary.candleOpenTime, lastClosed.open_time);
+  assert.equal(summary.candleCloseTime, lastClosed.close_time);
   assert.equal(persistedTimeframe, "Min60");
   assert.equal(summary.results.length, 1);
   assert.equal(summary.results[0].timeframe, "Min60");
@@ -252,6 +264,9 @@ test("local scanner fetches and persists 4h candles directly from MEXC", async (
   const history = Array.from({ length: 4800 }, (_, index) =>
     fourHourCandle(currentOpen - (4800 - index) * intervalSeconds, index)
   );
+  const lastClosed = history.at(-1);
+  const previousClosed = history.at(-2);
+  const formingCandle = fourHourCandle(currentOpen, 4800);
   let persistedTimeframe = null;
   let requestCount = 0;
   const store = {
@@ -261,8 +276,10 @@ test("local scanner fetches and persists 4h candles directly from MEXC", async (
     async persistCurrentBatch(items, timeframe) {
       persistedTimeframe = timeframe;
       assert.equal(items.length, 1);
-      assert.equal(items[0].current.open_time, history.at(-1).open_time);
-      assert.equal(items[0].currentHarsi.open_time, history.at(-1).open_time);
+      assert.equal(items[0].current.open_time, lastClosed.open_time);
+      assert.equal(items[0].previous.open_time, previousClosed.open_time);
+      assert.equal(items[0].currentHarsi.open_time, lastClosed.open_time);
+      assert.notEqual(items[0].current.open_time, formingCandle.open_time);
     },
     async pruneCandleHistory(timeframe) { assert.equal(timeframe, "Min240"); },
     async upsertCandles() { assert.fail("Initial direct 4h history must be persisted in the scan transaction."); }
@@ -289,7 +306,7 @@ test("local scanner fetches and persists 4h candles directly from MEXC", async (
   assert.equal(summary.skippedContracts, 0);
   assert.equal(summary.results.length, 1);
   assert.equal(summary.results[0].timeframe, "Min240");
-  assert.equal(summary.results[0].candleOpenTime, history.at(-1).open_time);
+  assert.equal(summary.results[0].candleOpenTime, lastClosed.open_time);
   assert.equal(Object.hasOwn(summary.results[0], "vwapDaily"), false);
 });
 
