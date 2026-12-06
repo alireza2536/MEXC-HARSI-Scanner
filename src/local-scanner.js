@@ -292,7 +292,10 @@ export function createHistoricalCandleBatchLoader(store, beforeOpenTime, limit =
 
 export async function getLocalHistoricalCandles(store, mexc, symbol, currentOpen, signal, timeframe, candleSeconds, historicalLoader = null, timingMetrics = null) {
   if (signal?.aborted) throw new DOMException("Scan was stopped.", "AbortError");
-  const cached = historicalLoader
+  const intervalMs = candleSeconds * 1000;
+  const expectedStartOpen = (currentOpen - HISTORY_CANDLES * candleSeconds) * 1000;
+  const expectedLastOpen = (currentOpen - candleSeconds) * 1000;
+  const cachedRaw = historicalLoader
     ? await historicalLoader(symbol)
     : await store.getHistoricalCandles(
       symbol,
@@ -301,9 +304,12 @@ export async function getLocalHistoricalCandles(store, mexc, symbol, currentOpen
       timeframe
     );
   if (signal?.aborted) throw new DOMException("Scan was stopped.", "AbortError");
-  const intervalMs = candleSeconds * 1000;
-  const expectedStartOpen = (currentOpen - HISTORY_CANDLES * candleSeconds) * 1000;
-  const expectedLastOpen = (currentOpen - candleSeconds) * 1000;
+  // A local cache may also contain the currently-forming candle. It is never
+  // part of HARSI history or the two-candle price-filter window.
+  const cached = (Array.isArray(cachedRaw) ? cachedRaw : []).filter((candle) =>
+    Number.isFinite(Date.parse(candle?.open_time))
+    && Date.parse(candle.open_time) <= expectedLastOpen
+  );
 
   if (hasCompleteCandleWindow(cached, HISTORY_CANDLES, expectedLastOpen, intervalMs)) {
     addScanCount(timingMetrics, "historyExpectedCandles", HISTORY_CANDLES);
@@ -755,6 +761,7 @@ export async function runLocalHarsiScan({ mexc, store, maxPrice, nowMs, eligible
 
         const savedState = incrementalStates[contract.symbol] || null;
         let candlesToProcess = history.candles;
+        let continuationState = savedState?.state || null;
         if (savedState) {
           const storedCalculation = savedState.state;
           if (!storedCalculation
@@ -786,6 +793,11 @@ export async function runLocalHarsiScan({ mexc, store, maxPrice, nowMs, eligible
             // The compact state is sufficient even when its checkpoint has
             // moved outside the rolling OHLCV window; process only newer bars.
             candlesToProcess = newerCandles;
+          } else {
+            // No new closed candle: if this scan is invoked despite the
+            // timeframe freshness gate, rebuild from the closed cache rather
+            // than applying the same history twice to the saved state.
+            continuationState = null;
           }
         }
 
@@ -794,7 +806,7 @@ export async function runLocalHarsiScan({ mexc, store, maxPrice, nowMs, eligible
         try {
           incrementalCalculation = calculateHarsiWithState(
             candlesToProcess,
-            savedState?.state || null
+            continuationState
           );
           if (incrementalCalculation.rows.length === 0) {
             incrementalCalculation = calculateHarsiWithState(history.candles, null);
