@@ -62,7 +62,7 @@ test("scanner prunes expired HARSI using MEXC server time rather than the device
 import test from "node:test";
 import assert from "node:assert/strict";
 import { createHistoricalCandleBatchLoader, getLocalHistoricalCandles, getSharedDailyVwap, runLocalHarsiScan } from "../src/local-scanner.js";
-import { aggregateRollingFourHourCandles, calculateDailyVwap } from "../src/vwap.js";
+import { calculateDailyVwap } from "../src/vwap.js";
 import { calculateHarsi } from "../src/harsi.js";
 
 const INTERVAL_SECONDS = 900;
@@ -86,8 +86,8 @@ function candle(symbol, openSeconds, index) {
 
 test("15-minute scanner uses only the last fully closed candle for HARSI and result time", async () => {
   const symbol = "TEST_USDT";
-  const history = Array.from({ length: 2323 }, (_, index) =>
-    candle(symbol, CURRENT_OPEN - (2323 - index) * INTERVAL_SECONDS, index)
+  const history = Array.from({ length: 4800 }, (_, index) =>
+    candle(symbol, CURRENT_OPEN - (4800 - index) * INTERVAL_SECONDS, index)
   );
   const lastClosed = history.at(-1);
   const previousClosed = history.at(-2);
@@ -171,7 +171,7 @@ test("15-minute scanner uses only the last fully closed candle for HARSI and res
   assert.equal(Object.hasOwn(calls.persist[0], "currentVwap"), false);
 });
 
-test("local scanner supports the 1-hour timeframe with hourly candle spacing", async () => {
+test("local scanner supports 1h independently without producing derived 4h results", async () => {
   const symbol = "TEST_USDT";
   const intervalSeconds = 3600;
   const currentOpen = 1_800_000_000;
@@ -186,8 +186,8 @@ test("local scanner supports the 1-hour timeframe with hourly candle spacing", a
       close_price: base + 0.25, volume: 10, amount: 1000
     };
   };
-  const history = Array.from({ length: 2323 }, (_, index) =>
-    hourlyCandle(currentOpen - (2323 - index) * intervalSeconds, index)
+  const history = Array.from({ length: 4800 }, (_, index) =>
+    hourlyCandle(currentOpen - (4800 - index) * intervalSeconds, index)
   );
   let persistedTimeframe = null;
   const store = {
@@ -203,11 +203,6 @@ test("local scanner supports the 1-hour timeframe with hourly candle spacing", a
     async persistCurrentBatch(items, timeframe) {
       persistedTimeframe = timeframe;
       assert.equal(items.length, 1);
-    },
-    async persistRollingFourHourBatch(rows, symbols) {
-      assert.equal(symbols.length, 1);
-      assert.equal(symbols[0], symbol);
-      assert.equal(rows.length, 2);
     },
     async pruneCandleHistory(timeframe) { assert.equal(timeframe, "Min60"); },
     async upsertCandles() { assert.fail("A complete hourly cache must not be backfilled."); }
@@ -235,94 +230,76 @@ test("local scanner supports the 1-hour timeframe with hourly candle spacing", a
   assert.equal(summary.candleOpenTime, history.at(-1).open_time);
   assert.equal(summary.candleCloseTime, history.at(-1).close_time);
   assert.equal(persistedTimeframe, "Min60");
-  const fourHour = summary.results.find((row) => row.timeframe === "Min240");
-  assert.ok(fourHour);
-  assert.equal(fourHour.previousCandleClose, history.at(-5).close_price);
-  assert.equal(fourHour.candleClose, history.at(-1).close_price);
-  assert.equal(Object.hasOwn(fourHour, "vwapDaily"), false);
+  assert.equal(summary.results.length, 1);
+  assert.equal(summary.results[0].timeframe, "Min60");
 });
 
-test("hourly scanner invalidates stale 4h rows when backfilled history is incomplete", async () => {
-  const currentOpen = Math.floor(CURRENT_OPEN / 3600) * 3600;
+test("local scanner fetches and persists 4h candles directly from MEXC", async () => {
+  const symbol = "DIRECT_4H_USDT";
+  const intervalSeconds = 14400;
+  const currentOpen = Math.floor(CURRENT_OPEN / intervalSeconds) * intervalSeconds;
   const nowMs = (currentOpen + 60) * 1000;
-  const invalidated = [];
-  const store = {
-    async initialize() {},
-    async pruneExpiredHarsi() {},
-    async getHistoricalCandles() { return []; },
-    async persistRollingFourHourBatch(rows, symbols) { invalidated.push(...symbols); assert.equal(rows.length, 0); },
-    async pruneCandleHistory() {},
-    async upsertCandles() {}
+  const fourHourCandle = (openSeconds, index) => {
+    const base = 100 + index * 0.01;
+    return {
+      symbol,
+      open_time: new Date(openSeconds * 1000).toISOString(),
+      close_time: new Date((openSeconds + intervalSeconds) * 1000).toISOString(),
+      open_price: base, high_price: base + 1, low_price: base - 1,
+      close_price: base + 0.25, volume: 10, amount: 1000
+    };
   };
-  const mexc = {
-    async getServerTimeMs() { return nowMs; },
-    async getEligibleUsdtContracts() { return [{ symbol: "GAP_USDT", lastPrice: 1 }]; },
-    async getCandles(_symbol, timeframe) {
-      assert.equal(timeframe, "Min60");
-      return [];
-    }
-  };
-
-  const summary = await runLocalHarsiScan({
-    mexc, store, maxPrice: 30, nowMs, timeframe: "Min60"
-  });
-  assert.deepEqual(invalidated, ["GAP_USDT"]);
-  assert.equal(summary.failedContracts, 0);
-  assert.equal(summary.skippedContracts, 1);
-  assert.equal(summary.errorCounts.insufficient_history, 1);
-  assert.equal(summary.updatedContracts, 0);
-});
-
-test("hourly scanner preserves 4h rows when available history is below HARSI warmup and latest candles are valid", async () => {
-  const currentOpen = Math.floor(CURRENT_OPEN / 3600) * 3600;
-  const nowMs = (currentOpen + 60) * 1000;
-  const invalidated = [];
-  const hourly = (openSeconds, index) => ({
-    symbol: "OLDER_GAP_USDT",
-    open_time: new Date(openSeconds * 1000).toISOString(),
-    close_time: new Date((openSeconds + 3600) * 1000).toISOString(),
-    open_price: 100 + index, high_price: 102 + index,
-    low_price: 99 + index, close_price: 101 + index,
-    volume: 10, amount: 100
-  });
-  const partialHistory = Array.from({ length: 101 }, (_, index) =>
-    hourly(currentOpen - (101 - index) * 3600, index)
+  const history = Array.from({ length: 4800 }, (_, index) =>
+    fourHourCandle(currentOpen - (4800 - index) * intervalSeconds, index)
   );
+  let persistedTimeframe = null;
+  let requestCount = 0;
   const store = {
     async initialize() {},
     async pruneExpiredHarsi() {},
     async getHistoricalCandles() { return []; },
-    async persistRollingFourHourBatch(_rows, symbols) { invalidated.push(...symbols); },
-    async pruneCandleHistory() {},
-    async upsertCandles() {}
+    async persistCurrentBatch(items, timeframe) {
+      persistedTimeframe = timeframe;
+      assert.equal(items.length, 1);
+      assert.equal(items[0].current.open_time, history.at(-1).open_time);
+      assert.equal(items[0].currentHarsi.open_time, history.at(-1).open_time);
+    },
+    async pruneCandleHistory(timeframe) { assert.equal(timeframe, "Min240"); },
+    async upsertCandles() { assert.fail("Initial direct 4h history must be persisted in the scan transaction."); }
   };
   const mexc = {
     async getServerTimeMs() { return nowMs; },
-    async getEligibleUsdtContracts() { return [{ symbol: "OLDER_GAP_USDT", lastPrice: 1 }]; },
-    async getCandles(_symbol, timeframe) {
-      assert.equal(timeframe, "Min60");
-      return partialHistory;
+    async getEligibleUsdtContracts() { return [{ symbol, lastPrice: 2 }]; },
+    async getCandles(requestedSymbol, timeframe, start, end) {
+      requestCount += 1;
+      assert.equal(requestedSymbol, symbol);
+      assert.equal(timeframe, "Min240");
+      return history.filter((row) => {
+        const open = Date.parse(row.open_time) / 1000;
+        return open >= start && open <= end;
+      });
     }
   };
 
-  const summary = await runLocalHarsiScan({
-    mexc, store, maxPrice: 30, nowMs, timeframe: "Min60"
-  });
-  assert.deepEqual(invalidated, []);
+  const summary = await runLocalHarsiScan({ mexc, store, maxPrice: 30, nowMs, timeframe: "Min240" });
+  assert.equal(requestCount, 3);
+  assert.equal(persistedTimeframe, "Min240");
+  assert.equal(summary.updatedContracts, 1);
   assert.equal(summary.failedContracts, 0);
-  assert.equal(summary.skippedContracts, 1);
-  assert.equal(summary.errorCounts.insufficient_history, 1);
+  assert.equal(summary.skippedContracts, 0);
+  assert.equal(summary.results.length, 1);
+  assert.equal(summary.results[0].timeframe, "Min240");
+  assert.equal(summary.results[0].candleOpenTime, history.at(-1).open_time);
+  assert.equal(Object.hasOwn(summary.results[0], "vwapDaily"), false);
 });
 
-test("hourly scanner does not invalidate 4h rows for a temporary MEXC network error", async () => {
+test("hourly scanner reports temporary MEXC network errors without affecting direct 4h data", async () => {
   const currentOpen = Math.floor(CURRENT_OPEN / 3600) * 3600;
   const nowMs = (currentOpen + 60) * 1000;
-  let invalidationCount = 0;
   const store = {
     async initialize() {},
     async pruneExpiredHarsi() {},
     async getHistoricalCandles() { return []; },
-    async persistRollingFourHourBatch() { invalidationCount += 1; },
     async pruneCandleHistory() {},
     async upsertCandles() {}
   };
@@ -335,14 +312,13 @@ test("hourly scanner does not invalidate 4h rows for a temporary MEXC network er
   const summary = await runLocalHarsiScan({
     mexc, store, maxPrice: 30, nowMs, timeframe: "Min60"
   });
-  assert.equal(invalidationCount, 0);
   assert.equal(summary.failedContracts, 1);
 });
 
 test("SQLite batch persistence failure fails the scan so Android can roll back the open transaction", async () => {
   const symbol = "STORAGE_FAIL_USDT";
-  const history = Array.from({ length: 2323 }, (_, index) =>
-    candle(symbol, CURRENT_OPEN - (2323 - index) * INTERVAL_SECONDS, index)
+  const history = Array.from({ length: 4800 }, (_, index) =>
+    candle(symbol, CURRENT_OPEN - (4800 - index) * INTERVAL_SECONDS, index)
   );
   const store = {
     async initialize() {},
@@ -399,7 +375,7 @@ test("local scanner aborts before opening or writing when app is backgrounded", 
 });
 
 
-test("5-minute scanner defers HARSI until candle persistence and SQLite history read complete", async () => {
+test("5-minute scanner calculates HARSI incrementally during the fetch worker", async () => {
   const symbol = "TEST_USDT";
   const currentOpen = 1_800_000_000;
   const nowMs = (currentOpen + 60) * 1000;
@@ -414,8 +390,8 @@ test("5-minute scanner defers HARSI until candle persistence and SQLite history 
       close_price: base + 0.25, volume: 10, amount: 1000
     };
   };
-  const history5m = Array.from({ length: 2323 }, (_, index) =>
-    makeCandle(currentOpen - (2323 - index) * intervalSeconds, index)
+  const history5m = Array.from({ length: 4800 }, (_, index) =>
+    makeCandle(currentOpen - (4800 - index) * intervalSeconds, index)
   );
   const events = [];
   let batchHistoryReads = 0;
@@ -432,7 +408,7 @@ test("5-minute scanner defers HARSI until candle persistence and SQLite history 
       events.push(batchHistoryReads === 1 ? "read-initial-history" : "read-history-from-sqlite");
       assert.deepEqual(symbols, [symbol]);
       assert.equal(before, new Date(currentOpen * 1000).toISOString());
-      assert.equal(limit, 2323);
+      assert.equal(limit, 4800);
       assert.equal(timeframe, "Min5");
       return { [symbol]: history5m };
     },
@@ -466,7 +442,7 @@ test("5-minute scanner defers HARSI until candle persistence and SQLite history 
   });
   const lastClosed = history5m.at(-1);
   const previousClosed = history5m.at(-2);
-  assert.deepEqual(events, ["read-initial-history", "persist-candles", "read-history-from-sqlite", "persist-harsi"]);
+  assert.deepEqual(events, ["read-initial-history", "persist-candles"]);
   assert.equal(summary.updatedContracts, 1);
   assert.equal(summary.failedContracts, 0);
   assert.equal(summary.historyCacheHits, 1);
@@ -476,80 +452,17 @@ test("5-minute scanner defers HARSI until candle persistence and SQLite history 
   assert.equal(summary.candleCloseTime, lastClosed.close_time);
   assert.equal(persisted.current.open_time, lastClosed.open_time);
   assert.equal(persisted.previous.open_time, previousClosed.open_time);
-  assert.equal(persisted.currentHarsi, null, "HARSI must not be calculated in the fetch worker");
-  assert.equal(persistedHarsi.length, 1);
-  assert.equal(persistedHarsi[0].open_time, lastClosed.open_time);
-  assert.equal(summary.results[0].haClose, persistedHarsi[0].ha_close);
+  assert.equal(persisted.currentHarsi.open_time, lastClosed.open_time);
+  assert.equal(persistedHarsi.length, 0, "HARSI is no longer deferred to a second SQLite read"); 
+  assert.equal(summary.results[0].haClose, persisted.currentHarsi.ha_close);
   assert.equal(typeof summary.results[0].haClose, "number");
   assert.equal(Object.hasOwn(persisted, "currentVwap"), false);
   assert.equal(Object.hasOwn(summary.results[0], "vwapDaily"), false);
   assert.equal(summary.results[0].candleClose, lastClosed.close_price);
   assert.equal(summary.results[0].previousCandleClose, previousClosed.close_price);
-  assert.equal(typeof summary.timingMetrics.harsiHistoryReadMs, "number");
   assert.equal(typeof summary.timingMetrics.harsiCalculationMs, "number");
-  assert.equal(typeof summary.timingMetrics.harsiPersistenceMs, "number");
+  assert.equal(typeof summary.timingMetrics.sqlitePersistenceMs, "number");
 });
-
-test("rolling 4-hour aggregation builds two overlapping-window source candles", () => {
-  const start = Date.parse("2026-11-26T00:00:00.000Z");
-  const hourly = Array.from({ length: 8 }, (_, index) => ({
-    symbol: "BTC_USDT",
-    open_time: new Date(start + index * 3600000).toISOString(),
-    close_time: new Date(start + (index + 1) * 3600000).toISOString(),
-    open_price: 100 + index,
-    high_price: 105 + index,
-    low_price: 95 + index,
-    close_price: 102 + index,
-    volume: 10 + index,
-    amount: 1000 + index
-  }));
-  const first = aggregateRollingFourHourCandles(hourly);
-  assert.equal(first.length, 2);
-  assert.equal(first[0].open_time, hourly[0].open_time);
-  assert.equal(first[0].close_time, hourly[3].close_time);
-  assert.equal(first[0].open_price, hourly[0].open_price);
-  assert.equal(first[0].high_price, hourly[3].high_price);
-  assert.equal(first[0].low_price, hourly[0].low_price);
-  assert.equal(first[0].close_price, hourly[3].close_price);
-  assert.equal(first[0].volume, 46);
-  assert.equal(first[0].amount, 4006);
-  assert.equal(first[1].open_time, hourly[4].open_time);
-  assert.equal(first[1].close_time, hourly[7].close_time);
-
-  const shifted = aggregateRollingFourHourCandles(hourly.slice(1).concat([{
-    ...hourly[7],
-    open_time: new Date(start + 8 * 3600000).toISOString(),
-    close_time: new Date(start + 9 * 3600000).toISOString(),
-    open_price: 108, high_price: 113, low_price: 103, close_price: 110
-  }]));
-  assert.equal(shifted.length, 2);
-  assert.equal(shifted[0].open_time, hourly[1].open_time);
-  assert.equal(shifted[1].open_time, hourly[5].open_time);
-
-  const reversed = aggregateRollingFourHourCandles([...hourly].reverse());
-  assert.deepEqual(reversed, first);
-});
-
-test("rolling 4-hour aggregation rejects missing or non-consecutive hourly candles", () => {
-  const start = Date.parse("2026-11-26T00:00:00.000Z");
-  const hourly = Array.from({ length: 8 }, (_, index) => ({
-    symbol: "BTC_USDT",
-    open_time: new Date(start + index * 3600000).toISOString(),
-    close_time: new Date(start + (index + 1) * 3600000).toISOString(),
-    open_price: 100, high_price: 101, low_price: 99, close_price: 100,
-    volume: 1, amount: 100
-  }));
-  assert.deepEqual(aggregateRollingFourHourCandles(hourly.slice(0, 7)), []);
-  const gap = hourly.map((candle, index) => index === 4
-    ? { ...candle, open_time: new Date(start + 5 * 3600000).toISOString() }
-    : candle);
-  assert.deepEqual(aggregateRollingFourHourCandles(gap), []);
-  const missingPrice = hourly.map((candle, index) => index === 6
-    ? { ...candle, close_price: null }
-    : candle);
-  assert.deepEqual(aggregateRollingFourHourCandles(missingPrice), []);
-});
-
 
 test("HARSI scanner accepts exactly 211 consecutive closed candles for RSI(210)", async () => {
   const symbol = "NEW_LISTING_USDT";
@@ -661,11 +574,11 @@ test("historical backfill retries a missing candle and completes the window", as
   const symbol = "RETRY_HISTORY_USDT";
   const currentOpen = 1_800_000_000;
   const intervalSeconds = 900;
-  const history = Array.from({ length: 2323 }, (_, index) => {
-    const openSeconds = currentOpen - (2323 - index) * intervalSeconds;
+  const history = Array.from({ length: 4800 }, (_, index) => {
+    const openSeconds = currentOpen - (4800 - index) * intervalSeconds;
     return candle(symbol, openSeconds, index);
   }).filter((item, index) => index !== 1161);
-  const missing = candle(symbol, currentOpen - (2323 - 1161) * intervalSeconds, 1161);
+  const missing = candle(symbol, currentOpen - (4800 - 1161) * intervalSeconds, 1161);
   let attempts = 0;
   const store = {
     async getHistoricalCandles() { return history; },
@@ -684,11 +597,11 @@ test("historical backfill retries a missing candle and completes the window", as
     store, mexc, symbol, currentOpen, undefined, "Min15", intervalSeconds, null, timingMetrics
   );
   assert.equal(attempts, 2);
-  assert.equal(result.candles.length, 2323);
+  assert.equal(result.candles.length, 4800);
   assert.equal(result.candles[1161].open_time, missing.open_time);
   assert.ok(result.newCandles.some((item) => item.open_time === missing.open_time));
-  assert.equal(timingMetrics.historyExpectedCandles, 2323);
-  assert.equal(timingMetrics.historyCachedCandles, 2322);
+  assert.equal(timingMetrics.historyExpectedCandles, 4800);
+  assert.equal(timingMetrics.historyCachedCandles, 4799);
   assert.equal(timingMetrics.historyMissingCandles, 1);
   assert.equal(timingMetrics.historyMissingRanges, 1);
   assert.equal(timingMetrics.historyPartialCacheSymbols, 1);
@@ -708,8 +621,8 @@ test("historical backfill reports unresolved old gaps when HARSI tail remains us
   const symbol = "PARTIAL_HISTORY_USDT";
   const currentOpen = 1_800_000_000;
   const intervalSeconds = 900;
-  const history = Array.from({ length: 2323 }, (_, index) => {
-    const openSeconds = currentOpen - (2323 - index) * intervalSeconds;
+  const history = Array.from({ length: 4800 }, (_, index) => {
+    const openSeconds = currentOpen - (4800 - index) * intervalSeconds;
     return candle(symbol, openSeconds, index);
   }).filter((item, index) => index !== 100);
   let attempts = 0;
@@ -729,7 +642,7 @@ test("historical backfill reports unresolved old gaps when HARSI tail remains us
     store, mexc, symbol, currentOpen, undefined, "Min15", intervalSeconds, null, timingMetrics
   );
   assert.equal(attempts, 3);
-  assert.equal(result.candles.length, 2222);
+  assert.equal(result.candles.length, 4699);
   assert.equal(result.newCandles.length, 0);
   assert.equal(timingMetrics.historyUniqueDownloadedCandles, 0);
   assert.equal(timingMetrics.historyRemainingMissingCandles, 1);
@@ -840,23 +753,4 @@ test("daily VWAP returns null when today's candles have no positive valid volume
 });
 
 
-test("rolling 4-hour aggregation preserves zero defaults and rejects non-finite totals", () => {
-  const start = Date.parse("2026-11-26T00:00:00.000Z");
-  const hourly = Array.from({ length: 8 }, (_, index) => ({
-    symbol: "BTC_USDT",
-    open_time: new Date(start + index * 3600000).toISOString(),
-    close_time: new Date(start + (index + 1) * 3600000).toISOString(),
-    open_price: 100, high_price: 101, low_price: 99, close_price: 100,
-    volume: 1, amount: 10
-  }));
-  hourly[0] = { ...hourly[0], volume: null, amount: null };
-  const aggregated = aggregateRollingFourHourCandles(hourly);
-  assert.equal(aggregated.length, 2);
-  assert.equal(aggregated[0].volume, 3);
-  assert.equal(aggregated[0].amount, 30);
 
-  const invalidVolume = hourly.map((item, index) => index === 2
-    ? { ...item, volume: Number.NaN }
-    : item);
-  assert.deepEqual(aggregateRollingFourHourCandles(invalidVolume), []);
-});

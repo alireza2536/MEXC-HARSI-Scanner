@@ -1,7 +1,8 @@
 const TIMEFRAME_SECONDS = Object.freeze({
   Min5: 300,
   Min15: 900,
-  Min60: 3600
+  Min60: 3600,
+  Min240: 14400
 });
 
 export function getLiveCandleWindow(serverNowMs, timeframe, historyCandles = 2323) {

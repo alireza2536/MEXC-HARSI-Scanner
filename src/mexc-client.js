@@ -1195,12 +1195,16 @@ export class MexcClient {
   }
 
   async getCandles(symbol, interval, startSeconds, endSeconds, options = {}) {
-    if (!["Min5", "Min15", "Min60"].includes(interval)) throw new Error(`Unsupported MEXC interval: ${interval}`);
-    const intervalSeconds = interval === "Min5" ? 300 : interval === "Min15" ? 900 : 3600;
+    if (!["Min5", "Min15", "Min60", "Min240"].includes(interval)) throw new Error(`Unsupported MEXC interval: ${interval}`);
+    const apiInterval = interval === "Min240" ? "Hour4" : interval;
+    const intervalSeconds = interval === "Min5" ? 300
+      : interval === "Min15" ? 900
+      : interval === "Min60" ? 3600
+      : 14400;
     const attemptBudget = options?.attemptBudget || { remaining: 3, used: 0 };
     const data = await this.#get(
       `/api/v1/contract/kline/${encodeURIComponent(symbol)}`,
-      { interval, start: startSeconds, end: endSeconds },
+      { interval: apiInterval, start: startSeconds, end: endSeconds },
       {
         maxAttempts: 3,
         attemptBudget,

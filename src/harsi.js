@@ -1,6 +1,6 @@
 export const HARSI_LENGTH = 210;
 const OPEN_SMOOTHING = 1;
-const CALCULATION_VERSION = "jayrogers-pine-v4-length-210-smoothing-1";
+export const HARSI_CALCULATION_VERSION = "jayrogers-pine-v4-length-210-smoothing-1";
 
 function createRsiState() {
   return {
@@ -164,7 +164,7 @@ function calculateHarsiInternal(candles, targetOpenTime = null, onlyTarget = fal
       ha_low: lowValue,
       ha_close: closeValue,
       scan_match: null,
-      calculation_version: CALCULATION_VERSION
+      calculation_version: HARSI_CALCULATION_VERSION
     };
     if (onlyTarget) {
       if (row.open_time === targetOpenTime) return row;
@@ -232,4 +232,64 @@ export function calculateHarsiIncremental(historyCandles, updateCandles) {
     updateCandles, null, false, true, history.state, historyCandles.length, false
   );
   return { historyRows: history.rows, updateRows: updates };
+}
+
+
+/**
+ * Calculate a chronological candle batch and return the compact state needed
+ * to continue HARSI later without retaining the historical candles.
+ *
+ * The state includes processedCandles so short histories can continue their
+ * RSI warm-up correctly across later update batches.
+ */
+export function calculateHarsiWithState(candles, previousState = null) {
+  if (!Array.isArray(candles)) {
+    throw new TypeError("Candles must be an array.");
+  }
+  if (previousState !== null && (
+    previousState.calculationVersion !== HARSI_CALCULATION_VERSION
+    || !Number.isSafeInteger(previousState.processedCandles)
+    || previousState.processedCandles < 0
+  )) {
+    throw new Error("Stored HARSI state is incompatible with the current calculation version.");
+  }
+
+  const processedCandles = previousState?.processedCandles || 0;
+  const initialState = previousState
+    ? previousState.harsiState
+    : null;
+  if (previousState && processedCandles > 0 && (!initialState || typeof initialState !== "object")) {
+    throw new TypeError("Stored HARSI calculation state is missing.");
+  }
+
+  if (candles.length === 0) {
+    return {
+      rows: [],
+      state: previousState
+        ? { ...previousState }
+        : {
+          harsiState: null,
+          processedCandles: 0,
+          calculationVersion: HARSI_CALCULATION_VERSION
+        }
+    };
+  }
+
+  const result = calculateHarsiInternal(
+    candles,
+    null,
+    false,
+    true,
+    initialState,
+    processedCandles,
+    true
+  );
+  return {
+    rows: result.rows,
+    state: {
+      harsiState: result.state,
+      processedCandles: processedCandles + candles.length,
+      calculationVersion: HARSI_CALCULATION_VERSION
+    }
+  };
 }

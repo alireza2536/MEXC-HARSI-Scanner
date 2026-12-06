@@ -126,6 +126,7 @@
       <button id="timeframe5m" type="button" aria-pressed="false">۵ دقیقه</button>
       <button id="timeframe15m" type="button" aria-pressed="false">۱۵ دقیقه</button>
       <button id="timeframe1h" type="button" aria-pressed="false">۱ ساعت</button>
+      <button id="timeframe4h" type="button" aria-pressed="false">۴ ساعت</button>
     </div>
     <button id="refresh">بروزرسانی</button>
     <div class="progress-track" role="progressbar" aria-label="میزان پردازش" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
@@ -149,16 +150,10 @@
       </div>
     </details>
   </section>
+
   <section class="panel">
     <div class="vwap-filter" aria-label="فیلتر عبور قیمت">
       <p class="vwap-filter-title">فیلتر عبور قیمت</p>
-      <div class="vwap-filter-row" data-vwap-timeframe="Min5">
-        <span class="vwap-filter-timeframe">5m</span>
-        <div class="vwap-filter-options">
-          <button type="button" data-vwap-condition="crossUp" aria-pressed="false">Cross Up</button>
-          <button type="button" data-vwap-condition="crossDown" aria-pressed="false">Cross Down</button>
-        </div>
-      </div>
       <div class="vwap-filter-row" data-vwap-timeframe="Min15">
         <span class="vwap-filter-timeframe">15m</span>
         <div class="vwap-filter-options">
@@ -203,6 +198,11 @@
           <div><input id="filterFrom1h" class="ha-filter-number" type="text" inputmode="text" autocomplete="off" spellcheck="false" dir="ltr" value="2.5"></div>
           <div><input id="filterTo1h" class="ha-filter-number" type="text" inputmode="text" autocomplete="off" spellcheck="false" dir="ltr" value="50"></div>
         </div>
+        <div class="ha-filter-row" data-timeframe="Min240">
+          <button type="button" class="ha-filter-timeframe" data-timeframe-label="Min240" aria-pressed="false">4h</button>
+          <div><input id="filterFrom4h" class="ha-filter-number" type="text" inputmode="text" autocomplete="off" spellcheck="false" dir="ltr" value=""></div>
+          <div><input id="filterTo4h" class="ha-filter-number" type="text" inputmode="text" autocomplete="off" spellcheck="false" dir="ltr" value=""></div>
+        </div>
       </div>
       <p id="filterMessage" aria-live="polite">دو مقدار دلخواه وارد کنید؛ مثبت و منفی پذیرفته می‌شود.</p>
     </div>
@@ -242,8 +242,8 @@
       </div>
     </div>
     <div class="table-wrap">
-      <table id="resultsTable"><colgroup><col id="coinCol" style="width:25%"><col id="col5m" style="width:25%"><col id="col15m" style="width:25%"><col id="col1h" style="width:25%"></colgroup><thead><tr><th>نام ارز</th><th id="heading5m"><div class="results-heading"><span>5m</span><small id="time5m" class="results-update-time">—</small></div></th><th id="heading15m"><div class="results-heading"><span>15m</span><small id="time15m" class="results-update-time">—</small></div></th><th id="heading1h"><div class="results-heading"><span>1h</span><small id="time1h" class="results-update-time">—</small></div></th></tr><tr class="results-sort-row"><th><input id="coinSearch" class="coin-search" type="search" inputmode="text" autocomplete="off" spellcheck="false" placeholder="جستجو" aria-label="جستجوی نام ارز"></th><th id="sortCell5m"><button id="sort5m" class="ha-sort-toggle" type="button" aria-label="مرتب‌سازی نزولی 5m" title="مرتب‌سازی نزولی 5m">↓</button></th><th id="sortCell15m"><button id="sort15m" class="ha-sort-toggle" type="button" aria-label="مرتب‌سازی نزولی 15m" title="مرتب‌سازی نزولی 15m">↓</button></th><th id="sortCell1h"><button id="sort1h" class="ha-sort-toggle" type="button" aria-label="مرتب‌سازی نزولی 1h" title="مرتب‌سازی نزولی 1h">↓</button></th></tr></thead>
-      <tbody id="rows"><tr><td colspan="4" class="muted">هنوز داده‌ای دریافت نشده است.</td></tr></tbody></table>
+      <table id="resultsTable"><colgroup><col id="coinCol" style="width:20%"><col id="col5m" style="width:20%"><col id="col15m" style="width:20%"><col id="col1h" style="width:20%"><col id="col4h" style="width:20%"></colgroup><thead><tr><th>نام ارز</th><th id="heading5m"><div class="results-heading"><span>5m</span><small id="time5m" class="results-update-time">—</small></div></th><th id="heading15m"><div class="results-heading"><span>15m</span><small id="time15m" class="results-update-time">—</small></div></th><th id="heading1h"><div class="results-heading"><span>1h</span><small id="time1h" class="results-update-time">—</small></div></th><th id="heading4h"><div class="results-heading"><span>4h</span><small id="time4h" class="results-update-time">—</small></div></th></tr><tr class="results-sort-row"><th><input id="coinSearch" class="coin-search" type="search" inputmode="text" autocomplete="off" spellcheck="false" placeholder="جستجو" aria-label="جستجوی نام ارز"></th><th id="sortCell5m"><button id="sort5m" class="ha-sort-toggle" type="button" aria-label="مرتب‌سازی نزولی 5m" title="مرتب‌سازی نزولی 5m">↓</button></th><th id="sortCell15m"><button id="sort15m" class="ha-sort-toggle" type="button" aria-label="مرتب‌سازی نزولی 15m" title="مرتب‌سازی نزولی 15m">↓</button></th><th id="sortCell1h"><button id="sort1h" class="ha-sort-toggle" type="button" aria-label="مرتب‌سازی نزولی 1h" title="مرتب‌سازی نزولی 1h">↓</button></th><th id="sortCell4h"><button id="sort4h" class="ha-sort-toggle" type="button" aria-label="مرتب‌سازی نزولی 4h" title="مرتب‌سازی نزولی 4h">↓</button></th></tr></thead>
+      <tbody id="rows"><tr><td colspan="5" class="muted">هنوز داده‌ای دریافت نشده است.</td></tr></tbody></table>
     </div>
   </section>
 </main>
@@ -557,6 +557,7 @@ const button=document.getElementById("refresh");
 const timeframe5m=document.getElementById("timeframe5m");
 const timeframe15m=document.getElementById("timeframe15m");
 const timeframe1h=document.getElementById("timeframe1h");
+const timeframe4h=document.getElementById("timeframe4h");
 const selectedTimeframes=new Set();
 let scanActive=false;
 // Ignore late status events from a finished scan so an older "running"
@@ -568,9 +569,9 @@ let scanStartRefreshTimes=null;
 let serverTimeAnchorMs=null;
 let serverTimeAnchorObservedAtMs=null;
 const filterTimeframes=new Set();
-const vwapConditions={Min5:null,Min15:null,Min60:null,Min240:null};
+const vwapConditions={Min15:null,Min60:null,Min240:null};
 function vwapConditionMatches(item){
-  return ["Min5","Min15","Min60","Min240"].every(timeframe=>{
+  return ["Min15","Min60","Min240"].every(timeframe=>{
     const condition=vwapConditions[timeframe];
     if(!condition) return true;
     const price=item["price"+timeframe],previousPrice=item["previousPrice"+timeframe],vwap=item["vwap"+timeframe];
@@ -624,7 +625,7 @@ function refreshActiveRanges(){
       : "همه ورودی‌های HARSI خالی‌اند؛ فیلتر HARSI غیرفعال است.";
   return true;
 }
-const timeframeIntervalsMs={Min5:5*60*1000,Min15:15*60*1000,Min60:60*60*1000};
+const timeframeIntervalsMs={Min5:5*60*1000,Min15:15*60*1000,Min60:60*60*1000,Min240:4*60*60*1000};
 const upToDateBackdrop=document.getElementById("upToDateBackdrop");
 const upToDateMessage=document.getElementById("upToDateMessage");
 function getSuccessfulRefreshTimeMs(timeframe){
@@ -682,7 +683,7 @@ function toggleTimeframe(value){
   updateTimeframeButtons();
 }
 function updateTimeframeButtons(){
-  for(const [element,value,label] of [[timeframe5m,"Min5","۵ دقیقه"],[timeframe15m,"Min15","۱۵ دقیقه"],[timeframe1h,"Min60","۱ ساعت"]]){
+  for(const [element,value,label] of [[timeframe5m,"Min5","۵ دقیقه"],[timeframe15m,"Min15","۱۵ دقیقه"],[timeframe1h,"Min60","۱ ساعت"],[timeframe4h,"Min240","۴ ساعت"]]){
     const active=selectedTimeframes.has(value);
     element.classList.toggle("active",active);
     element.setAttribute("aria-pressed",String(active));
@@ -714,6 +715,7 @@ updateFilterTimeframeButtons();
 timeframe5m.addEventListener("click",()=>toggleTimeframe("Min5"));
 timeframe15m.addEventListener("click",()=>toggleTimeframe("Min15"));
 timeframe1h.addEventListener("click",()=>toggleTimeframe("Min60"));
+timeframe4h.addEventListener("click",()=>toggleTimeframe("Min240"));
 const message=document.getElementById("message");
 const progressTrack=document.querySelector(".progress-track");
 const progressFill=document.getElementById("progressFill");
@@ -797,12 +799,15 @@ const col5m=document.getElementById("col5m");
 const col15m=document.getElementById("col15m");
 const heading1h=document.getElementById("heading1h");
 const col1h=document.getElementById("col1h");
-const updateTimeLabels={Min5:document.getElementById("time5m"),Min15:document.getElementById("time15m"),Min60:document.getElementById("time1h")};
+const heading4h=document.getElementById("heading4h");
+const col4h=document.getElementById("col4h");
+const updateTimeLabels={Min5:document.getElementById("time5m"),Min15:document.getElementById("time15m"),Min60:document.getElementById("time1h"),Min240:document.getElementById("time4h")};
 
 const filterInputs={
   Min5:{from:document.getElementById("filterFrom5m"),to:document.getElementById("filterTo5m")},
   Min15:{from:document.getElementById("filterFrom15m"),to:document.getElementById("filterTo15m")},
-  Min60:{from:document.getElementById("filterFrom1h"),to:document.getElementById("filterTo1h")}
+  Min60:{from:document.getElementById("filterFrom1h"),to:document.getElementById("filterTo1h")},
+  Min240:{from:document.getElementById("filterFrom4h"),to:document.getElementById("filterTo4h")}
 };
 const filterRows=[...document.querySelectorAll(".ha-filter-row")];
 const filterFields=document.getElementById("haFilterFields");
@@ -810,9 +815,11 @@ const filterMessage=document.getElementById("filterMessage");
 const sort5m=document.getElementById("sort5m");
 const sort15m=document.getElementById("sort15m");
 const sort1h=document.getElementById("sort1h");
+const sort4h=document.getElementById("sort4h");
 const sortCell5m=document.getElementById("sortCell5m");
 const sortCell15m=document.getElementById("sortCell15m");
 const sortCell1h=document.getElementById("sortCell1h");
+const sortCell4h=document.getElementById("sortCell4h");
 const coinSearch=document.getElementById("coinSearch");
 let coinSearchTerm="";
 coinSearch.addEventListener("input",()=>{coinSearchTerm=String(coinSearch.value||"").trim().toUpperCase().replace(/[_-]?USDT$/,"").replace(/[_-]/g,"");renderRows();});
@@ -848,7 +855,7 @@ function updateFilterRows(){
   for(const row of filterRows) if(row.dataset.timeframe) row.hidden=false;
 }
 updateFilterRows();
-let sortDirections={Min5:"desc",Min15:"desc",Min60:"desc"};
+let sortDirections={Min5:"desc",Min15:"desc",Min60:"desc",Min240:"desc"};
 let sortBy="Min5";
 const latestResultsByKey=new Map();
 let resultsRenderTimer=null;
@@ -883,7 +890,7 @@ function groupedResults(){
     const symbol=String(item.symbol||"").trim().toUpperCase().replace(/[_-]?USDT$/i,"").replace(/[_-]/g,"");
     if(!symbol||!VALID_RESULT_TIMEFRAMES.has(item.timeframe)) continue;
     if(!bySymbol.has(symbol)) bySymbol.set(symbol,{
-      symbol,Min5:null,Min15:null,Min60:null,timeMin5:null,timeMin15:null,timeMin60:null,vwapDaily:null,
+      symbol,Min5:null,Min15:null,Min60:null,Min240:null,timeMin5:null,timeMin15:null,timeMin60:null,timeMin240:null,vwapDaily:null,
       priceMin5:null,priceMin15:null,priceMin60:null,priceMin240:null,
       previousPriceMin5:null,previousPriceMin15:null,previousPriceMin60:null,previousPriceMin240:null,
       vwapMin5:null,vwapMin15:null,vwapMin60:null,vwapMin240:null
@@ -924,11 +931,14 @@ function updateResultsColumns(){
   sortCell5m.hidden=false;
   sortCell15m.hidden=false;
   sortCell1h.hidden=false;
-  const width="25%";
+  heading4h.hidden=false; col4h.hidden=false;
+  sortCell4h.hidden=false;
+  const width="20%";
   coinCol.style.width=width;
   col5m.style.width=width;
   col15m.style.width=width;
   col1h.style.width=width;
+  col4h.style.width=width;
 }
 function updateResultsUpdateTimes(){
   const now=new Date();
@@ -947,22 +957,22 @@ let emptyResultsRow=null;
 function createResultRow(item,index){
   const tr=document.createElement("tr");
   const td=document.createElement("td");
-  td.colSpan=4;
+  td.colSpan=5;
   td.className="coin-card-cell";
   const card=document.createElement("div");
   card.className="coin-card";
-  card.style.gridTemplateColumns="repeat(4,minmax(0,1fr))";
+  card.style.gridTemplateColumns="repeat(5,minmax(0,1fr))";
   const coinCell=document.createElement("span");
   card.append(coinCell);
-  for(let column=0;column<3;column++) card.append(document.createElement("span"));
+  for(let column=0;column<4;column++) card.append(document.createElement("span"));
   td.append(card);
   tr.append(td);
   updateResultRow(tr,item,index);
   return tr;
 }
-const RESULT_TIMEFRAMES=["Min5","Min15","Min60"];
+const RESULT_TIMEFRAMES=["Min5","Min15","Min60","Min240"];
 const VALID_RESULT_TIMEFRAMES=new Set(["Min5","Min15","Min60","Min240"]);
-const RESULT_TIMEFRAMES_WITH_TIMESTAMP=new Set(["Min5","Min15","Min60"]);
+const RESULT_TIMEFRAMES_WITH_TIMESTAMP=new Set(["Min5","Min15","Min60","Min240"]);
 function updateResultRow(tr,item,index){
   const card=tr.firstElementChild.firstElementChild;
   card.className="coin-card"+(index%2===0?" alt":"");
@@ -1031,7 +1041,7 @@ function renderRows(changedSymbols=null){
     resultRowsBySymbol.clear();
     if(!emptyResultsRow){
       emptyResultsRow=document.createElement("tr");
-      const td=document.createElement("td");td.colSpan=4;td.className="muted";
+      const td=document.createElement("td");td.colSpan=5;td.className="muted";
       emptyResultsRow.append(td);
     }
     emptyResultsRow.firstElementChild.textContent=coinSearchTerm
@@ -1045,7 +1055,7 @@ function renderRows(changedSymbols=null){
 function getExportRows(filteredOnly){
   const visibleTimeframes=activeRanges
     ? Object.keys(activeRanges)
-    : ["Min5","Min15","Min60"].filter(timeframe=>selectedTimeframes.has(timeframe)||filterTimeframes.has(timeframe));
+    : ["Min5","Min15","Min60","Min240"].filter(timeframe=>selectedTimeframes.has(timeframe)||filterTimeframes.has(timeframe));
   const all=groupedResults();
   let results=filteredOnly&&activeRanges
     ? all.filter(item=>visibleTimeframes.every(timeframe=>{
@@ -1070,13 +1080,13 @@ function getExportRows(filteredOnly){
 async function exportResults(filteredOnly, chosenName){
   const visibleTimeframes=activeRanges
     ? Object.keys(activeRanges)
-    : ["Min5","Min15","Min60"].filter(timeframe=>selectedTimeframes.has(timeframe)||filterTimeframes.has(timeframe));
+    : ["Min5","Min15","Min60","Min240"].filter(timeframe=>selectedTimeframes.has(timeframe)||filterTimeframes.has(timeframe));
   const results=getExportRows(filteredOnly);
   if(!results.length){
     filterMessage.textContent="نتیجه‌ای برای خروجی گرفتن وجود ندارد.";
     return;
   }
-  const headings=["ارز",...visibleTimeframes.map(tf=>tf==="Min5"?"5m":tf==="Min15"?"15m":"1h"),"VWAP"];
+  const headings=["ارز",...visibleTimeframes.map(tf=>tf==="Min5"?"5m":tf==="Min15"?"15m":tf==="Min60"?"1h":"4h"),"VWAP"];
   const lines=[headings.join("\t"),...results.map(item=>[
     item.symbol,...visibleTimeframes.map(tf=>item[tf]===null?"—":Number(item[tf]).toFixed(1)),item.vwapDaily===null?"—":fmt(item.vwapDaily)
   ].join("\t"))];
@@ -1143,7 +1153,7 @@ saveFileName.addEventListener("keydown",event=>{
 function updateSortButton(button,timeframe){
   const direction=sortDirections[timeframe];
   button.textContent=direction==="asc"?"↑":"↓";
-  const label="مرتب‌سازی "+(direction==="asc"?"صعودی":"نزولی")+" "+(timeframe==="Min5"?"5m":timeframe==="Min15"?"15m":"1h");
+  const label="مرتب‌سازی "+(direction==="asc"?"صعودی":"نزولی")+" "+(timeframe==="Min5"?"5m":timeframe==="Min15"?"15m":timeframe==="Min60"?"1h":"4h");
   button.setAttribute("aria-label",label);
   button.title=label;
 }
@@ -1153,14 +1163,17 @@ function sortColumn(timeframe){
   updateSortButton(sort5m,"Min5");
   updateSortButton(sort15m,"Min15");
   updateSortButton(sort1h,"Min60");
+  updateSortButton(sort4h,"Min240");
   renderRows();
 }
 sort5m.addEventListener("click",()=>sortColumn("Min5"));
 sort15m.addEventListener("click",()=>sortColumn("Min15"));
 sort1h.addEventListener("click",()=>sortColumn("Min60"));
+sort4h.addEventListener("click",()=>sortColumn("Min240"));
 updateSortButton(sort5m,"Min5");
 updateSortButton(sort15m,"Min15");
 updateSortButton(sort1h,"Min60");
+updateSortButton(sort4h,"Min240");
 updateResultsColumns();
 function normalizeNumericInput(value){
   return String(value).trim()
@@ -1291,7 +1304,7 @@ function render(job){
     const timeframeProgress=Array.isArray(job.progress?.timeframeProgress)?job.progress.timeframeProgress:[];
     timeframeProgressEl.hidden=!scanActive||timeframeProgress.length===0;
     if(!timeframeProgressEl.hidden){
-      const timeframeLabels={Min5:"۵ دقیقه",Min15:"۱۵ دقیقه",Min60:"۶۰ دقیقه"};
+      const timeframeLabels={Min5:"۵ دقیقه",Min15:"۱۵ دقیقه",Min60:"۶۰ دقیقه",Min240:"۴ ساعت"};
       timeframeProgressEl.innerHTML=timeframeProgress.map(item=>{
         const state=item.status==="active"?"is-active":item.status==="completed"?"is-completed":"";
         const percent=Math.max(0,Math.min(100,Number(item.percent)||0));

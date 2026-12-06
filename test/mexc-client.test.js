@@ -942,3 +942,25 @@ test("HTTP 200 candle payload validation failures are diagnosed separately from 
     globalThis.fetch = originalFetch;
   }
 });
+
+
+test("MEXC Min240 maps to the official Hour4 interval and uses a four-hour close time", async () => {
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async (url) => {
+    const parsed = new URL(url);
+    assert.equal(parsed.searchParams.get("interval"), "Hour4");
+    return new Response(JSON.stringify({ success: true, data: {
+      time: [1_800_000_000],
+      open: [100], high: [102], low: [98], close: [101],
+      vol: [20], amount: [2020]
+    }}), { status: 200, headers: { "content-type": "application/json" } });
+  };
+  try {
+    const client = createDirectReadyClient();
+    const candles = await client.getCandles("TEST_USDT", "Min240", 1_800_000_000, 1_800_014_400);
+    assert.equal(candles.length, 1);
+    assert.equal(Date.parse(candles[0].close_time) - Date.parse(candles[0].open_time), 14_400_000);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
