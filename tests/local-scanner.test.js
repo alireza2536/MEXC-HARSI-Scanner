@@ -294,7 +294,7 @@ test("local scanner fetches and persists 4h candles directly from MEXC", async (
   };
 
   const summary = await runLocalHarsiScan({ mexc, store, maxPrice: 30, nowMs, timeframe: "Min240" });
-  assert.equal(requestCount, 3);
+  assert.equal(requestCount, 1);
   assert.equal(persistedTimeframe, "Min240");
   assert.equal(summary.updatedContracts, 1);
   assert.equal(summary.failedContracts, 0);
@@ -423,7 +423,7 @@ test("5-minute scanner calculates HARSI incrementally during the fetch worker", 
       events.push(batchHistoryReads === 1 ? "read-initial-history" : "read-history-from-sqlite");
       assert.deepEqual(symbols, [symbol]);
       assert.equal(before, new Date(currentOpen * 1000).toISOString());
-      assert.equal(limit, 4800);
+      assert.equal(limit, 2000);
       assert.equal(timeframe, "Min5");
       return { [symbol]: history5m };
     },
@@ -612,10 +612,10 @@ test("historical backfill retries a missing candle and completes the window", as
   );
   assert.equal(attempts, 2);
   assert.equal(result.candles.length, 4800);
-  assert.equal(result.candles[1161].open_time, missing.open_time);
+  assert.equal(result.candles[1000].open_time, missing.open_time);
   assert.ok(result.newCandles.some((item) => item.open_time === missing.open_time));
-  assert.equal(timingMetrics.historyExpectedCandles, 4800);
-  assert.equal(timingMetrics.historyCachedCandles, 4799);
+  assert.equal(timingMetrics.historyExpectedCandles, 2000);
+  assert.equal(timingMetrics.historyCachedCandles, 1999);
   assert.equal(timingMetrics.historyMissingCandles, 1);
   assert.equal(timingMetrics.historyMissingRanges, 1);
   assert.equal(timingMetrics.historyPartialCacheSymbols, 1);
@@ -638,7 +638,7 @@ test("historical backfill reports unresolved old gaps when HARSI tail remains us
   const history = Array.from({ length: 4800 }, (_, index) => {
     const openSeconds = currentOpen - (4800 - index) * intervalSeconds;
     return candle(symbol, openSeconds, index);
-  }).filter((item, index) => index !== 100);
+  }).filter((item, index) => index !== 2900);
   let attempts = 0;
   const store = {
     async getHistoricalCandles() { return history; },
@@ -656,7 +656,7 @@ test("historical backfill reports unresolved old gaps when HARSI tail remains us
     store, mexc, symbol, currentOpen, undefined, "Min15", intervalSeconds, null, timingMetrics
   );
   assert.equal(attempts, 3);
-  assert.equal(result.candles.length, 4699);
+  assert.equal(result.candles.length, 1899);
   assert.equal(result.newCandles.length, 0);
   assert.equal(timingMetrics.historyUniqueDownloadedCandles, 0);
   assert.equal(timingMetrics.historyRemainingMissingCandles, 1);
@@ -786,8 +786,8 @@ test("5-minute scanner preserves incremental HARSI state when no new closed cand
       amount: 1000
     };
   };
-  const closedHistory = Array.from({ length: 4800 }, (_, index) =>
-    makeCandle(currentOpen - (4800 - index) * intervalSeconds, index)
+  const closedHistory = Array.from({ length: 2000 }, (_, index) =>
+    makeCandle(currentOpen - (2000 - index) * intervalSeconds, index)
   );
   const previousCalculation = calculateHarsiWithState(closedHistory);
   const previousState = {
@@ -808,7 +808,7 @@ test("5-minute scanner preserves incremental HARSI state when no new closed cand
     async getHistoricalCandlesBatch(symbols, before, limit, timeframe) {
       assert.deepEqual(symbols, [symbol]);
       assert.equal(before, new Date(currentOpen * 1000).toISOString());
-      assert.equal(limit, 4800);
+      assert.equal(limit, 2000);
       assert.equal(timeframe, "Min5");
       return { [symbol]: closedHistory };
     },
