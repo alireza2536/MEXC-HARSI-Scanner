@@ -51,3 +51,16 @@ test("daily VWAP batch returns null for symbols without usable closed-candle vol
   assert.equal(rows[0].vwap_daily, null);
   assert.equal(rows[0].daily_candle_count, 1);
 });
+
+test("daily VWAP batch refuses to calculate from a gapped daily candle set", () => {
+  const now = Date.parse("2026-12-06T00:45:00.000Z");
+  const rows = calculateDailyVwapBatch([{
+    symbol: "GAPPED_USDT",
+    candles: [
+      candle("2026-12-06T00:00:00Z", 10, 8, 9, 2),
+      candle("2026-12-06T00:30:00Z", 20, 16, 18, 4)
+    ]
+  }], now);
+  assert.equal(rows[0].daily_candle_count, 2);
+  assert.equal(rows[0].vwap_daily, null);
+});
