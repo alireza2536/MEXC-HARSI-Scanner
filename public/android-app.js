@@ -171,34 +171,35 @@ async function startAndroidLocalAppOnce({ onStatus, getMin5TestSymbols } = {}) {
     }
   }
 
+  function getEstimatedServerNowMs() {
+    if (!Number.isFinite(serverNowMs) || !Number.isFinite(serverTimeObservedAtMs)) return null;
+    return serverNowMs + Math.max(0, Date.now() - serverTimeObservedAtMs);
+  }
+
   async function ensureMin5TestBaseline() {
     const savedMetadata = readMin5TestBaselineMetadata();
     if (savedMetadata) return { created: false, exists: true, metadata: savedMetadata };
     if (min5TestBaselinePromise) return min5TestBaselinePromise;
 
     min5TestBaselinePromise = (async () => {
-      let symbols = typeof getMin5TestSymbols === "function"
-        ? getMin5TestSymbols().map((symbol) => String(symbol || "").trim()).filter(Boolean)
+      const symbols = typeof getMin5TestSymbols === "function"
+        ? [...new Set(getMin5TestSymbols().map((symbol) => String(symbol || "").trim()).filter(Boolean))]
         : [];
       if (symbols.length !== 10) {
-        const rows = await store.getLatestHarsiResults(2000, "Min5");
-        rows.sort((a, b) => {
-          const av = a.ha_close === null || a.ha_close === undefined ? null : Number(a.ha_close);
-          const bv = b.ha_close === null || b.ha_close === undefined ? null : Number(b.ha_close);
-          if (av === null && bv === null) return String(a.symbol).localeCompare(String(b.symbol));
-          if (av === null) return 1;
-          if (bv === null) return -1;
-          return bv - av || String(a.symbol).localeCompare(String(b.symbol));
-        });
-        symbols = rows.slice(0, 10).map((row) => row.symbol);
+        return {
+          created: false,
+          exists: false,
+          reason: "برای ساخت فایل پایه باید دقیقاً ۱۰ ردیف اول جدول ۵ دقیقه قابل خواندن باشد؛ ابتدا جدول را بارگذاری یا یک اسکن ۵ دقیقه اجرا کنید."
+        };
       }
-      symbols = [...new Set(symbols)];
-      if (symbols.length !== 10) {
-        return { created: false, exists: false, reason: "هنوز ۱۰ ردیف معتبر در جدول ۵ دقیقه برای تهیه فایل پایه وجود ندارد." };
+      const estimatedServerNowMs = getEstimatedServerNowMs();
+      if (!Number.isFinite(estimatedServerNowMs)) {
+        return { created: false, exists: false, reason: "ساعت سرور MEXC هنوز آماده نیست؛ چند لحظه بعد دوباره تلاش کنید." };
       }
-
+      const currentCandleOpenMs = Math.floor(estimatedServerNowMs / 300000) * 300000;
+      const beforeOpenTime = new Date(currentCandleOpenMs).toISOString();
       const histories = await store.getHistoricalCandlesBatch(
-        symbols, "9999-12-31T23:59:59.999Z", 2323, "Min5"
+        symbols, beforeOpenTime, 2323, "Min5"
       );
       const lastOpenTimeBySymbol = {};
       const candlesBySymbol = {};
@@ -206,6 +207,10 @@ async function startAndroidLocalAppOnce({ onStatus, getMin5TestSymbols } = {}) {
         const candles = histories?.[symbol] || [];
         if (candles.length !== 2323) {
           throw new Error(`تاریخچه ${symbol} کامل نیست؛ ${candles.length} از ۲۳۲۳ کندل دریافت شد. فایل پایه ساخته نشد.`);
+        }
+        if (candles.some((candle) => !Number.isFinite(Date.parse(candle.close_time))
+            || Date.parse(candle.close_time) > estimatedServerNowMs)) {
+          throw new Error(`تاریخچه ${symbol} شامل کندل بسته‌نشده است؛ فایل پایه ساخته نشد.`);
         }
         for (let index = 1; index < candles.length; index += 1) {
           if (Date.parse(candles[index].open_time) - Date.parse(candles[index - 1].open_time) !== 300000) {
@@ -233,11 +238,14 @@ async function startAndroidLocalAppOnce({ onStatus, getMin5TestSymbols } = {}) {
         candleCountPerSymbol: 2323,
         candlesBySymbol
       };
-      await BackgroundScan.saveTextToDownloads({
+      const saveResult = await BackgroundScan.saveTextToDownloads({
         content: JSON.stringify(payload),
         fileName: MIN5_TEST_BASELINE_FILE,
-        overwrite: true
+        overwrite: false
       });
+      if (saveResult?.alreadyExists) {
+        throw new Error("فایل پایه قبلی از قبل در Downloads/Harsi وجود دارد اما اطلاعات تطبیق آن در برنامه موجود نیست؛ برای جلوگیری از مقایسه اشتباه، فایل قبلی را حذف کنید و دوباره برنامه را باز کنید.");
+      }
       window.localStorage.setItem(MIN5_TEST_METADATA_KEY, JSON.stringify(metadata));
       const message = "فایل پایه ۲۳۲۳ کندلی برای ۱۰ ارز اول جدول در Downloads/Harsi ذخیره شد. اکنون می‌توانید به‌روزرسانی آزمایشی را اجرا کنید.";
       const messageElement = document.getElementById("min5TestMessage");
@@ -267,19 +275,32 @@ async function startAndroidLocalAppOnce({ onStatus, getMin5TestSymbols } = {}) {
     }
 
     const status = await refreshNow(["Min5"], { symbolSubset: metadata.symbols });
-    if (status.status !== "completed") {
-      throw new Error(status.error || "به‌روزرسانی آزمایشی با موفقیت کامل نشد؛ فایل دوم ذخیره نشد.");
+    const summary = status.summary || {};
+    if (status.status !== "completed"
+        || Number(summary.eligibleContracts) !== 10
+        || Number(summary.updatedContracts) !== 10
+        || Number(summary.failedContracts) !== 0
+        || Number(summary.skippedContracts) !== 0) {
+      throw new Error(status.error || `اسکن آزمایشی کامل نبود (موفق: ${Number(summary.updatedContracts) || 0} از ۱۰، ناموفق: ${Number(summary.failedContracts) || 0}، ردشده: ${Number(summary.skippedContracts) || 0})؛ برای جلوگیری از فایل ناقص، فایل دوم ذخیره نشد.`);
     }
 
+    const cutoffServerNowMs = getEstimatedServerNowMs();
+    if (!Number.isFinite(cutoffServerNowMs)) {
+      throw new Error("زمان معتبر سرور برای تشخیص کندل‌های بسته‌شده در دسترس نیست؛ فایل دوم ذخیره نشد.");
+    }
+    const closedAtOrBefore = new Date(cutoffServerNowMs).toISOString();
     const clauses = metadata.symbols.map(() => "(symbol = ? AND open_time > ?)").join(" OR ");
-    const queryValues = metadata.symbols.flatMap((symbol) => [
-      symbol, metadata.lastOpenTimeBySymbol[symbol]
-    ]);
+    const queryValues = [
+      ...metadata.symbols.flatMap((symbol) => [
+        symbol, metadata.lastOpenTimeBySymbol[symbol]
+      ]),
+      closedAtOrBefore
+    ];
     const result = await db.query(
       `SELECT symbol, open_time, close_time, open_price, high_price, low_price,
               close_price, volume, amount
        FROM mexc_futures_ohlcv_5m
-       WHERE (${clauses})
+       WHERE ((${clauses})) AND close_time <= ?
        ORDER BY symbol ASC, open_time ASC`,
       queryValues
     );
