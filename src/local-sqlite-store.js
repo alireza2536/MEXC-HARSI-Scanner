@@ -890,11 +890,19 @@ export function createLocalSqliteStore(sqliteConnection) {
               || !state || !Number.isSafeInteger(state.processedCandles) || state.processedCandles < 0
               || typeof state.calculationVersion !== "string" || !state.calculationVersion
               || !state.harsiState || typeof state.harsiState !== "object"
-              || (item.lastCandleOpenTime !== null && item.lastCandleOpenTime !== undefined
-                && !Number.isFinite(Date.parse(item.lastCandleOpenTime)))
-              || !Array.isArray(item.filterCandles) || item.filterCandles.length > 2
+              || typeof item.lastCandleOpenTime !== "string"
+              || !Number.isFinite(Date.parse(item.lastCandleOpenTime))
+              || !Array.isArray(item.filterCandles) || item.filterCandles.length !== 2
+              || !item.filterCandles.every((candle) =>
+                candle && typeof candle.open_time === "string"
+                && Number.isFinite(Date.parse(candle.open_time))
+              )
+              || Date.parse(item.filterCandles[0].open_time)
+                >= Date.parse(item.filterCandles[1].open_time)
+              || Date.parse(item.filterCandles[1].open_time)
+                !== Date.parse(item.lastCandleOpenTime)
               || (item.pendingHourlyCandle && timeframe !== "Min120")) {
-            throw new TypeError("Invalid incremental HARSI state row.");
+            throw new TypeError("Invalid incremental HARSI state row: exactly two ordered filter candles must end at the saved checkpoint.");
           }
           return {
             statement,
