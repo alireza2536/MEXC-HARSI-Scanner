@@ -973,3 +973,94 @@ test("real SQLite replaces stale 4h rows with exactly two fresh rolling aggregat
   assert.equal(ethRows.length, 1, "other symbols must remain untouched");
   assert.equal(ethRows[0].open_time, "2026-11-23T12:00:00.000Z");
 });
+
+
+test("compact incremental HARSI state stores calculation state and only two filter candles", async () => {
+  const db = fakeConnection();
+  const store = createLocalSqliteStore(db);
+  await store.initialize();
+  const schema = db.executed.join("\\n");
+  assert.match(schema, /CREATE TABLE IF NOT EXISTS mexc_incremental_harsi_state/);
+  assert.match(schema, /CREATE TABLE IF NOT EXISTS mexc_daily_vwap_state/);
+
+  await store.beginScanTransaction();
+  const candles = [
+    candle("BTC_USDT", "2026-12-05T22:00:00.000Z", 300000, 1),
+    candle("BTC_USDT", "2026-12-05T22:05:00.000Z", 300000, 2)
+  ];
+  const state = {
+    harsiState: {
+      closeState: { previousValue: 102, previousAverageGain: 1, previousAverageLoss: 2, initialGainTotal: 0, initialLossTotal: 0 },
+      highState: { previousValue: 105, previousAverageGain: 1, previousAverageLoss: 2, initialGainTotal: 0, initialLossTotal: 0 },
+      lowState: { previousValue: 95, previousAverageGain: 1, previousAverageLoss: 2, initialGainTotal: 0, initialLossTotal: 0 },
+      previousCloseRsi: 45,
+      previousHaOpen: -1,
+      previousHaClose: 2
+    },
+    processedCandles: 4800,
+    calculationVersion: "jayrogers-pine-v4-length-210-smoothing-1"
+  };
+  const saved = await store.persistIncrementalHarsiStates([{
+    symbol: "BTC_USDT",
+    timeframe: "Min5",
+    state,
+    lastCandleOpenTime: candles[1].open_time,
+    filterCandles: candles
+  }]);
+  assert.equal(saved, 1);
+  const write = db.sets.at(-1).set[0];
+  assert.match(write.statement, /INSERT INTO mexc_incremental_harsi_state/);
+  assert.equal(write.values[0], "BTC_USDT");
+  assert.equal(write.values[1], "Min5");
+  assert.deepEqual(JSON.parse(write.values[2]), state);
+  assert.equal(write.values[3], 4800);
+  assert.deepEqual(JSON.parse(write.values[6]), candles);
+  assert.equal(write.values[7], null);
+
+  await store.persistIncrementalHarsiStates([{
+    symbol: "BTC_USDT",
+    timeframe: "Min120",
+    state,
+    lastCandleOpenTime: candles[1].open_time,
+    filterCandles: candles,
+    pendingHourlyCandle: candle("BTC_USDT", "2026-12-05T23:00:00.000Z", 3600000, 3)
+  }]);
+  const pendingWrite = db.sets.at(-1).set[0];
+  assert.equal(pendingWrite.values[1], "Min120");
+  assert.ok(JSON.parse(pendingWrite.values[7]).open_time);
+
+  const vwapRows = await store.persistDailyVwapStateBatch([{
+    symbol: "BTC_USDT",
+    utc_date: "2026-12-05",
+    vwap_daily: 102.5,
+    daily_candle_count: 40,
+    last_closed_candle_open_time: "2026-12-05T09:45:00.000Z"
+  }]);
+  assert.equal(vwapRows, 1);
+  const vwapWrite = db.sets.at(-1).set[0];
+  assert.match(vwapWrite.statement, /INSERT INTO mexc_daily_vwap_state/);
+  assert.equal(vwapWrite.values[4], "2026-12-05T09:45:00.000Z");
+  await store.rollbackScanTransaction();
+  assert.deepEqual(db.events, ["begin", "rollback"]);
+});
+
+test("compact incremental HARSI state rejects unsupported timeframes and excess filter candles", async () => {
+  const db = fakeConnection();
+  const store = createLocalSqliteStore(db);
+  await store.initialize();
+  await store.beginScanTransaction();
+  const state = {
+    harsiState: {},
+    processedCandles: 1,
+    calculationVersion: "jayrogers-pine-v4-length-210-smoothing-1"
+  };
+  await assert.rejects(store.persistIncrementalHarsiStates([{
+    symbol: "BTC_USDT", timeframe: "Min30", state,
+    lastCandleOpenTime: null, filterCandles: []
+  }]), /Invalid incremental HARSI state/);
+  await assert.rejects(store.persistIncrementalHarsiStates([{
+    symbol: "BTC_USDT", timeframe: "Min5", state,
+    lastCandleOpenTime: null, filterCandles: [1, 2, 3]
+  }]), /Invalid incremental HARSI state/);
+  await store.rollbackScanTransaction();
+});
