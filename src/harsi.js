@@ -1,6 +1,6 @@
 export const HARSI_LENGTH = 210;
 const OPEN_SMOOTHING = 1;
-export const HARSI_HARSI_CALCULATION_VERSION = "jayrogers-pine-v4-length-210-smoothing-1";
+export const HARSI_CALCULATION_VERSION = "jayrogers-pine-v4-length-210-smoothing-1";
 
 function createRsiState() {
   return {
