@@ -201,6 +201,36 @@ function addScanCount(metrics, key, count = 1) {
 
 function scanTimer() { return Date.now(); }
 
+// Retry only transient transport/timeout, malformed-JSON, and server failures.
+// Walk wrapped causes because direct/proxy fallback errors preserve the
+// underlying transport error in error.cause.
+function isRetryableHistoryRequestError(error) {
+  const seen = new Set();
+  let current = error;
+  while (current && !seen.has(current)) {
+    seen.add(current);
+    if (current.retryableMexcResponse === true) return true;
+    const status = Number(current.httpStatus);
+    if (Number.isInteger(status) && status >= 500 && status <= 599) return true;
+    if (current.name === "TimeoutError") return true;
+    if (current.name === "AbortError") return false;
+    const message = String(current.message || "");
+    // A confirmed device-offline/shared-pause error belongs to the scan-wide
+    // connectivity recovery path; retrying individual symbols would delay the
+    // required cancellation and SQLite rollback.
+    if (/device is offline|device offline|aborted by shared network pause|internet .*disconnected/i.test(message)) {
+      return false;
+    }
+    if (/\bMEXC HTTP 5\d\d\b/i.test(message)
+        || /timed?\s*out|timeout|ETIMEDOUT|signal timed out/i.test(message)
+        || /failed to fetch|network request failed|load failed|ECONN(?:RESET|REFUSED|ABORTED)?|ENOTFOUND|EAI_AGAIN|socket hang up|network error/i.test(message)) {
+      return true;
+    }
+    current = current.cause;
+  }
+  return false;
+}
+
 // Coalesce the active workers' history reads into bounded multi-symbol queries.
 // Each returned symbol keeps its own latest N candles; groups never mix histories.
 export function createHistoricalCandleBatchLoader(store, beforeOpenTime, limit = HISTORY_CANDLES, timeframe = "Min15", timingMetrics = null) {
@@ -358,6 +388,30 @@ export async function getLocalHistoricalCandles(store, mexc, symbol, currentOpen
             chunkCandles = mergeCandleHistory(chunkCandles, validResponseCandles, expectedChunkCount);
           } catch (error) {
             if (signal?.aborted || error?.name === "AbortError") throw error;
+            if (isRetryableHistoryRequestError(error)) {
+              const retryScheduled = attempt < 2;
+              if (retryScheduled) {
+                addScanCount(timingMetrics, "historyMexcRequestRetryAttempts");
+              }
+              log(retryScheduled ? "candle_history_request_retry" : "candle_history_request_failed", {
+                symbol,
+                timeframe,
+                attempt: attempt + 1,
+                maxAttempts: 3,
+                retryScheduled,
+                chunkStartOpenTime: chunkStartOpen,
+                chunkEndOpenTime: chunkEndOpen,
+                missingStartOpenTime: missingRange.startOpenTime,
+                missingEndOpenTime: missingRange.endOpenTime,
+                httpStatus: Number.isFinite(Number(error?.httpStatus)) ? Number(error.httpStatus) : null,
+                errorName: error?.name || "Error",
+                error: error?.message || String(error)
+              });
+              // The next bounded chunk attempt recomputes missing ranges from
+              // candles already received, so successful ranges are never
+              // downloaded again.
+              continue;
+            }
             if (!/invalid|malformed|non-numeric|missing .*candle|OHLC/i.test(String(error?.message || ""))) throw error;
             invalidResponse = true;
             log("invalid_candle_history_response", {
