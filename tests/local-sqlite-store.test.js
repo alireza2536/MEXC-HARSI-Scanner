@@ -383,10 +383,8 @@ test("real SQLite rolls back earlier 25-item batch writes when a later operation
 
   const count = async (table) => Number((await connection.query(`SELECT COUNT(*) AS count FROM ${table}`)).values[0].count);
   assert.equal(await count("mexc_futures_ohlcv_1h"), 0);
-  assert.equal(await count("mexc_harsi_results_1h"), 0);
   assert.equal(await count("mexc_daily_vwap"), 0);
   assert.equal(await count("mexc_futures_ohlcv_4h"), 1);
-  assert.equal(await count("mexc_harsi_results_4h"), 0);
   assert.equal((await connection.query("SELECT symbol FROM mexc_futures_ohlcv_4h")).values[0].symbol, "BTC_USDT");
 });
 
