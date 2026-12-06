@@ -112,9 +112,38 @@ test("SQLite scan rollback discards completed batches and permits the next scan 
     }
   };
 
+  const stateItem = {
+    symbol: "TEST_USDT",
+    timeframe: "Min15",
+    state: {
+      processedCandles: 2323,
+      calculationVersion: "test",
+      harsiState: { previousHaClose: 1.5 }
+    },
+    lastCandleOpenTime: openTime,
+    pendingHourlyCandle: null
+  };
+  const filterCandles = [
+    {
+      symbol: "TEST_USDT",
+      open_time: "2026-01-01T11:30:00.000Z",
+      close_time: openTime,
+      open_price: 1, high_price: 2, low_price: 0.9,
+      close_price: 1.4, volume: 10, amount: 14
+    },
+    item.current
+  ];
+  async function persistCheckpoint(signal) {
+    await store.persistIncrementalHarsiStates([stateItem], signal);
+    await store.persistPriceFilterCandles([{
+      symbol: "TEST_USDT", timeframe: "Min15", candles: filterCandles
+    }], signal);
+  }
+
   const cancelledScan = new AbortController();
   await store.beginScanTransaction(cancelledScan.signal);
   await store.persistCurrentBatch([item], "Min15", cancelledScan.signal);
+  await persistCheckpoint(cancelledScan.signal);
   assert.ok(pendingWrites.length > 0, "the first scan should have uncommitted batch writes");
   assert.equal(committedWrites.length, 0);
 
@@ -127,6 +156,7 @@ test("SQLite scan rollback discards completed batches and permits the next scan 
   const nextScan = new AbortController();
   await store.beginScanTransaction(nextScan.signal);
   await store.persistCurrentBatch([item], "Min15", nextScan.signal);
+  await persistCheckpoint(nextScan.signal);
   await store.commitScan({
     timeframes: ["Min15"],
     refreshEntries: [{
@@ -142,8 +172,17 @@ test("SQLite scan rollback discards completed batches and permits the next scan 
     "the following scan should be able to commit its candle batch"
   );
   assert.ok(
-    committedWrites.some((operation) => operation.statement.includes("INSERT INTO mexc_harsi_results_15m")),
-    "the following scan should be able to commit its HARSI batch"
+    committedWrites.some((operation) => operation.statement.includes("INSERT INTO mexc_incremental_harsi_state")),
+    "the following scan should be able to commit its compact HARSI checkpoint"
+  );
+  assert.ok(
+    committedWrites.some((operation) => operation.statement.includes("INSERT INTO mexc_price_filter_candles")),
+    "the following scan should be able to commit the independent price-filter candles"
+  );
+  assert.equal(
+    committedWrites.some((operation) => operation.statement.includes("mexc_harsi_results_")),
+    false,
+    "historical HARSI result tables must not be written"
   );
 });
 
