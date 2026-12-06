@@ -1,6 +1,7 @@
 import {
   calculateHarsiWithState,
-  HARSI_CALCULATION_VERSION
+  HARSI_CALCULATION_VERSION,
+  HARSI_LENGTH
 } from "./harsi.js";
 import { getLiveCandleWindow } from "./live-candle-window.js";
 import {
@@ -873,6 +874,18 @@ export async function runLocalHarsiScan({ mexc, store, maxPrice, nowMs, eligible
             && savedCalculation.processedCandles === savedState.processedCandles
             && savedCalculation.harsiState
             && typeof savedCalculation.harsiState === "object"
+            && Number.isFinite(savedCalculation.harsiState.previousCloseRsi)
+            && Number.isFinite(savedCalculation.harsiState.previousHaOpen)
+            && Number.isFinite(savedCalculation.harsiState.previousHaClose)
+            && ["closeState", "highState", "lowState"].every((key) => {
+              const rsi = savedCalculation.harsiState[key];
+              if (!rsi || !Number.isFinite(rsi.previousValue)
+                  || !Number.isFinite(rsi.previousAverageGain)
+                  || !Number.isFinite(rsi.previousAverageLoss)) return false;
+              return savedCalculation.processedCandles >= HARSI_LENGTH + 1
+                || (Number.isFinite(rsi.initialGainTotal)
+                  && Number.isFinite(rsi.initialLossTotal));
+            })
             && savedFilter.length === 2
             && Date.parse(savedFilter[1].open_time) === savedOpenMs
           );
