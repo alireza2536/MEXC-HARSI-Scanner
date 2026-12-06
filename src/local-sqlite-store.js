@@ -230,16 +230,27 @@ export function createLocalSqliteStore(sqliteConnection) {
           [directFourHourMigration]
         );
         if (!migration.values?.length) {
-          await sqliteConnection.executeSet([
-            { statement: "DELETE FROM mexc_harsi_results_4h", values: [] },
-            { statement: "DELETE FROM mexc_futures_ohlcv_4h", values: [] },
-            { statement: "DELETE FROM mexc_incremental_harsi_state WHERE timeframe = ?", values: ["Min240"] },
-            { statement: "DELETE FROM mexc_timeframe_refresh_state WHERE timeframe = ?", values: ["Min240"] },
-            {
-              statement: "INSERT INTO mexc_schema_migrations (migration_id) VALUES (?)",
-              values: [directFourHourMigration]
-            }
-          ], true);
+          await sqliteConnection.beginTransaction();
+          try {
+            await sqliteConnection.execute("DELETE FROM mexc_harsi_results_4h");
+            await sqliteConnection.execute("DELETE FROM mexc_futures_ohlcv_4h");
+            await sqliteConnection.run(
+              "DELETE FROM mexc_incremental_harsi_state WHERE timeframe = ?",
+              ["Min240"]
+            );
+            await sqliteConnection.run(
+              "DELETE FROM mexc_timeframe_refresh_state WHERE timeframe = ?",
+              ["Min240"]
+            );
+            await sqliteConnection.run(
+              "INSERT INTO mexc_schema_migrations (migration_id) VALUES (?)",
+              [directFourHourMigration]
+            );
+            await sqliteConnection.commitTransaction();
+          } catch (error) {
+            await sqliteConnection.rollbackTransaction();
+            throw error;
+          }
         }
         initialized = true;
       })().catch((error) => {
