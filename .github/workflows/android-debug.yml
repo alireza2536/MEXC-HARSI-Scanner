@@ -5,6 +5,9 @@ on:
   push:
     branches:
       - android/local-harsi-app
+  pull_request:
+    branches:
+      - main
 
 permissions:
   contents: read
