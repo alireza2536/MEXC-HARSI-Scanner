@@ -215,6 +215,12 @@ function isRetryableHistoryRequestError(error) {
     if (current.name === "TimeoutError") return true;
     if (current.name === "AbortError") return false;
     const message = String(current.message || "");
+    // A confirmed device-offline/shared-pause error belongs to the scan-wide
+    // connectivity recovery path; retrying individual symbols would delay the
+    // required cancellation and SQLite rollback.
+    if (/device is offline|device offline|aborted by shared network pause|internet .*disconnected/i.test(message)) {
+      return false;
+    }
     if (/\bMEXC HTTP 5\d\d\b/i.test(message)
         || /timed?\s*out|timeout|ETIMEDOUT|signal timed out/i.test(message)
         || /failed to fetch|network request failed|load failed|ECONN(?:RESET|REFUSED|ABORTED)?|ENOTFOUND|EAI_AGAIN|socket hang up|network error/i.test(message)) {
