@@ -875,6 +875,77 @@ test("real SQLite commits direct 4h candles and their HARSI results independentl
   assert.equal(database.prepare("SELECT COUNT(*) AS count FROM mexc_futures_ohlcv_1h").get().count, 0);
 });
 
+test("one-time direct 4h migration clears derived rows and preserves later direct data", async (t) => {
+  const { DatabaseSync } = await import("node:sqlite");
+  const database = new DatabaseSync(":memory:");
+  const connection = {
+    async execute(statement) { database.exec(statement); },
+    async query(statement, values = []) {
+      return { values: database.prepare(statement).all(...values) };
+    },
+    async run(statement, values = []) {
+      const result = database.prepare(statement).run(...values);
+      return { changes: { changes: Number(result.changes) } };
+    },
+    async executeSet(operations, transaction) {
+      if (transaction) database.exec("BEGIN");
+      try {
+        for (const operation of operations) database.prepare(operation.statement).run(...(operation.values || []));
+        if (transaction) database.exec("COMMIT");
+        return { changes: { changes: operations.length } };
+      } catch (error) {
+        if (transaction) database.exec("ROLLBACK");
+        throw error;
+      }
+    },
+    async beginTransaction() { database.exec("BEGIN"); },
+    async commitTransaction() { database.exec("COMMIT"); },
+    async rollbackTransaction() { database.exec("ROLLBACK"); }
+  };
+  t.after(() => database.close());
+
+  const oldStore = createLocalSqliteStore(connection);
+  await oldStore.initialize();
+  const oldCandle = candle("BTC_USDT", "2026-11-24T01:00:00.000Z", 14400000, 0);
+  await oldStore.upsertCandles([oldCandle], "Min240");
+  await oldStore.upsertHarsi([harsiRow(oldCandle)], "Min240");
+  await connection.run(
+    `INSERT INTO mexc_incremental_harsi_state
+      (symbol, timeframe, state_json, processed_candles, calculation_version,
+       last_candle_open_time, filter_candles_json)
+     VALUES (?, ?, ?, ?, ?, ?, ?)`,
+    ["BTC_USDT", "Min240", "{}", 4800, "legacy", oldCandle.open_time, "[]"]
+  );
+  await connection.run(
+    "INSERT INTO mexc_timeframe_refresh_state (timeframe, candle_open_time) VALUES (?, ?)",
+    ["Min240", oldCandle.close_time]
+  );
+  await connection.run(
+    "DELETE FROM mexc_schema_migrations WHERE migration_id = ?",
+    ["direct_mexc_hour4_history_v1"]
+  );
+
+  const migratedStore = createLocalSqliteStore(connection);
+  await migratedStore.initialize();
+  const count = async (table) => Number((await connection.query(
+    `SELECT COUNT(*) AS count FROM ${table}`
+  )).values[0].count);
+  assert.equal(await count("mexc_futures_ohlcv_4h"), 0);
+  assert.equal(await count("mexc_harsi_results_4h"), 0);
+  assert.equal(await count("mexc_incremental_harsi_state"), 0);
+  assert.equal(await count("mexc_timeframe_refresh_state"), 0);
+
+  const directCandle = candle("BTC_USDT", "2026-11-24T04:00:00.000Z", 14400000, 1);
+  await migratedStore.upsertCandles([directCandle], "Min240");
+  const restartedStore = createLocalSqliteStore(connection);
+  await restartedStore.initialize();
+  assert.equal(await count("mexc_futures_ohlcv_4h"), 1);
+  assert.equal((await connection.query(
+    "SELECT open_time FROM mexc_futures_ohlcv_4h WHERE symbol = ?",
+    ["BTC_USDT"]
+  )).values[0].open_time, directCandle.open_time);
+});
+
 test("compact incremental HARSI state stores calculation state and only two filter candles", async () => {
   const db = fakeConnection();
   const store = createLocalSqliteStore(db);
