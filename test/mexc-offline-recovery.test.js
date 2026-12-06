@@ -4,6 +4,7 @@ import { MexcClient } from "../src/mexc-client.js";
 import { config } from "../src/config.js";
 import { createLocalSqliteStore } from "../src/local-sqlite-store.js";
 import { runLocalHarsiScan } from "../src/local-scanner.js";
+import { calculateHarsiWithState } from "../src/harsi.js";
 
 test("MEXC client surfaces an offline error after its recovery window expires", async () => {
   const originalFetch = globalThis.fetch;
@@ -228,12 +229,22 @@ test("offline loss during a multi-contract scan stops workers, rolls back comple
   };
 
   const store = createLocalSqliteStore(sqliteConnection);
-  store.getHistoricalCandlesBatch = async (symbols) => Object.fromEntries(
-    symbols.map((symbol) => [
+  const warmSeed = history.slice(-2000, -1);
+  const warmCalculation = calculateHarsiWithState(warmSeed);
+  store.getIncrementalHarsiStatesBatch = async (symbols) => Object.fromEntries(
+    symbols.filter((symbol) => symbol.startsWith("WARM")).map((symbol) => [symbol, {
       symbol,
-      symbol.startsWith("WARM")
-        ? history.map((row) => ({ ...row, symbol }))
-        : []
+      timeframe: "Min15",
+      state: warmCalculation.state,
+      processedCandles: warmCalculation.state.processedCandles,
+      calculationVersion: warmCalculation.state.calculationVersion,
+      lastCandleOpenTime: warmSeed.at(-1).open_time,
+      pendingHourlyCandle: null
+    }])
+  );
+  store.getPriceFilterCandlesBatch = async (symbols) => Object.fromEntries(
+    symbols.filter((symbol) => symbol.startsWith("WARM")).map((symbol) => [
+      symbol, warmSeed.slice(-2).map((row) => ({ ...row, symbol }))
     ])
   );
   store.persistDailyVwapBatch = async () => 0;
@@ -257,7 +268,10 @@ test("offline loss during a multi-contract scan stops workers, rolls back comple
     mexc: {
       async getServerTimeMs() { return serverNowMs; },
       async getEligibleUsdtContracts() { return offlineContracts; },
-      async getCandles() {
+      async getCandles(symbol) {
+        if (symbol.startsWith("WARM")) {
+          return [{ ...history.at(-1), symbol }];
+        }
         offlineCandleRequests += 1;
         activeOfflineRequests += 1;
         maxActiveOfflineRequests = Math.max(maxActiveOfflineRequests, activeOfflineRequests);
@@ -290,8 +304,8 @@ test("offline loss during a multi-contract scan stops workers, rolls back comple
   assert.equal(offlineCandleRequests, 4, "all four active workers must reach the offline request barrier");
   assert.equal(maxActiveOfflineRequests, 4, "the test must prove four requests were in flight concurrently");
   assert.ok(
-    pendingWrites.some((operation) => operation.statement.includes("INSERT INTO mexc_futures_ohlcv_15m")),
-    "completed 50-contract batch writes must exist before the offline failure"
+    pendingWrites.some((operation) => operation.statement.includes("INSERT INTO mexc_incremental_harsi_state")),
+    "completed compact checkpoint writes must exist before the offline failure"
   );
   assert.equal(committedWrites.length, 1, "the pre-existing committed data must remain untouched before rollback");
 
@@ -342,9 +356,14 @@ test("offline loss during a multi-contract scan stops workers, rolls back comple
 
   assert.equal(transactionOpen, false);
   assert.ok(
-    committedWrites.some((operation) => operation.statement.includes("INSERT INTO mexc_futures_ohlcv_15m")
+    committedWrites.some((operation) => operation.statement.includes("INSERT INTO mexc_incremental_harsi_state")
       && operation.values.includes("RECOVER_USDT")),
-    "the recovered scan must commit its own candle history"
+    "the recovered scan must commit its compact HARSI checkpoint"
+  );
+  assert.ok(
+    committedWrites.some((operation) => operation.statement.includes("INSERT INTO mexc_price_filter_candles")
+      && operation.values.includes("RECOVER_USDT")),
+    "the recovered scan must commit its two price-filter candles"
   );
   assert.equal(committedWrites[0].values[0], "KEEP_EXISTING_DATA", "previously committed data must remain preserved");
 });
