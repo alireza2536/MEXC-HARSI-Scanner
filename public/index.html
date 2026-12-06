@@ -154,6 +154,13 @@
   <section class="panel">
     <div class="vwap-filter" aria-label="فیلتر عبور قیمت">
       <p class="vwap-filter-title">فیلتر عبور قیمت</p>
+      <div class="vwap-filter-row" data-vwap-timeframe="Min5">
+        <span class="vwap-filter-timeframe">5m</span>
+        <div class="vwap-filter-options">
+          <button type="button" data-vwap-condition="crossUp" aria-pressed="false">Cross Up</button>
+          <button type="button" data-vwap-condition="crossDown" aria-pressed="false">Cross Down</button>
+        </div>
+      </div>
       <div class="vwap-filter-row" data-vwap-timeframe="Min15">
         <span class="vwap-filter-timeframe">15m</span>
         <div class="vwap-filter-options">
@@ -568,9 +575,9 @@ let scanStartRefreshTimes=null;
 let serverTimeAnchorMs=null;
 let serverTimeAnchorObservedAtMs=null;
 const filterTimeframes=new Set();
-const vwapConditions={Min15:null,Min60:null,Min240:null};
+const vwapConditions={Min5:null,Min15:null,Min60:null,Min240:null};
 function vwapConditionMatches(item){
-  return ["Min15","Min60","Min240"].every(timeframe=>{
+  return ["Min5","Min15","Min60","Min240"].every(timeframe=>{
     const condition=vwapConditions[timeframe];
     if(!condition) return true;
     const price=item["price"+timeframe],previousPrice=item["previousPrice"+timeframe],vwap=item["vwap"+timeframe];
@@ -923,7 +930,7 @@ function groupedResults(){
   return [...bySymbol.values()];
 }
 function updateResultsColumns(){
-  // Results always show all three timeframes, independent of refresh selection.
+  // Results always show all four timeframes, independent of refresh selection.
   heading5m.hidden=false; col5m.hidden=false;
   heading15m.hidden=false; col15m.hidden=false;
   heading1h.hidden=false; col1h.hidden=false;
