@@ -478,7 +478,7 @@ export function createLocalSqliteStore(sqliteConnection) {
             updated_at = CURRENT_TIMESTAMP`;
         const operations = rows.map((row) => {
           if (typeof row.symbol !== "string" || !row.symbol
-              || typeof row.utc_date !== "string" || !/^\\d{4}-\\d{2}-\\d{2}$/.test(row.utc_date)
+              || typeof row.utc_date !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(row.utc_date)
               || !Number.isInteger(row.daily_candle_count) || row.daily_candle_count < 0
               || (row.vwap_daily !== null && !Number.isFinite(row.vwap_daily))) {
             throw new TypeError("Invalid daily VWAP row.");
