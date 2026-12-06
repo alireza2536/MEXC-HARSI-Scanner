@@ -887,7 +887,7 @@ test("valid HARSI checkpoint fetches and processes only newly closed candles", a
       assert.equal(requestedSymbol, symbol);
       assert.equal(timeframe, "Min5");
       assert.equal(start, currentOpen - intervalSeconds);
-      assert.equal(end, currentOpen - intervalSeconds);
+      assert.equal(end, currentOpen - 1);
       return [newCandle];
     }
   };
