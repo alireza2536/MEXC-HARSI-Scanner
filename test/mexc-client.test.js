@@ -661,6 +661,29 @@ test("adaptive request pacing never drops below 100ms", async () => {
   assert.ok(metrics.currentGlobalSpacingMs >= 100);
 });
 
+test("non-pressure transport failures do not skew adaptive latency samples", async () => {
+  const { createMexcRequestLimiter } = await import("../src/mexc-client.js");
+  const limiter = createMexcRequestLimiter();
+  const initialSpacing = limiter.getMetrics().currentGlobalSpacingMs;
+
+  // A slow device/network timeout is diagnostic, not an exchange-pressure sample.
+  limiter.recordResponseTime(30_000);
+  limiter.recordFailure({ pressure: false });
+
+  // Twenty healthy exchange responses should be evaluated using only their own
+  // latency samples, not the excluded timeout duration.
+  for (let index = 0; index < 20; index += 1) {
+    limiter.recordResponseTime(100);
+    limiter.recordSuccess(100);
+  }
+
+  const metrics = limiter.getMetrics();
+  assert.equal(metrics.failedAttempts, 1);
+  assert.equal(metrics.pressureFailures, 0);
+  assert.equal(metrics.successfulRequests, 20);
+  assert.equal(metrics.currentGlobalSpacingMs, initialSpacing);
+});
+
 
 test("proxy is the initial route and a successful one-second direct probe enables direct per group", async () => {
   const originalFetch = globalThis.fetch;

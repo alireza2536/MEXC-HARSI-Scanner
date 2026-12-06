@@ -239,9 +239,12 @@ export function createMexcRequestLimiter() {
     windowResponseTimeTotalMs = 0;
   };
 
-  const recordWindowResult = (failed) => {
+  const recordWindowResult = (failed, responseTimeMs = null) => {
     windowRequests += 1;
     if (failed) windowFailures += 1;
+    if (Number.isFinite(Number(responseTimeMs))) {
+      windowResponseTimeTotalMs += Math.max(0, Number(responseTimeMs));
+    }
     finishWindowIfReady();
   };
 
@@ -331,27 +334,27 @@ export function createMexcRequestLimiter() {
     metrics.cooldownEvents += 1;
   };
   waitForRequestSlot.recordAttempt = () => { metrics.requestAttempts += 1; };
-  waitForRequestSlot.recordSuccess = () => {
+  waitForRequestSlot.recordSuccess = (responseTimeMs = null) => {
     metrics.successfulRequests += 1;
-    recordWindowResult(false);
+    recordWindowResult(false, responseTimeMs);
   };
-  waitForRequestSlot.recordFailure = ({ pressure = false } = {}) => {
-    // Keep route failures visible, but only confirmed exchange-pressure signals affect adaptive pacing.
+  waitForRequestSlot.recordFailure = ({ pressure = false, responseTimeMs = null } = {}) => {
+    // Transport, timeout, and non-pressure API failures remain diagnostic only.
+    // Only confirmed exchange-pressure outcomes enter the adaptive pacing window.
     metrics.failedAttempts += 1;
     if (pressure) {
       metrics.pressureFailures += 1;
-      recordWindowResult(true);
+      recordWindowResult(true, responseTimeMs);
     }
   };
   waitForRequestSlot.recordRateLimit = () => {
     metrics.rateLimitResponses += 1;
     windowRateLimits += 1;
   };
-  waitForRequestSlot.recordResponseTime = (milliseconds, { includeInPressureWindow = true } = {}) => {
+  waitForRequestSlot.recordResponseTime = (milliseconds) => {
     const elapsed = Math.max(0, Number(milliseconds) || 0);
     metrics.responseTimeTotalMs += elapsed;
     metrics.responseTimeMaxMs = Math.max(metrics.responseTimeMaxMs, elapsed);
-    if (includeInPressureWindow) windowResponseTimeTotalMs += elapsed;
   };
   waitForRequestSlot.getMetrics = () => ({
     ...metrics,
@@ -710,7 +713,10 @@ export class MexcClient {
             this.waitForRequestSlot.markDirectRouteUnhealthy?.(routeGroup);
           }
           if (!routeProbe) {
-            this.waitForRequestSlot.recordFailure?.({ pressure: response.status === 429 || (response.status >= 500 && response.status <= 599) });
+            this.waitForRequestSlot.recordFailure?.({
+              pressure: response.status === 429 || (response.status >= 500 && response.status <= 599),
+              responseTimeMs: requestElapsedMs
+            });
             failureRecorded = true;
             if (response.status === 429) this.waitForRequestSlot.recordRateLimit?.();
           }
@@ -765,7 +771,7 @@ export class MexcClient {
             if (!routeProbe && !failureRecorded) {
               // Count every explicit API-level rate-limit response, including the final
               // attempt that will be surfaced to the caller rather than retried.
-              this.waitForRequestSlot.recordFailure?.({ pressure: true });
+              this.waitForRequestSlot.recordFailure?.({ pressure: true, responseTimeMs: fetchElapsedMs });
               failureRecorded = true;
             }
             const ipScopedLimit = /scope\s*:\s*IP/i.test(apiMessage);
@@ -781,7 +787,7 @@ export class MexcClient {
         requestStage = "response_validation";
         if (validateData) validateData(data);
         const result = transformData ? transformData(data) : data;
-        if (!routeProbe) this.waitForRequestSlot.recordSuccess?.();
+        if (!routeProbe) this.waitForRequestSlot.recordSuccess?.(fetchElapsedMs);
         if (routeMode === "direct" && !routeProbe) {
           this.waitForRequestSlot.markDirectRouteHealthy?.(routeGroup);
           this.waitForRequestSlot.setPreferredRoute?.(routeGroup, "direct");
@@ -805,7 +811,7 @@ export class MexcClient {
         }
         if (!routeProbe) {
           if (!responseTimeRecorded) {
-            this.waitForRequestSlot.recordResponseTime?.(Date.now() - attemptStartedAt, { includeInPressureWindow: false });
+            this.waitForRequestSlot.recordResponseTime?.(Date.now() - attemptStartedAt);
           }
           if (!failureRecorded) this.waitForRequestSlot.recordFailure?.({
             pressure: Number(httpStatus) === 429 || (Number(httpStatus) >= 500 && Number(httpStatus) <= 599)
