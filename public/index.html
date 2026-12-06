@@ -1061,7 +1061,7 @@ function renderRows(changedSymbols=null){
     resultRowsBySymbol.clear();
     if(!emptyResultsRow){
       emptyResultsRow=document.createElement("tr");
-      const td=document.createElement("td");td.colSpan=4;td.className="muted";
+      const td=document.createElement("td");td.colSpan=5;td.className="muted";
       emptyResultsRow.append(td);
     }
     emptyResultsRow.firstElementChild.textContent=coinSearchTerm
@@ -1100,7 +1100,7 @@ function getExportRows(filteredOnly){
 async function exportResults(filteredOnly, chosenName){
   const visibleTimeframes=activeRanges
     ? Object.keys(activeRanges)
-    : ["Min5","Min15","Min60"].filter(timeframe=>selectedTimeframes.has(timeframe)||filterTimeframes.has(timeframe));
+    : ["Min5","Min15","Min60","Min240"].filter(timeframe=>selectedTimeframes.has(timeframe)||filterTimeframes.has(timeframe));
   const results=getExportRows(filteredOnly);
   if(!results.length){
     filterMessage.textContent="نتیجه‌ای برای خروجی گرفتن وجود ندارد.";
