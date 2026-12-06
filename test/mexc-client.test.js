@@ -878,7 +878,7 @@ test("MEXC candle request budget is shared across repeated backfill calls", asyn
   const originalSpacing = config.requestSpacingMs;
   let requests = 0;
   config.mexcProxyBaseUrl = "https://proxy.example";
-  config.mexcDirectBaseUrl = "https://proxy.example";
+  config.mexcDirectBaseUrl = "https://direct.example";
   config.requestSpacingMs = 100;
   globalThis.fetch = async () => {
     requests += 1;
@@ -886,7 +886,9 @@ test("MEXC candle request budget is shared across repeated backfill calls", asyn
   };
   try {
     const budget = { remaining: 3, used: 0 };
-    const client = new MexcClient({ networkRecoveryEnabled: false });
+    const requestLimiter = createMexcRequestLimiter();
+    requestLimiter.markDirectRouteHealthy("candles");
+    const client = new MexcClient({ requestLimiter, networkRecoveryEnabled: false });
     for (let call = 0; call < 3; call += 1) {
       await assert.rejects(
         client.getCandles("TEST_USDT", "Min60", 1_800_000_000, 1_800_003_600, { attemptBudget: budget })
@@ -895,6 +897,11 @@ test("MEXC candle request budget is shared across repeated backfill calls", asyn
     assert.equal(requests, 3, "the same missing range must never exceed three actual HTTP attempts");
     assert.equal(budget.used, 3);
     assert.equal(budget.remaining, 0);
+    const metrics = requestLimiter.getMetrics();
+    assert.equal(metrics.failureCategories.http_5xx, 3);
+    assert.ok(metrics.failureSamples.every((sample) => sample.symbol === "TEST_USDT"));
+    assert.ok(metrics.failureSamples.some((sample) => sample.route === "direct"));
+    assert.ok(metrics.failureSamples.some((sample) => sample.route === "proxy"));
   } finally {
     globalThis.fetch = originalFetch;
     config.mexcProxyBaseUrl = originalProxy;
