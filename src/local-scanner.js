@@ -7,7 +7,7 @@ import {
   mergeCandleHistory,
   splitCandleRangeIntoChunks
 } from "./candle-history-cache.js";
-import { aggregateRollingFourHourCandles, calculateDailyVwapBatch } from "./vwap.js";
+import { aggregateRollingFourHourCandles, calculateDailyVwap, calculateDailyVwapBatch } from "./vwap.js";
 
 export async function getSharedDailyVwap({ mexc, symbol, serverNowMs, nowSeconds, cache = new Map(), cachedCandles = null, timingMetrics = null }) {
   const utcDayStart = new Date(serverNowMs);
