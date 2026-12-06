@@ -69,7 +69,7 @@ jobs:
           const appVersion = packageJson.version;
           if (!/^[0-9]+[.][0-9]+[.][0-9]+$/.test(appVersion)) throw new Error('Invalid app semantic version: ' + appVersion);
           // Keep PR/test APKs installable over current main releases (e.g. 5548).
-          const buildNumber = 6000 + Number(process.env.BUILD_NUMBER);
+          const buildNumber = 5550;
           if (!Number.isSafeInteger(buildNumber) || buildNumber < 6001) throw new Error('Invalid Android versionCode');
           if (!/versionCode\\s+\\d+/.test(gradle)) throw new Error('Could not locate generated Android versionCode');
           if (!/versionName\\s+["'][^"']*["']/.test(gradle)) throw new Error('Could not locate generated Android versionName');
