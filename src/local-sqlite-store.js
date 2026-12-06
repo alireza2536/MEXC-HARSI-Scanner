@@ -126,6 +126,7 @@ const SCHEMA = [
     symbol TEXT NOT NULL,
     timeframe TEXT NOT NULL CHECK(timeframe IN ('Min5','Min15','Min60','Min120','Min240')),
     open_time TEXT NOT NULL,
+    close_price REAL NOT NULL,
     candle_json TEXT NOT NULL,
     updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
     PRIMARY KEY (symbol, timeframe, open_time)
@@ -294,11 +295,13 @@ export function createLocalSqliteStore(sqliteConnection) {
               for (const candle of candles.slice(-2)) {
                 if (!candle || typeof candle.open_time !== "string"
                     || !Number.isFinite(Date.parse(candle.open_time))) continue;
+                const closePrice = Number(candle.close_price);
+                if (!Number.isFinite(closePrice)) continue;
                 migrationOperations.push({
                   statement: `INSERT OR REPLACE INTO mexc_price_filter_candles
-                    (symbol, timeframe, open_time, candle_json)
-                    VALUES (?, ?, ?, ?)`,
-                  values: [row.symbol, row.timeframe, candle.open_time, JSON.stringify(candle)]
+                    (symbol, timeframe, open_time, close_price, candle_json)
+                    VALUES (?, ?, ?, ?, ?)`,
+                  values: [row.symbol, row.timeframe, candle.open_time, closePrice, JSON.stringify(candle)]
                 });
               }
             }
@@ -842,10 +845,9 @@ export function createLocalSqliteStore(sqliteConnection) {
         `SELECT latest.symbol, latest.open_time, latest.close_time, latest.ha_close,
                 latest.ha_open, latest.ha_high, latest.ha_low, latest.rsi_close,
                 latest.scan_match, latest.calculation_version,
-                current_filter.candle_json,
-                json_extract(current_filter.candle_json, '$.close_price') AS close_price,
+                current_filter.close_price,
                 (
-                  SELECT json_extract(previous_filter.candle_json, '$.close_price')
+                  SELECT previous_filter.close_price
                   FROM mexc_price_filter_candles previous_filter
                   WHERE previous_filter.symbol = latest.symbol
                     AND previous_filter.timeframe = ?
@@ -1021,9 +1023,9 @@ export function createLocalSqliteStore(sqliteConnection) {
               },
               ...item.filterCandles.map((candle) => ({
                 statement: `INSERT INTO mexc_price_filter_candles
-                  (symbol, timeframe, open_time, candle_json)
-                  VALUES (?, ?, ?, ?)`,
-                values: [item.symbol, timeframe, candle.open_time, JSON.stringify(candle)]
+                  (symbol, timeframe, open_time, close_price, candle_json)
+                  VALUES (?, ?, ?, ?, ?)`,
+                values: [item.symbol, timeframe, candle.open_time, Number(candle.close_price), JSON.stringify(candle)]
               }))
             ]
           };
