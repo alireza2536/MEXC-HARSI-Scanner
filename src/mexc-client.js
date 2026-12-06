@@ -165,6 +165,9 @@ function classifyMexcRequestFailure(error, { stage, httpStatus, timeoutSignal, s
       || /timed?\s*out|timeout|ETIMEDOUT|signal timed out/i.test(String(error?.message || ""))) return "timeout";
   if (stage === "response_json" || /invalid JSON|JSON parse|unexpected token/i.test(String(error?.message || ""))) return "json_parse";
   if (stage === "api_response" || /^MEXC API error/i.test(String(error?.message || ""))) return "api_error";
+  // HTTP 200 confirms transport succeeded; failures after decoding belong to
+  // payload validation, not the HTTP error bucket.
+  if (stage === "response_validation") return "response_validation";
   if (stage === "fetch" && (
     error instanceof TypeError
     || /failed to fetch|network request failed|load failed|ECONN|ENOTFOUND|socket|network error/i.test(String(error?.message || ""))
