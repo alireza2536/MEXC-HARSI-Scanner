@@ -189,7 +189,7 @@ function validateStoredFilterCandles(filterCandles, lastCandleOpenTime) {
         >= Date.parse(filterCandles[1].open_time)
       || Date.parse(filterCandles[1].open_time)
         !== Date.parse(lastCandleOpenTime)) {
-    throw new TypeError("Invalid stored HARSI filter candles: exactly two ordered candles must end at the saved checkpoint.");
+    throw new TypeError("Invalid price-filter data: exactly two ordered candles must end at the saved checkpoint.");
   }
   return filterCandles;
 }
@@ -892,15 +892,6 @@ export function createLocalSqliteStore(sqliteConnection) {
       const row = result.values?.[0];
       if (!row) return null;
       const lastCandleOpenTime = row.last_candle_open_time || null;
-      const filterRows = await sqliteConnection.query(
-        `SELECT candle_json FROM mexc_price_filter_candles
-         WHERE symbol = ? AND timeframe = ? ORDER BY open_time ASC`,
-        [symbol, timeframe]
-      );
-      const filterCandles = validateStoredFilterCandles(
-        (filterRows.values || []).map((filterRow) => JSON.parse(filterRow.candle_json)),
-        lastCandleOpenTime
-      );
       return {
         symbol: row.symbol,
         timeframe: row.timeframe,
@@ -908,7 +899,6 @@ export function createLocalSqliteStore(sqliteConnection) {
         processedCandles: Number(row.processed_candles) || 0,
         calculationVersion: row.calculation_version,
         lastCandleOpenTime,
-        filterCandles,
         pendingHourlyCandle: row.pending_1h_candle_json
           ? JSON.parse(row.pending_1h_candle_json)
           : null
@@ -931,23 +921,9 @@ export function createLocalSqliteStore(sqliteConnection) {
          WHERE timeframe = ? AND symbol IN (${placeholders})`,
         [timeframe, ...uniqueSymbols]
       );
-      const filterResult = await sqliteConnection.query(
-        `SELECT symbol, timeframe, candle_json FROM mexc_price_filter_candles
-         WHERE timeframe = ? AND symbol IN (${placeholders})
-         ORDER BY symbol ASC, open_time ASC`,
-        [timeframe, ...uniqueSymbols]
-      );
-      const filterCandlesBySymbol = Object.create(null);
-      for (const filterRow of filterResult.values || []) {
-        (filterCandlesBySymbol[filterRow.symbol] ||= []).push(JSON.parse(filterRow.candle_json));
-      }
       const states = Object.create(null);
       for (const row of result.values || []) {
         const lastCandleOpenTime = row.last_candle_open_time || null;
-        const filterCandles = validateStoredFilterCandles(
-          filterCandlesBySymbol[row.symbol] || [],
-          lastCandleOpenTime
-        );
         states[row.symbol] = {
           symbol: row.symbol,
           timeframe: row.timeframe,
@@ -955,7 +931,6 @@ export function createLocalSqliteStore(sqliteConnection) {
           processedCandles: Number(row.processed_candles) || 0,
           calculationVersion: row.calculation_version,
           lastCandleOpenTime,
-          filterCandles,
           pendingHourlyCandle: row.pending_1h_candle_json
             ? JSON.parse(row.pending_1h_candle_json)
             : null
@@ -992,47 +967,61 @@ export function createLocalSqliteStore(sqliteConnection) {
               || !state.harsiState || typeof state.harsiState !== "object"
               || typeof item.lastCandleOpenTime !== "string"
               || !Number.isFinite(Date.parse(item.lastCandleOpenTime))
-              || !Array.isArray(item.filterCandles) || item.filterCandles.length !== 2
-              || !item.filterCandles.every((candle) =>
+              || (item.pendingHourlyCandle && timeframe !== "Min120")) {
+            throw new TypeError("Invalid incremental HARSI state row.");
+          }
+          return {
+            statement,
+            values: [
+              item.symbol,
+              timeframe,
+              JSON.stringify(state),
+              state.processedCandles,
+              state.calculationVersion,
+              item.lastCandleOpenTime || null,
+              item.pendingHourlyCandle ? JSON.stringify(item.pendingHourlyCandle) : null
+            ]
+          };
+        });
+        await executeScanOperations(operations, signal);
+        return operations.length;
+      }, signal);
+    },
+    async persistPriceFilterCandles(items, signal) {
+      throwIfAborted(signal);
+      if (!Array.isArray(items)) throw new TypeError("Price-filter candle batches must be an array.");
+      if (!items.length) return 0;
+      await initialize();
+      return serializeWrite(async () => {
+        throwIfAborted(signal);
+        if (!scanTransactionActive) throw new Error("Price-filter candle writes require an active scan transaction.");
+        const operations = [];
+        for (const item of items) {
+          const candles = item?.candles;
+          if (!item || typeof item.symbol !== "string" || !item.symbol.trim()
+              || !["Min5", "Min15", "Min60", "Min120", "Min240"].includes(item.timeframe)
+              || !Array.isArray(candles) || candles.length !== 2
+              || !candles.every((candle) =>
                 candle && typeof candle.open_time === "string"
                 && Number.isFinite(Date.parse(candle.open_time))
                 && Number.isFinite(Number(candle.close_price))
               )
-              || Date.parse(item.filterCandles[0].open_time)
-                >= Date.parse(item.filterCandles[1].open_time)
-              || Date.parse(item.filterCandles[1].open_time)
-                !== Date.parse(item.lastCandleOpenTime)
-              || (item.pendingHourlyCandle && timeframe !== "Min120")) {
-            throw new TypeError("Invalid incremental HARSI state row: exactly two ordered filter candles must end at the saved checkpoint.");
+              || Date.parse(candles[0].open_time) >= Date.parse(candles[1].open_time)) {
+            throw new TypeError("Invalid price-filter candle row: exactly two ordered closed candles are required.");
           }
-          return {
-            stateOperation: {
-              statement,
-              values: [
-                item.symbol,
-                timeframe,
-                JSON.stringify(state),
-                state.processedCandles,
-                state.calculationVersion,
-                item.lastCandleOpenTime || null,
-                item.pendingHourlyCandle ? JSON.stringify(item.pendingHourlyCandle) : null
-              ]
-            },
-            filterOperations: [
-              {
-                statement: "DELETE FROM mexc_price_filter_candles WHERE symbol = ? AND timeframe = ?",
-                values: [item.symbol, timeframe]
-              },
-              ...item.filterCandles.map((candle) => ({
-                statement: `INSERT INTO mexc_price_filter_candles
-                  (symbol, timeframe, open_time, close_price, candle_json)
-                  VALUES (?, ?, ?, ?, ?)`,
-                values: [item.symbol, timeframe, candle.open_time, Number(candle.close_price), JSON.stringify(candle)]
-              }))
-            ]
-          };
-        });
-        const operations = items.flatMap((item) => [item.stateOperation, ...item.filterOperations]);
+          operations.push({
+            statement: "DELETE FROM mexc_price_filter_candles WHERE symbol = ? AND timeframe = ?",
+            values: [item.symbol, item.timeframe]
+          });
+          for (const candle of candles) {
+            operations.push({
+              statement: `INSERT INTO mexc_price_filter_candles
+                (symbol, timeframe, open_time, close_price, candle_json)
+                VALUES (?, ?, ?, ?, ?)`,
+              values: [item.symbol, item.timeframe, candle.open_time, Number(candle.close_price), JSON.stringify(candle)]
+            });
+          }
+        }
         await executeScanOperations(operations, signal);
         return items.length;
       }, signal);
