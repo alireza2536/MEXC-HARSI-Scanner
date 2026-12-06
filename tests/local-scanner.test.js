@@ -418,6 +418,7 @@ test("5-minute scanner defers HARSI until candle persistence and SQLite history 
     makeCandle(currentOpen - (2323 - index) * intervalSeconds, index)
   );
   const events = [];
+  let batchHistoryReads = 0;
   let persisted;
   let persistedHarsi = [];
   const store = {
@@ -427,7 +428,8 @@ test("5-minute scanner defers HARSI until candle persistence and SQLite history 
       return history5m;
     },
     async getHistoricalCandlesBatch(symbols, before, limit, timeframe) {
-      events.push("read-history-from-sqlite");
+      batchHistoryReads += 1;
+      events.push(batchHistoryReads === 1 ? "read-initial-history" : "read-history-from-sqlite");
       assert.deepEqual(symbols, [symbol]);
       assert.equal(before, new Date(currentOpen * 1000).toISOString());
       assert.equal(limit, 2323);
@@ -464,7 +466,7 @@ test("5-minute scanner defers HARSI until candle persistence and SQLite history 
   });
   const lastClosed = history5m.at(-1);
   const previousClosed = history5m.at(-2);
-  assert.deepEqual(events, ["persist-candles", "read-history-from-sqlite", "persist-harsi"]);
+  assert.deepEqual(events, ["read-initial-history", "persist-candles", "read-history-from-sqlite", "persist-harsi"]);
   assert.equal(summary.updatedContracts, 1);
   assert.equal(summary.failedContracts, 0);
   assert.equal(summary.historyCacheHits, 1);
