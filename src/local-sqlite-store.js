@@ -683,6 +683,40 @@ export function createLocalSqliteStore(sqliteConnection) {
       }
       return states;
     },
+    async getPriceFilterCandlesBatch(symbols, timeframe) {
+      await initialize();
+      const uniqueSymbols = [...new Set((symbols || []).filter((value) =>
+        typeof value === "string" && value.trim()
+      ))];
+      if (!uniqueSymbols.length) return Object.create(null);
+      if (!["Min5", "Min15", "Min60", "Min240"].includes(timeframe)) {
+        throw new TypeError("Unsupported price-filter timeframe.");
+      }
+      const placeholders = uniqueSymbols.map(() => "?").join(", ");
+      const result = await sqliteConnection.query(
+        `SELECT symbol, open_time, candle_json
+         FROM mexc_price_filter_candles
+         WHERE timeframe = ? AND symbol IN (${placeholders})
+         ORDER BY symbol ASC, open_time ASC`,
+        [timeframe, ...uniqueSymbols]
+      );
+      const candlesBySymbol = Object.create(null);
+      for (const symbol of uniqueSymbols) candlesBySymbol[symbol] = [];
+      for (const row of result.values || []) {
+        try {
+          const candle = JSON.parse(row.candle_json || "null");
+          if (candle && candle.open_time === row.open_time
+              && Number.isFinite(Number(candle.close_price))) {
+            candlesBySymbol[row.symbol]?.push(candle);
+          }
+        } catch {
+          // A malformed cached filter candle is treated as unavailable;
+          // the scanner will invalidate the checkpoint and fetch fresh history.
+          candlesBySymbol[row.symbol] = [];
+        }
+      }
+      return candlesBySymbol;
+    },
     async getIncrementalHarsiResultsBatch(symbols, timeframe, utcDate = new Date().toISOString().slice(0, 10)) {
       await initialize();
       const uniqueSymbols = [...new Set((symbols || []).filter((value) =>
