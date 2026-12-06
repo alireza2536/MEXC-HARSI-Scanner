@@ -510,6 +510,14 @@ async function startAndroidLocalAppOnce({ onStatus } = {}) {
                   "responseTimeTotalMs",
                   "limiterWaitTotalMs",
                   "limiterWaitCount",
+                  "globalQueueWaitTotalMs",
+                  "globalQueueWaitCount",
+                  "endpointPacingWaitTotalMs",
+                  "endpointPacingWaitCount",
+                  "cooldownWaitTotalMs",
+                  "cooldownWaitCount",
+                  "unattributedWaitTotalMs",
+                  "unattributedWaitCount",
                   "cooldownEvents"
                 ];
                 const delta = Object.fromEntries(cumulativeMetricKeys.map((key) => [
