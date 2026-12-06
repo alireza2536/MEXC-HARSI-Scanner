@@ -863,10 +863,10 @@ export async function runLocalHarsiScan({ mexc, store, maxPrice, nowMs, eligible
     throwIfAborted();
 
     publishProgress(null, "saving_4h");
-    const symbolsToReplace = [
+    const symbolsToReplace = [...new Set([
       ...rollingFourHourCandlesBySymbol.keys(),
       ...rollingFourHourInvalidSymbols
-    ];
+    ])];
     if (symbolsToReplace.length > 0) {
       if (typeof store.persistRollingFourHourBatch !== "function") {
         throw new Error("The local store does not support deferred rolling 4-hour persistence.");
