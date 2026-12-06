@@ -930,10 +930,20 @@ export async function runLocalHarsiScan({ mexc, store, maxPrice, nowMs, eligible
           if (!current || !previous || !priceFilterCandles || !currentHarsi) {
             // Missing, corrupt, outdated, or discontinuous checkpoints are rebuilt
             // from the configured maximum history, held in RAM only.
-            initialHistory = await getLocalHistoricalCandles(
-              store, mexc, contract.symbol, currentOpen, signal, timeframe, candleSeconds,
-              async () => [], timingMetrics
+            const initialStartOpenMs = (currentOpen - historyCandles * candleSeconds) * 1000;
+            const downloadedHistory = await fetchClosedCandleRangeFromMexc(
+              mexc, contract.symbol, timeframe, initialStartOpenMs, expectedLastOpenMs,
+              candleSeconds, signal, timingMetrics
             );
+            const initialTail = getConsecutiveCandleTail(
+              downloadedHistory, expectedLastOpenMs, intervalMs
+            );
+            if (initialTail.length < MIN_PRICE_FILTER_CANDLES) {
+              throw new IncompleteCandleHistoryError(
+                MIN_PRICE_FILTER_CANDLES, initialTail.length
+              );
+            }
+            initialHistory = { candles: initialTail };
             current = initialHistory.candles.at(-1);
             previous = initialHistory.candles.at(-2);
             const calculation = calculateHarsiWithState(initialHistory.candles, null);
