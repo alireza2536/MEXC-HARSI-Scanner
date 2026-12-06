@@ -410,6 +410,9 @@ test("5-minute scanner calculates HARSI incrementally during the fetch worker", 
   const history5m = Array.from({ length: 4800 }, (_, index) =>
     makeCandle(currentOpen - (4800 - index) * intervalSeconds, index)
   );
+  const lastClosed = history5m.at(-1);
+  const previousClosed = history5m.at(-2);
+  history5m.push(makeCandle(currentOpen, 4800));
   const events = [];
   let batchHistoryReads = 0;
   let persisted;
@@ -457,8 +460,6 @@ test("5-minute scanner calculates HARSI incrementally during the fetch worker", 
   const summary = await runLocalHarsiScan({
     mexc, store, maxPrice: 30, nowMs, timeframe: "Min5"
   });
-  const lastClosed = history5m.at(-1);
-  const previousClosed = history5m.at(-2);
   assert.deepEqual(events, ["read-initial-history", "persist-candles"]);
   assert.equal(summary.updatedContracts, 1);
   assert.equal(summary.failedContracts, 0);
@@ -470,6 +471,7 @@ test("5-minute scanner calculates HARSI incrementally during the fetch worker", 
   assert.equal(persisted.current.open_time, lastClosed.open_time);
   assert.equal(persisted.previous.open_time, previousClosed.open_time);
   assert.equal(persisted.currentHarsi.open_time, lastClosed.open_time);
+  assert.notEqual(persisted.current.open_time, history5m.at(-1).open_time);
   assert.equal(persistedHarsi.length, 0, "HARSI is no longer deferred to a second SQLite read"); 
   assert.equal(summary.results[0].haClose, persisted.currentHarsi.ha_close);
   assert.equal(typeof summary.results[0].haClose, "number");
