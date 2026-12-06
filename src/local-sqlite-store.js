@@ -97,6 +97,15 @@ const SCHEMA = [
   )`,
   `CREATE INDEX IF NOT EXISTS idx_local_daily_vwap_date
     ON mexc_daily_vwap(utc_date DESC, symbol)`,
+  `CREATE TABLE IF NOT EXISTS mexc_test_ohlcv_5m (
+    symbol TEXT NOT NULL, open_time TEXT NOT NULL, close_time TEXT NOT NULL,
+    open_price REAL NOT NULL, high_price REAL NOT NULL, low_price REAL NOT NULL,
+    close_price REAL NOT NULL, volume REAL, amount REAL,
+    updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (symbol, open_time)
+  )`,
+  `CREATE INDEX IF NOT EXISTS idx_mexc_test_ohlcv_5m_symbol_time
+    ON mexc_test_ohlcv_5m(symbol, open_time)`,
   `CREATE TABLE IF NOT EXISTS mexc_timeframe_refresh_state (
     timeframe TEXT PRIMARY KEY,
     candle_open_time TEXT NOT NULL,
@@ -802,6 +811,48 @@ export function createLocalSqliteStore(sqliteConnection) {
          ${vwapJoin}
          ORDER BY latest.close_time DESC, latest.symbol ASC LIMIT ?`,
         queryValues
+      );
+      return result.values || [];
+    },
+    async replaceTenSymbolTestCandles(rows) {
+      await initialize();
+      if (!Array.isArray(rows) || rows.length !== 24000
+          || rows.some((row) => !row || typeof row.symbol !== "string"
+            || !Number.isFinite(Date.parse(row.open_time))
+            || !Number.isFinite(Date.parse(row.close_time))
+            || ["open_price", "high_price", "low_price", "close_price"].some((key) => !Number.isFinite(Number(row[key]))))) {
+        throw new TypeError("Exactly 24,000 valid 5-minute test candles are required.");
+      }
+      const symbols = [...new Set(rows.map((row) => row.symbol))];
+      if (symbols.length !== 10) throw new TypeError("The test dataset must contain exactly 10 symbols.");
+      const columns = CANDLE_COLUMNS;
+      const statement = upsertStatement("mexc_test_ohlcv_5m", columns);
+      const operations = rows.map((row) => ({ statement, values: valuesFor(row, columns) }));
+      await serializeWrite(async () => {
+        await sqliteConnection.beginTransaction();
+        try {
+          await sqliteConnection.executeSet(symbols.map((symbol) => ({
+            statement: "DELETE FROM mexc_test_ohlcv_5m WHERE symbol = ?",
+            values: [symbol]
+          })), false);
+          for (let offset = 0; offset < operations.length; offset += 400) {
+            await sqliteConnection.executeSet(operations.slice(offset, offset + 400), false);
+          }
+          await sqliteConnection.commitTransaction();
+        } catch (error) {
+          await sqliteConnection.rollbackTransaction().catch(() => {});
+          throw error;
+        }
+      });
+      return { symbols, candleCount: rows.length };
+    },
+    async getTenSymbolTestCandles() {
+      await initialize();
+      const result = await sqliteConnection.query(
+        `SELECT symbol, open_time, close_time, open_price, high_price, low_price,
+                close_price, volume, amount
+         FROM mexc_test_ohlcv_5m
+         ORDER BY symbol ASC, open_time ASC`
       );
       return result.values || [];
     },
