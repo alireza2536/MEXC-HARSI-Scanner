@@ -183,6 +183,7 @@ function validateStoredFilterCandles(filterCandles, lastCandleOpenTime) {
       || !filterCandles.every((candle) =>
         candle && typeof candle.open_time === "string"
         && Number.isFinite(Date.parse(candle.open_time))
+        && Number.isFinite(Number(candle.close_price))
       )
       || Date.parse(filterCandles[0].open_time)
         >= Date.parse(filterCandles[1].open_time)
@@ -995,6 +996,7 @@ export function createLocalSqliteStore(sqliteConnection) {
               || !item.filterCandles.every((candle) =>
                 candle && typeof candle.open_time === "string"
                 && Number.isFinite(Date.parse(candle.open_time))
+                && Number.isFinite(Number(candle.close_price))
               )
               || Date.parse(item.filterCandles[0].open_time)
                 >= Date.parse(item.filterCandles[1].open_time)
