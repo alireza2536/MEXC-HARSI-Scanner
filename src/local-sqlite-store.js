@@ -707,19 +707,15 @@ export function createLocalSqliteStore(sqliteConnection) {
                   ORDER BY previous_filter.open_time DESC
                   LIMIT 1
                 ) AS previous_close_price,
-                ${timeframe === "Min5" ? "NULL" : "vwap.vwap_daily"} AS vwap_daily
+                vwap.vwap_daily AS vwap_daily
          FROM mexc_incremental_harsi_state state
          LEFT JOIN mexc_price_filter_candles current_filter
            ON current_filter.symbol = state.symbol
           AND current_filter.timeframe = state.timeframe
           AND current_filter.open_time = state.last_candle_open_time
-         ${timeframe === "Min5"
-           ? ""
-           : "LEFT JOIN mexc_daily_vwap vwap ON vwap.symbol = state.symbol AND vwap.utc_date = ?"}
+         LEFT JOIN mexc_daily_vwap vwap ON vwap.symbol = state.symbol AND vwap.utc_date = ?
          WHERE state.timeframe = ? AND state.symbol IN (${placeholders})`,
-        timeframe === "Min5"
-          ? [timeframe, ...uniqueSymbols]
-          : [utcDate, timeframe, ...uniqueSymbols]
+        [utcDate, timeframe, ...uniqueSymbols]
       );
       const rows = Object.create(null);
       for (const row of result.values || []) {
