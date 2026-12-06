@@ -1,4 +1,8 @@
-import { calculateHarsiWithState, HARSI_LENGTH } from "./harsi.js";
+import {
+  calculateHarsiWithState,
+  HARSI_CALCULATION_VERSION,
+  HARSI_LENGTH
+} from "./harsi.js";
 import { getLiveCandleWindow } from "./live-candle-window.js";
 import {
   getMissingCandleRanges,
@@ -741,8 +745,26 @@ export async function runLocalHarsiScan({ mexc, store, maxPrice, nowMs, eligible
 
         const savedState = incrementalStates[contract.symbol] || null;
         let candlesToProcess = history.candles;
-        if (savedState?.lastCandleOpenTime) {
-          const savedOpenMs = Date.parse(savedState.lastCandleOpenTime);
+        if (savedState) {
+          const storedCalculation = savedState.state;
+          if (!storedCalculation
+              || storedCalculation.calculationVersion !== HARSI_CALCULATION_VERSION
+              || savedState.calculationVersion !== HARSI_CALCULATION_VERSION
+              || storedCalculation.calculationVersion !== savedState.calculationVersion) {
+            throw new Error("Stored HARSI calculation version does not match the current or indexed version.");
+          }
+          if (!Number.isSafeInteger(storedCalculation.processedCandles)
+              || storedCalculation.processedCandles < 0
+              || storedCalculation.processedCandles !== savedState.processedCandles) {
+            throw new Error("Stored HARSI processed-candle count does not match its indexed value.");
+          }
+          if (savedState.symbol !== contract.symbol || savedState.timeframe !== timeframe) {
+            throw new Error("Stored HARSI state belongs to a different symbol or timeframe.");
+          }
+          const savedOpenMs = Date.parse(savedState.lastCandleOpenTime || "");
+          if (!Number.isFinite(savedOpenMs)) {
+            throw new Error("Stored HARSI checkpoint time is missing or invalid.");
+          }
           const newerCandles = history.candles.filter(
             (candle) => Date.parse(candle.open_time) > savedOpenMs
           );
