@@ -199,7 +199,7 @@ test("newly listed symbol accepts fewer than the maximum history candles", async
   const intervalSeconds = 300;
   const startSeconds = 1_800_000_000;
   const currentOpen = startSeconds + HISTORY_COUNTS.Min5 * intervalSeconds;
-  const available = makeCandles(symbol, currentOpen / intervalSeconds - 80, 80, intervalSeconds);
+  const available = makeCandles(symbol, currentOpen - 80 * intervalSeconds, 80, intervalSeconds);
   const store = createStore(available);
   const mexc = {
     async getCandles() {
