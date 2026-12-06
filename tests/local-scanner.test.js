@@ -399,7 +399,7 @@ test("local scanner aborts before opening or writing when app is backgrounded", 
 });
 
 
-test("5-minute scanner reads shared daily VWAP without requesting or calculating it", async () => {
+test("5-minute scanner defers HARSI until candle persistence and SQLite history read complete", async () => {
   const symbol = "TEST_USDT";
   const currentOpen = 1_800_000_000;
   const nowMs = (currentOpen + 60) * 1000;
@@ -417,20 +417,38 @@ test("5-minute scanner reads shared daily VWAP without requesting or calculating
   const history5m = Array.from({ length: 2323 }, (_, index) =>
     makeCandle(currentOpen - (2323 - index) * intervalSeconds, index)
   );
+  const events = [];
+  let batchHistoryReads = 0;
   let persisted;
+  let persistedHarsi = [];
   const store = {
     async initialize() {}, async pruneExpiredHarsi() {},
     async getHistoricalCandles(_symbol, _before, _limit, timeframe) {
       assert.equal(timeframe, "Min5");
       return history5m;
     },
+    async getHistoricalCandlesBatch(symbols, before, limit, timeframe) {
+      batchHistoryReads += 1;
+      events.push(batchHistoryReads === 1 ? "read-initial-history" : "read-history-from-sqlite");
+      assert.deepEqual(symbols, [symbol]);
+      assert.equal(before, new Date(currentOpen * 1000).toISOString());
+      assert.equal(limit, 2323);
+      assert.equal(timeframe, "Min5");
+      return { [symbol]: history5m };
+    },
     async getDailyVwap() {
       assert.fail("Min5 scan must not read daily VWAP per symbol.");
     },
     async persistCurrentBatch(items, timeframe) {
+      events.push("persist-candles");
       assert.equal(timeframe, "Min5");
       assert.equal(items.length, 1);
       persisted = items[0];
+    },
+    async persistHarsiBatch(rows, timeframe) {
+      events.push("persist-harsi");
+      assert.equal(timeframe, "Min5");
+      persistedHarsi = rows;
     },
     async pruneCandleHistory(timeframe) { assert.equal(timeframe, "Min5"); },
     async upsertCandles() { assert.fail("Complete cache must not be backfilled."); }
@@ -448,6 +466,7 @@ test("5-minute scanner reads shared daily VWAP without requesting or calculating
   });
   const lastClosed = history5m.at(-1);
   const previousClosed = history5m.at(-2);
+  assert.deepEqual(events, ["read-initial-history", "persist-candles", "read-history-from-sqlite", "persist-harsi"]);
   assert.equal(summary.updatedContracts, 1);
   assert.equal(summary.failedContracts, 0);
   assert.equal(summary.historyCacheHits, 1);
@@ -457,13 +476,19 @@ test("5-minute scanner reads shared daily VWAP without requesting or calculating
   assert.equal(summary.candleCloseTime, lastClosed.close_time);
   assert.equal(persisted.current.open_time, lastClosed.open_time);
   assert.equal(persisted.previous.open_time, previousClosed.open_time);
-  assert.equal(persisted.currentHarsi.open_time, lastClosed.open_time);
+  assert.equal(persisted.currentHarsi, null, "HARSI must not be calculated in the fetch worker");
+  assert.equal(persistedHarsi.length, 1);
+  assert.equal(persistedHarsi[0].open_time, lastClosed.open_time);
+  assert.equal(summary.results[0].haClose, persistedHarsi[0].ha_close);
+  assert.equal(typeof summary.results[0].haClose, "number");
   assert.equal(Object.hasOwn(persisted, "currentVwap"), false);
   assert.equal(Object.hasOwn(summary.results[0], "vwapDaily"), false);
   assert.equal(summary.results[0].candleClose, lastClosed.close_price);
   assert.equal(summary.results[0].previousCandleClose, previousClosed.close_price);
+  assert.equal(typeof summary.timingMetrics.harsiHistoryReadMs, "number");
+  assert.equal(typeof summary.timingMetrics.harsiCalculationMs, "number");
+  assert.equal(typeof summary.timingMetrics.harsiPersistenceMs, "number");
 });
-
 
 test("rolling 4-hour aggregation builds two overlapping-window source candles", () => {
   const start = Date.parse("2026-11-26T00:00:00.000Z");

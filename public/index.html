@@ -373,9 +373,11 @@
         };
         addTiming("خواندن تاریخچه SQLite", "sqliteHistoryReadMs");
         addTiming("دریافت کندل MEXC", "mexcCandleRequestMs");
+        addTiming("ذخیره کندل‌ها در SQLite", "sqlitePersistenceMs");
+        addTiming("خواندن تاریخچه برای HARSI", "harsiHistoryReadMs");
         addTiming("محاسبه HARSI", "harsiCalculationMs");
+        addTiming("ذخیره HARSI در SQLite", "harsiPersistenceMs");
         addTiming("انتظار صف ذخیره", "sqlitePersistenceQueueWaitMs");
-        addTiming("نوشتن SQLite", "sqlitePersistenceMs");
         addTiming("آماده‌سازی SQLite", "sqliteInitializeMs");
         addTiming("پاک‌سازی SQLite", "sqliteHarsiPruneMs");
         addTiming("دریافت ساعت سرور", "mexcServerTimeMs");
