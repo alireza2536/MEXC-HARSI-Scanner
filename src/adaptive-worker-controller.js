@@ -1,6 +1,6 @@
 const DEFAULTS = Object.freeze({
-  initialWorkerCount: 15,
-  minWorkerCount: 15,
+  initialWorkerCount: 8,
+  minWorkerCount: 4,
   maxWorkerCount: 30,
   windowRequestCount: 20,
   stableWindowsToIncrease: 3
