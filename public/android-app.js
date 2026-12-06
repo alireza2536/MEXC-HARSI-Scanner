@@ -112,26 +112,18 @@ async function startAndroidLocalAppOnce({ onStatus } = {}) {
   let timeframeRefreshTimes = await store.getTimeframeRefreshTimes();
 
   async function loadSavedRows() {
-    const savedRows = (await Promise.all(["Min5", "Min15", "Min60"].map(async (timeframe) =>
+    const savedRows = (await Promise.all(["Min5", "Min15", "Min60", "Min240"].map(async (timeframe) =>
       (await store.getLatestHarsiResults(2000, timeframe)).map((row) => ({ ...row, timeframe }))
     ))).flat();
-    const savedFourHourRows = (await store.getLatestFourHourResults(2000)).map((row) => ({
-      symbol: row.symbol,
-      timeframe: "Min240",
-      candleClose: row.close_price === null || row.close_price === undefined ? null : Number(row.close_price),
-      previousCandleClose: row.previous_close_price === null || row.previous_close_price === undefined
-        ? null : Number(row.previous_close_price),
-      candleOpenTime: row.close_time
-    }));
-    if (savedRows.length || savedFourHourRows.length) {
+    if (savedRows.length) {
       lastSummary = {
         eligibleContracts: Math.max(savedRows.length, savedFourHourRows.length),
         updatedContracts: Math.max(savedRows.length, savedFourHourRows.length),
         failedContracts: 0,
         historyCacheHits: 0,
         historyBackfills: 0,
-        candleOpenTime: savedRows[0]?.open_time || savedFourHourRows[0]?.candleOpenTime,
-        completedAt: savedRows[0]?.close_time || savedFourHourRows[0]?.candleOpenTime,
+        candleOpenTime: savedRows[0]?.open_time,
+        completedAt: savedRows[0]?.close_time,
         results: [
           ...savedRows.map((row) => ({
             symbol: row.symbol,
@@ -142,8 +134,7 @@ async function startAndroidLocalAppOnce({ onStatus } = {}) {
             previousCandleClose: row.previous_close_price === null || row.previous_close_price === undefined
               ? null : Number(row.previous_close_price),
             candleOpenTime: row.open_time
-          })),
-          ...savedFourHourRows
+          }))
         ]
       };
       completedAt = lastSummary.completedAt;
@@ -665,25 +656,25 @@ async function startAndroidLocalAppOnce({ onStatus } = {}) {
       }
       publish();
 
-      // Min5 does not read daily VWAP per symbol during scanning. After
-      // commit, retrieve the saved values with one indexed bulk JOIN so the
-      // Cross Up / Cross Down filter still works even when enabled later.
-      const min5Summary = summaries.find((summary) => summary.timeframe === "Min5");
-      if (min5Summary) {
+      // Daily VWAP is produced by the 15m scan and joined only to 15m,
+      // 1h, and direct 4h results. The 5m timeframe never reads VWAP.
+      for (const timeframe of ["Min15", "Min60", "Min240"]) {
+        const summary = summaries.find((item) => item.timeframe === timeframe);
+        if (!summary) continue;
         try {
           const utcDate = new Date(serverNowMs).toISOString().slice(0, 10);
-          const savedMin5Rows = await store.getLatestHarsiResults(2000, "Min5", utcDate);
-          const dailyVwapBySymbol = new Map((savedMin5Rows || []).map((row) => [
+          const savedRows = await store.getLatestHarsiResults(2000, timeframe, utcDate);
+          const dailyVwapBySymbol = new Map((savedRows || []).map((row) => [
             String(row.symbol).toUpperCase(),
             row.vwap_daily === null || row.vwap_daily === undefined ? null : Number(row.vwap_daily)
           ]));
-          min5Summary.results = min5Summary.results.map((item) => ({
+          summary.results = summary.results.map((item) => ({
             ...item,
             vwapDaily: dailyVwapBySymbol.get(String(item.symbol).toUpperCase()) ?? null
           }));
         } catch (error) {
-          console.warn("[Harsi VWAP] bulk Min5 result lookup failed", error);
-          min5Summary.results = min5Summary.results.map((item) => ({ ...item, vwapDaily: null }));
+          console.warn("[Harsi VWAP] bulk " + timeframe + " result lookup failed", error);
+          summary.results = summary.results.map((item) => ({ ...item, vwapDaily: null }));
         }
       }
 
@@ -816,7 +807,7 @@ async function startAndroidLocalAppOnce({ onStatus } = {}) {
     refreshInFlight = thisRefresh;
     cancelRequested = false;
     commitStarted = false;
-    const selected = [...new Set(timeframes)].filter((value) => ["Min5", "Min15", "Min60"].includes(value));
+    const selected = [...new Set(timeframes)].filter((value) => ["Min5", "Min15", "Min60", "Min240"].includes(value));
     let serviceStarted = false;
     // Clear the previous scan progress before publishing the new starting state.
     // A stale finalizing snapshot must not make the refresh button look disabled.
