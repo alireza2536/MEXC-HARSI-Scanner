@@ -203,10 +203,11 @@ test("local scanner supports the 1-hour timeframe with hourly candle spacing", a
     async persistCurrentBatch(items, timeframe) {
       persistedTimeframe = timeframe;
       assert.equal(items.length, 1);
-      return [
-        { symbol, open_time: "2026-11-25T20:00:00.000Z", close_price: 99, vwap_daily: 100 },
-        { symbol, open_time: "2026-11-26T00:00:00.000Z", close_price: 101, vwap_daily: 100 }
-      ];
+    },
+    async persistRollingFourHourBatch(rows, symbols) {
+      assert.equal(symbols.length, 1);
+      assert.equal(symbols[0], symbol);
+      assert.equal(rows.length, 2);
     },
     async pruneCandleHistory(timeframe) { assert.equal(timeframe, "Min60"); },
     async upsertCandles() { assert.fail("A complete hourly cache must not be backfilled."); }
@@ -236,8 +237,8 @@ test("local scanner supports the 1-hour timeframe with hourly candle spacing", a
   assert.equal(persistedTimeframe, "Min60");
   const fourHour = summary.results.find((row) => row.timeframe === "Min240");
   assert.ok(fourHour);
-  assert.equal(fourHour.previousCandleClose, 99);
-  assert.equal(fourHour.candleClose, 101);
+  assert.equal(fourHour.previousCandleClose, history.at(-5).close_price);
+  assert.equal(fourHour.candleClose, history.at(-1).close_price);
   assert.equal(Object.hasOwn(fourHour, "vwapDaily"), false);
 });
 
@@ -249,7 +250,7 @@ test("hourly scanner invalidates stale 4h rows when backfilled history is incomp
     async initialize() {},
     async pruneExpiredHarsi() {},
     async getHistoricalCandles() { return []; },
-    async invalidateRollingFourHour(symbol) { invalidated.push(symbol); },
+    async persistRollingFourHourBatch(rows, symbols) { invalidated.push(...symbols); assert.equal(rows.length, 0); },
     async pruneCandleHistory() {},
     async upsertCandles() {}
   };
@@ -291,7 +292,7 @@ test("hourly scanner preserves 4h rows when available history is below HARSI war
     async initialize() {},
     async pruneExpiredHarsi() {},
     async getHistoricalCandles() { return []; },
-    async invalidateRollingFourHour(symbol) { invalidated.push(symbol); },
+    async persistRollingFourHourBatch(_rows, symbols) { invalidated.push(...symbols); },
     async pruneCandleHistory() {},
     async upsertCandles() {}
   };
@@ -321,7 +322,7 @@ test("hourly scanner does not invalidate 4h rows for a temporary MEXC network er
     async initialize() {},
     async pruneExpiredHarsi() {},
     async getHistoricalCandles() { return []; },
-    async invalidateRollingFourHour() { invalidationCount += 1; },
+    async persistRollingFourHourBatch() { invalidationCount += 1; },
     async pruneCandleHistory() {},
     async upsertCandles() {}
   };
