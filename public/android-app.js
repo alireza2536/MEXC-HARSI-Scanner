@@ -111,45 +111,11 @@ async function startAndroidLocalAppOnce({ onStatus } = {}) {
   // Candle history must never be used to infer or recreate a refresh timestamp.
   let timeframeRefreshTimes = await store.getTimeframeRefreshTimes();
 
-  async function loadSavedRows() {
-    const savedRows = (await Promise.all(["Min5", "Min15", "Min60", "Min240"].map(async (timeframe) =>
-      (await store.getLatestHarsiResults(2000, timeframe)).map((row) => ({ ...row, timeframe }))
-    ))).flat();
-    if (savedRows.length) {
-      lastSummary = {
-        eligibleContracts: savedRows.length,
-        updatedContracts: savedRows.length,
-        failedContracts: 0,
-        historyCacheHits: 0,
-        historyBackfills: 0,
-        candleOpenTime: savedRows[0]?.open_time,
-        completedAt: savedRows[0]?.close_time,
-        results: [
-          ...savedRows.map((row) => ({
-            symbol: row.symbol,
-            timeframe: row.timeframe,
-            haClose: row.ha_close === null || row.ha_close === undefined ? null : Number(row.ha_close),
-            vwapDaily: row.vwap_daily === null || row.vwap_daily === undefined ? null : Number(row.vwap_daily),
-            candleClose: row.close_price === null || row.close_price === undefined ? null : Number(row.close_price),
-            previousCandleClose: row.previous_close_price === null || row.previous_close_price === undefined
-              ? null : Number(row.previous_close_price),
-            candleOpenTime: row.open_time
-          }))
-        ]
-      };
-      completedAt = lastSummary.completedAt;
-    } else {
-      lastSummary = null;
-      completedAt = null;
-    }
-  }
-
   let startupReady = false;
   let startupClockRetryTimer = null;
 
-  // Seed the exchange-clock anchor while saved rows are loading. Defer the
-  // status publish until the saved-result snapshot is ready to avoid an empty
-  // initial render.
+  // Seed the exchange-clock anchor independently of scan results. The scanner
+  // intentionally starts with an empty result snapshot on every app launch.
   const startupClockClient = new MexcClient({
     requestLimiter: sharedMexcRequestLimiter,
     getDeviceNetworkStatus: () => BackgroundScan.getNetworkStatus(),
@@ -223,7 +189,8 @@ async function startAndroidLocalAppOnce({ onStatus } = {}) {
   }
   void syncStartupClock();
 
-  await loadSavedRows();
+  lastSummary = null;
+  completedAt = null;
   startupReady = true;
   publish();
 
