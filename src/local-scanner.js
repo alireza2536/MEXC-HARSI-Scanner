@@ -465,7 +465,6 @@ export async function getLocalHistoricalCandles(store, mexc, symbol, currentOpen
   );
   const remainingMissingCandleCount = remainingMissingRanges.reduce((sum, range) =>
     sum + Math.floor((range.endOpenTime - range.startOpenTime) / intervalMs) + 1, 0);
-  const cachedOpenTimes = new Set(cached.map((candle) => candle.open_time));
   const newCandles = [];
   if (timingMetrics) {
     timingMetrics.historyUniqueDownloadedCandles =
@@ -479,8 +478,8 @@ export async function getLocalHistoricalCandles(store, mexc, symbol, currentOpen
         (timingMetrics.historySymbolsWithRemainingMissingCandles || 0) + 1;
     }
   }
-  // A full 4800-candle warmup is used to closely match TradingView; HARSI RSI(210) requires
-  // 211 consecutive closed candles (210 price changes). Use the latest uninterrupted run.
+  // The selected timeframe history initializes HARSI; RSI(210) requires 211 consecutive
+  // closed candles (210 price changes). Use the latest uninterrupted run.
   const consecutiveHistory = getConsecutiveCandleTail(merged, expectedLastOpen, intervalMs);
   if (consecutiveHistory.length < MIN_HARSI_HISTORY_CANDLES) {
     addScanCount(timingMetrics, "historyIncompleteSymbols");
