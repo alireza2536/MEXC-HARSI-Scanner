@@ -255,9 +255,15 @@ export function createMexcRequestLimiter() {
       if (signal?.aborted) throw new DOMException("Scan was stopped.", "AbortError");
       const now = Date.now();
       const endpointAt = nextEndpointRequestAt.get(endpoint.key) || 0;
-      const globalQueueWaitMs = Math.max(0, nextRequestAt - now);
-      const endpointPacingWaitMs = Math.max(0, endpointAt - Math.max(now, nextRequestAt));
-      const cooldownWaitMs = Math.max(0, cooldownUntil - Math.max(now, nextRequestAt, endpointAt));
+      // Attribute the cooldown first, then queue and endpoint pacing.
+      // Queue reservations may already be positioned after the cooldown; in
+      // that case only the additional spacing belongs to the queue metric.
+      const cooldownWaitMs = Math.max(0, cooldownUntil - now);
+      const globalQueueWaitMs = Math.max(0, nextRequestAt - Math.max(now, cooldownUntil));
+      const endpointPacingWaitMs = Math.max(
+        0,
+        endpointAt - Math.max(now, cooldownUntil, nextRequestAt)
+      );
       const scheduledAt = Math.max(now, nextRequestAt, endpointAt, cooldownUntil);
       const reservationRevision = cooldownRevision;
       nextRequestAt = scheduledAt + currentGlobalSpacingMs;
@@ -337,7 +343,9 @@ export function createMexcRequestLimiter() {
     // Invalidate every slot reserved before this cooldown. Waiting callers
     // will re-enter the scheduler and receive fresh, spaced slots after it.
     cooldownRevision += 1;
-    nextRequestAt = cooldownUntil;
+    // Discard pre-cooldown queue reservations. Cooldown remains a separate
+    // scheduling constraint and is accounted independently from queue delay.
+    nextRequestAt = Date.now();
     nextEndpointRequestAt.clear();
     metrics.cooldownEvents += 1;
   };
