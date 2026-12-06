@@ -23,6 +23,21 @@ const upstreamLimiter = createSharedMexcUpstreamLimiter({
 });
 let inFlight = 0;
 let queued = 0;
+const capacityWaiters = [];
+
+function acquireUpstreamCapacity() {
+  if (inFlight < MAX_IN_FLIGHT) {
+    inFlight += 1;
+    return Promise.resolve();
+  }
+  return new Promise((resolve) => capacityWaiters.push(resolve));
+}
+
+function releaseUpstreamCapacity() {
+  const next = capacityWaiters.shift();
+  if (next) next();
+  else inFlight = Math.max(0, inFlight - 1);
+}
 
 const allowedOrigins = new Set([
   "capacitor://localhost",
@@ -146,11 +161,11 @@ async function proxyRequest(path, url, response) {
   queued += 1;
   slotQueued = true;
   try {
+    await acquireUpstreamCapacity();
+    requestStarted = true;
     await upstreamLimiter.waitForSlot();
     queued -= 1;
     slotQueued = false;
-    inFlight += 1;
-    requestStarted = true;
     const upstream = await fetch(upstreamUrl, {
       method: "GET",
       headers: { accept: "application/json" },
@@ -194,7 +209,7 @@ async function proxyRequest(path, url, response) {
     });
   } finally {
     if (slotQueued) queued = Math.max(0, queued - 1);
-    if (requestStarted) inFlight = Math.max(0, inFlight - 1);
+    if (requestStarted) releaseUpstreamCapacity();
   }
 }
 
