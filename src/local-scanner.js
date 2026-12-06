@@ -665,11 +665,11 @@ export async function runLocalHarsiScan({ mexc, store, maxPrice, nowMs, eligible
             lastPrice: item.contract.lastPrice,
             candleClose: item.current.close_price,
             previousCandleClose: item.previous.close_price,
-            haClose: item.currentHarsi.ha_close,
+            haClose: item.currentHarsi?.ha_close ?? null,
             ...(timeframe === "Min15" ? { vwapDaily: null } : {}),
             candleOpenTime: item.current.open_time
           });
-          pendingProgressResults.push(results[results.length - 1]);
+          if (timeframe !== "Min5") pendingProgressResults.push(results[results.length - 1]);
         }
       } catch (error) {
         if (signal?.aborted || error?.name === "AbortError") throw error;
@@ -728,13 +728,19 @@ export async function runLocalHarsiScan({ mexc, store, maxPrice, nowMs, eligible
           throw new Error("The last two closed candles are unavailable.");
         }
 
-        const harsiStartedAt = scanTimer();
-        try {
-          currentHarsi = calculateHarsiForOrderedCandle(history.candles, current.open_time);
-        } finally {
-          addScanTiming(timingMetrics, "harsiCalculationMs", scanTimer() - harsiStartedAt);
+        if (timeframe === "Min5") {
+          // Min5 HARSI is deliberately deferred until every symbol's candles
+          // have been fetched and persisted inside the scan transaction.
+          currentHarsi = null;
+        } else {
+          const harsiStartedAt = scanTimer();
+          try {
+            currentHarsi = calculateHarsiForOrderedCandle(history.candles, current.open_time);
+          } finally {
+            addScanTiming(timingMetrics, "harsiCalculationMs", scanTimer() - harsiStartedAt);
+          }
+          if (!currentHarsi) throw new Error("HARSI value is not ready for the last closed candle.");
         }
-        if (!currentHarsi) throw new Error("HARSI value is not ready for the last closed candle.");
 
         validCurrentCandles += 1;
         if (timeframe === "Min15") {
@@ -848,6 +854,81 @@ export async function runLocalHarsiScan({ mexc, store, maxPrice, nowMs, eligible
   await persistQueue;
   if (persistenceError) throw persistenceError;
   throwIfAborted();
+
+  if (timeframe === "Min5") {
+    publishProgress(null, "calculating_harsi");
+    const min5Results = results.filter((result) => result.timeframe === "Min5");
+    const harsiRows = [];
+    const intervalMs = candleSeconds * 1000;
+    const expectedLastOpenTime = (currentOpen - candleSeconds) * 1000;
+    let harsiCalculationElapsedMs = 0;
+
+    // Read a bounded group from SQLite, calculate the target HARSI row, then
+    // release that candle history before reading the next group. This avoids
+    // retaining ~1.2M candle objects for a 520-symbol scan.
+    for (let offset = 0; offset < min5Results.length; offset += HISTORICAL_READ_BATCH_SIZE) {
+      throwIfAborted();
+      const group = min5Results.slice(offset, offset + HISTORICAL_READ_BATCH_SIZE);
+      const symbols = group.map((result) => result.symbol);
+      const readStartedAt = scanTimer();
+      let histories;
+      try {
+        if (typeof store.getHistoricalCandlesBatch === "function") {
+          histories = await store.getHistoricalCandlesBatch(
+            symbols, new Date(currentOpen * 1000).toISOString(), HISTORY_CANDLES, timeframe
+          );
+        } else if (typeof store.getHistoricalCandles === "function") {
+          histories = Object.create(null);
+          const values = await Promise.all(symbols.map((symbol) => store.getHistoricalCandles(
+            symbol, new Date(currentOpen * 1000).toISOString(), HISTORY_CANDLES, timeframe
+          )));
+          for (let index = 0; index < symbols.length; index += 1) histories[symbols[index]] = values[index];
+        } else {
+          throw new Error("The local store does not support reading 5-minute history for deferred HARSI.");
+        }
+      } finally {
+        addScanTiming(timingMetrics, "harsiHistoryReadMs", scanTimer() - readStartedAt, symbols.length);
+      }
+
+      for (const result of group) {
+        throwIfAborted();
+        const history = getConsecutiveCandleTail(
+          histories?.[result.symbol] || [], expectedLastOpenTime, intervalMs
+        );
+        if (history.length < MIN_HARSI_HISTORY_CANDLES) {
+          throw new Error(`Cannot calculate deferred 5-minute HARSI for ${result.symbol}: SQLite history is incomplete.`);
+        }
+        const calculationStartedAt = scanTimer();
+        let harsi;
+        try {
+          harsi = calculateHarsiForOrderedCandle(history, result.candleOpenTime);
+        } finally {
+          harsiCalculationElapsedMs += scanTimer() - calculationStartedAt;
+        }
+        if (!harsi) {
+          throw new Error(`Deferred 5-minute HARSI result is not ready for ${result.symbol}.`);
+        }
+        harsiRows.push(harsi);
+        result.haClose = harsi.ha_close;
+        pendingProgressResults.push({ ...result });
+      }
+    }
+    timingMetrics.harsiCalculationMs = (timingMetrics.harsiCalculationMs || 0) + harsiCalculationElapsedMs;
+    timingMetrics.harsiCalculationMsCount = (timingMetrics.harsiCalculationMsCount || 0) + harsiRows.length;
+    throwIfAborted();
+
+    publishProgress(null, "saving_harsi");
+    if (harsiRows.length > 0) {
+      if (typeof store.persistHarsiBatch !== "function") {
+        throw new Error("The local store does not support deferred HARSI persistence.");
+      }
+      const persistenceStartedAt = scanTimer();
+      await store.persistHarsiBatch(harsiRows, timeframe, signal);
+      addScanTiming(timingMetrics, "harsiPersistenceMs", scanTimer() - persistenceStartedAt, harsiRows.length);
+    }
+    throwIfAborted();
+    publishProgress(null, "harsi_completed");
+  }
 
   if (timeframe === "Min60") {
     publishProgress(null, "calculating_4h");
