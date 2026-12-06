@@ -258,7 +258,7 @@ export function calculateHarsiWithState(candles, previousState = null) {
   const initialState = previousState
     ? previousState.harsiState
     : null;
-  if (previousState && (!initialState || typeof initialState !== "object")) {
+  if (previousState && processedCandles > 0 && (!initialState || typeof initialState !== "object")) {
     throw new TypeError("Stored HARSI calculation state is missing.");
   }
 
