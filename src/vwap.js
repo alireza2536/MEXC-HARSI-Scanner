@@ -58,8 +58,9 @@ export function calculateDailyVwapBatch(symbolCandles, nowMs = Date.now()) {
    }
    occupiedSlots[slot] = true;
    const high = Number(candle.high_price), low = Number(candle.low_price);
-   const close = Number(candle.close_price);
-   if (![high, low, close].every(Number.isFinite) || high < low) complete = false;
+   const close = Number(candle.close_price), volume = Number(candle.volume);
+   if (![high, low, close, volume].every(Number.isFinite)
+       || high < low || volume < 0) complete = false;
   }
   if (occupiedSlots.some((occupied) => !occupied)) complete = false;
   const result = calculateDailyVwap(candles, nowMs);
