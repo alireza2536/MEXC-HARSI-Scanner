@@ -237,6 +237,10 @@ export function createLocalSqliteStore(sqliteConnection) {
             await sqliteConnection.execute("DELETE FROM mexc_harsi_results_4h");
             await sqliteConnection.execute("DELETE FROM mexc_futures_ohlcv_4h");
             await sqliteConnection.run(
+              "DELETE FROM mexc_price_filter_candles WHERE timeframe = ?",
+              ["Min240"]
+            );
+            await sqliteConnection.run(
               "DELETE FROM mexc_incremental_harsi_state WHERE timeframe = ?",
               ["Min240"]
             );
