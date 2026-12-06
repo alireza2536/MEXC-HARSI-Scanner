@@ -1,6 +1,6 @@
 export const HARSI_LENGTH = 210;
 const OPEN_SMOOTHING = 1;
-export const HARSI_CALCULATION_VERSION = "jayrogers-pine-v4-length-210-smoothing-1";
+export const HARSI_CALCULATION_VERSION = "jayrogers-pine-v5-length-210-available-seed-smoothing-1";
 
 function createRsiState() {
   return {
@@ -24,15 +24,12 @@ function updateRsiState(state, value, index, length) {
   const loss = Math.max(-change, 0);
 
   if (index <= length) {
+    // Seed from every available change. This emits RSI immediately for short
+    // listings and reaches the standard 210-change seed at index 210.
     state.initialGainTotal += gain;
     state.initialLossTotal += loss;
-  }
-  if (index < length) return null;
-
-  if (index === length) {
-    // The first Wilder average uses exactly the initial length changes.
-    state.previousAverageGain = state.initialGainTotal / length;
-    state.previousAverageLoss = state.initialLossTotal / length;
+    state.previousAverageGain = state.initialGainTotal / index;
+    state.previousAverageLoss = state.initialLossTotal / index;
   } else {
     state.previousAverageGain = (
       (state.previousAverageGain * (length - 1)) + gain
@@ -60,9 +57,9 @@ function toFiniteNumber(value, field, symbol) {
 }
 
 /**
- * Reproduces JayRogers' Pine v4 f_rsiHeikinAshi() for the fixed scanner
- * settings: HARSI RSI length 210 and Open Smoothing 1.
- * Inputs must be chronological, closed OHLCV candles.
+ * Reproduces the scanner HARSI recurrence with RSI length 210 and Open
+ * Smoothing 1. For fewer than 210 changes, RSI is seeded from all available
+ * changes and emitted immediately. Inputs are chronological, closed candles.
  */
 function calculateHarsiInternal(candles, targetOpenTime = null, onlyTarget = false, assumeChronological = false, initialState = null, indexOffset = 0, returnState = false) {
   if (!Array.isArray(candles)) throw new TypeError("Candles must be an array.");
@@ -239,8 +236,8 @@ export function calculateHarsiIncremental(historyCandles, updateCandles) {
  * Calculate a chronological candle batch and return the compact state needed
  * to continue HARSI later without retaining the historical candles.
  *
- * The state includes processedCandles so short histories can continue their
- * RSI warm-up correctly across later update batches.
+ * The state includes processedCandles so a short-history RSI seed can continue
+ * accumulating changes up to the fixed 210-change seed across update batches.
  */
 export function calculateHarsiWithState(candles, previousState = null) {
   if (!Array.isArray(candles)) {
@@ -287,10 +284,8 @@ export function calculateHarsiWithState(candles, previousState = null) {
   const totalProcessedCandles = processedCandles + candles.length;
   const harsiState = result.state;
 
-  // Once candle index HARSI_LENGTH has been processed, Wilder's initial
-  // gain/loss totals are never read again. Omit those six warm-up-only
-  // fields from the persisted state; retain them for short/new listings
-  // until the first RSI value has actually been initialized.
+  // Once 210 changes have been processed, the initial totals are no longer
+  // needed; until then they let a short listing continue the same seed phase.
   if (totalProcessedCandles >= HARSI_LENGTH + 1) {
     for (const key of ["closeState", "highState", "lowState"]) {
       delete harsiState[key].initialGainTotal;
