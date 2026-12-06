@@ -58,7 +58,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { createHistoricalCandleBatchLoader, getLocalHistoricalCandles, getSharedDailyVwap, runLocalHarsiScan } from "../src/local-scanner.js";
 import { calculateDailyVwap } from "../src/vwap.js";
-import { calculateHarsi } from "../src/harsi.js";
+import { calculateHarsi, calculateHarsiWithState } from "../src/harsi.js";
 
 const INTERVAL_SECONDS = 900;
 const CURRENT_OPEN = 1_800_000_000;
@@ -807,22 +807,21 @@ test("5-minute scanner preserves incremental HARSI state when no new closed cand
   const store = {
     async initialize() {},
     async pruneExpiredHarsi() {},
-    async getHistoricalCandlesBatch(symbols, before, limit, timeframe) {
-      assert.deepEqual(symbols, [symbol]);
-      assert.equal(before, new Date(currentOpen * 1000).toISOString());
-      assert.equal(limit, 2000);
-      assert.equal(timeframe, "Min5");
-      return { [symbol]: closedHistory };
+    async getHistoricalCandlesBatch() {
+      assert.fail("A valid incremental checkpoint must not read the OHLCV history archive.");
     },
     async getIncrementalHarsiStatesBatch(symbols, timeframe) {
       assert.deepEqual(symbols, [symbol]);
       assert.equal(timeframe, "Min5");
       return { [symbol]: previousState };
     },
-    async persistCurrentBatch(items, timeframe) {
+    async getPriceFilterCandlesBatch(symbols, timeframe) {
+      assert.deepEqual(symbols, [symbol]);
       assert.equal(timeframe, "Min5");
-      assert.equal(items.length, 1);
-      persistedBatch = items[0];
+      return { [symbol]: closedHistory.slice(-2) };
+    },
+    async persistCurrentBatch() {
+      assert.fail("The incremental scanner must not persist OHLCV history.");
     },
     async persistIncrementalHarsiStates(items, timeframe) {
       persistedStates.push(...items);
@@ -852,26 +851,9 @@ test("5-minute scanner preserves incremental HARSI state when no new closed cand
 
   assert.equal(summary.updatedContracts, 1);
   assert.equal(summary.failedContracts, 0);
-  assert.ok(persistedBatch);
-  assert.equal(persistedStates.length, 1);
-  assert.equal(
-    persistedStates[0].state.processedCandles,
-    previousState.state.processedCandles,
-    "The processed-candle count must not increase when there is no new closed candle."
-  );
-  assert.equal(
-    persistedStates[0].lastCandleOpenTime,
-    previousState.lastCandleOpenTime
-  );
-  assert.equal(persistedFilterCandles.length, 1);
-  assert.deepEqual(
-    persistedFilterCandles[0].candles,
-    closedHistory.slice(-2),
-    "The two price-filter candles must be saved independently of HARSI state."
-  );
-  assert.equal(
-    Object.hasOwn(persistedStates[0], "filterCandles"),
-    false,
-    "HARSI state must not contain price-filter candle data."
-  );
+  assert.equal(persistedBatch, null);
+  assert.equal(persistedStates.length, 0, "No new candle means no HARSI state write.");
+  assert.equal(persistedFilterCandles.length, 0, "No new candle means no price-filter write.");
+  assert.equal(summary.results[0].candleOpenTime, closedHistory.at(-1).open_time);
+  assert.equal(summary.results[0].haClose, previousState.state.harsiState.previousHaClose);
 });
