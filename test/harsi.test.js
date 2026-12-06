@@ -24,21 +24,17 @@ function referenceRsiValues(values, length) {
   const result = Array(values.length).fill(null);
   let averageGain = null;
   let averageLoss = null;
+  let gainTotal = 0;
+  let lossTotal = 0;
   for (let index = 1; index < values.length; index += 1) {
     const change = values[index] - values[index - 1];
     const gain = Math.max(change, 0);
     const loss = Math.max(-change, 0);
-    if (index < length) continue;
-    if (index === length) {
-      let gainTotal = 0;
-      let lossTotal = 0;
-      for (let offset = index - length + 1; offset <= index; offset += 1) {
-        const delta = values[offset] - values[offset - 1];
-        gainTotal += Math.max(delta, 0);
-        lossTotal += Math.max(-delta, 0);
-      }
-      averageGain = gainTotal / length;
-      averageLoss = lossTotal / length;
+    if (index <= length) {
+      gainTotal += gain;
+      lossTotal += loss;
+      averageGain = gainTotal / index;
+      averageLoss = lossTotal / index;
     } else {
       averageGain = ((averageGain * (length - 1)) + gain) / length;
       averageLoss = ((averageLoss * (length - 1)) + loss) / length;
@@ -88,18 +84,22 @@ function legacyArrayHarsi(candles) {
       ha_low: Math.min(lowValueRsi, haOpenValue, haCloseValue),
       ha_close: haCloseValue,
       scan_match: null,
-      calculation_version: "jayrogers-pine-v4-length-210-smoothing-1"
+      calculation_version: "jayrogers-pine-v5-length-210-available-seed-smoothing-1"
     });
   }
   return rows;
 }
 
-test("HARSI waits for the 210-period RSI warm-up and returns subsequent candles", () => {
+test("HARSI calculates from available history while keeping RSI length fixed at 210", () => {
+  const shortRows = calculateHarsi(makeCandles(80));
+  assert.equal(shortRows.length, 79);
+  assert.ok(Number.isFinite(shortRows.at(-1).ha_close));
+
   const rows = calculateHarsi(makeCandles(288));
-  assert.equal(rows.length, 78);
+  assert.equal(rows.length, 287);
   assert.equal(rows[0].symbol, "TEST_USDT");
   assert.equal(rows[0].scan_match, null);
-  assert.equal(rows[0].calculation_version, "jayrogers-pine-v4-length-210-smoothing-1");
+  assert.equal(rows[0].calculation_version, "jayrogers-pine-v5-length-210-available-seed-smoothing-1");
 });
 
 test("RSI open follows the previous close RSI with Pine nz fallback on the first valid bar", () => {
@@ -113,7 +113,7 @@ test("RSI open follows the previous close RSI with Pine nz fallback on the first
   assert.ok(Math.abs(rows[1].rsi_open - rows[0].rsi_close) < 1e-10);
   assert.ok(Math.abs(rows[2].rsi_open - rows[1].rsi_close) < 1e-10);
 });
-test("HARSI outputs finite RSI and Heikin Ashi values after warm-up", () => {
+test("HARSI outputs finite RSI and Heikin Ashi values from available candles", () => {
   const rows = calculateHarsi(makeCandles(288));
   for (const row of rows) {
     for (const field of [
@@ -140,8 +140,10 @@ test("HARSI sorts candles chronologically before calculating", () => {
   assert.deepEqual(reversed, ordered);
 });
 
-test("HARSI returns no rows when there is insufficient RSI history", () => {
-  assert.deepEqual(calculateHarsi(makeCandles(210)), []);
+test("HARSI does not wait for 210 candles before returning rows", () => {
+  assert.equal(calculateHarsi(makeCandles(2)).length, 1);
+  assert.equal(calculateHarsi(makeCandles(80)).length, 79);
+  assert.equal(calculateHarsi(makeCandles(210)).length, 209);
 });
 
 test("HARSI keeps chronological input unchanged while processing it", () => {
@@ -158,14 +160,14 @@ test("HARSI sorts out-of-order input without mutating the caller's array", () =>
   const result = calculateHarsi(shuffled);
   assert.deepEqual(
     result.map((row) => row.open_time),
-    originalOrder.slice(0, originalOrder.length - 210).reverse()
+    originalOrder.slice(0, originalOrder.length - 1).reverse()
   );
   assert.deepEqual(shuffled.map((candle) => candle.open_time), originalOrder);
 });
 
 
 test("HARSI single-candle calculation exactly matches the full series result", () => {
-  for (const count of [211, 212, 288, 500, 550]) {
+  for (const count of [2, 80, 120, 211, 212, 288, 500, 550]) {
     const candles = makeCandles(count);
     const fullRows = calculateHarsi(candles);
     const targetOpenTime = candles.at(-1).open_time;
@@ -175,7 +177,7 @@ test("HARSI single-candle calculation exactly matches the full series result", (
 });
 
 test("scanner chronological fast path exactly matches the defensive single-candle calculation", () => {
-  for (const count of [211, 212, 288, 500, 550]) {
+  for (const count of [2, 80, 120, 211, 212, 288, 500, 550]) {
     const candles = makeCandles(count);
     const targetOpenTime = candles.at(-1).open_time;
     assert.deepEqual(
@@ -242,7 +244,7 @@ test("persistable HARSI state: 4800-candle history plus updates exactly matches 
   const fullRows = calculateHarsi(candles);
   const initial = calculateHarsiWithState(candles.slice(0, 4800));
   assert.equal(initial.state.processedCandles, 4800);
-  assert.equal(initial.state.calculationVersion, "jayrogers-pine-v4-length-210-smoothing-1");
+  assert.equal(initial.state.calculationVersion, "jayrogers-pine-v5-length-210-available-seed-smoothing-1");
   const updated = calculateHarsiWithState(candles.slice(4800), initial.state);
   assert.equal(updated.state.processedCandles, 4877);
   assert.deepEqual([...initial.rows, ...updated.rows], fullRows);
@@ -275,10 +277,10 @@ test("persisted HARSI state drops six warm-up-only RSI totals after candle 211",
   );
 });
 
-test("persistable HARSI state continues RSI warm-up for a newly listed symbol with short history", () => {
+test("persistable HARSI state continues short-history RSI seed consistently across updates", () => {
   const candles = makeCandles(260, "NEW_LISTING_USDT");
   const initial = calculateHarsiWithState(candles.slice(0, 120));
-  assert.equal(initial.rows.length, 0);
+  assert.equal(initial.rows.length, 119);
   assert.equal(initial.state.processedCandles, 120);
   const next = calculateHarsiWithState(candles.slice(120, 200), initial.state);
   const last = calculateHarsiWithState(candles.slice(200), next.state);
