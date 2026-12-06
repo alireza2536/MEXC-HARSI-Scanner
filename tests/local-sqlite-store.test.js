@@ -262,21 +262,21 @@ test("Min240 batch persists direct 4h candles without a historical HARSI table",
   await store.rollbackScanTransaction();
 });
 
-test("latest HARSI display is read from compact state and separate price-filter candles", async () => {
+test("latest HARSI display reads the shared 15m daily VWAP for all four price-filter timeframes", async () => {
   const db = fakeConnection();
   const store = createLocalSqliteStore(db);
   await store.initialize();
 
-  await store.getIncrementalHarsiResultsBatch(["BTC_USDT"], "Min15", "2026-11-24");
-  assert.match(db.queries.at(-1).statement, /mexc_incremental_harsi_state/);
-  assert.match(db.queries.at(-1).statement, /mexc_price_filter_candles/);
-  assert.match(db.queries.at(-1).statement, /LEFT JOIN mexc_daily_vwap/);
-  assert.doesNotMatch(db.queries.at(-1).statement, /mexc_harsi_results_/);
-  assert.deepEqual(db.queries.at(-1).values, ["2026-11-24", "Min15", "BTC_USDT"]);
-
-  await store.getIncrementalHarsiResultsBatch(["BTC_USDT"], "Min5", "2026-11-24");
-  assert.doesNotMatch(db.queries.at(-1).statement, /mexc_daily_vwap/);
-  assert.deepEqual(db.queries.at(-1).values, ["Min5", "BTC_USDT"]);
+  for (const timeframe of ["Min5", "Min15", "Min60", "Min240"]) {
+    await store.getIncrementalHarsiResultsBatch(["BTC_USDT"], timeframe, "2026-11-24");
+    const query = db.queries.at(-1);
+    assert.match(query.statement, /mexc_incremental_harsi_state/);
+    assert.match(query.statement, /mexc_price_filter_candles/);
+    assert.match(query.statement, /LEFT JOIN mexc_daily_vwap/);
+    assert.match(query.statement, /vwap\.vwap_daily AS vwap_daily/);
+    assert.doesNotMatch(query.statement, /mexc_harsi_results_/);
+    assert.deepEqual(query.values, ["2026-11-24", timeframe, "BTC_USDT"]);
+  }
 });
 
 test("compact HARSI checkpoint supplies the displayed HARSI and price-filter values", async () => {
