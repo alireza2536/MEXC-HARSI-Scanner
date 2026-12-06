@@ -209,6 +209,7 @@ function isRetryableHistoryRequestError(error) {
   let current = error;
   while (current && !seen.has(current)) {
     seen.add(current);
+    if (current.code === "MEXC_ATTEMPT_BUDGET_EXHAUSTED") return false;
     if (current.retryableMexcResponse === true) return true;
     const status = Number(current.httpStatus);
     if (Number.isInteger(status) && status >= 500 && status <= 599) return true;
@@ -344,7 +345,12 @@ export async function getLocalHistoricalCandles(store, mexc, symbol, currentOpen
       const endSeconds = Math.floor((chunkEndOpen + intervalMs - 1000) / 1000);
       const expectedChunkCount = Math.floor((chunkEndOpen - chunkStartOpen) / intervalMs) + 1;
       let chunkCandles = [];
-      for (let attempt = 0; attempt < 3; attempt += 1) {
+      // One shared budget spans the scanner's retries and MexcClient's retries,
+      // including a possible direct/proxy fallback. Each missing range is capped
+      // at three actual HTTP attempts in total.
+      const requestBudget = { remaining: 3, used: 0 };
+      let accountedNetworkAttempts = 0;
+      for (let attempt = 0; attempt < 3 && requestBudget.remaining > 0; attempt += 1) {
         if (signal?.aborted) throw new DOMException("Scan was stopped.", "AbortError");
         const missing = getMissingCandleRanges(
           chunkCandles, chunkStartOpen, expectedChunkCount, intervalMs
@@ -371,12 +377,24 @@ export async function getLocalHistoricalCandles(store, mexc, symbol, currentOpen
             const requestStartedAt = scanTimer();
             let response;
             try {
-              response = await mexc.getCandles(symbol, timeframe, retryStartSeconds, retryEndSeconds);
+              response = await mexc.getCandles(
+                symbol, timeframe, retryStartSeconds, retryEndSeconds,
+                { attemptBudget: requestBudget }
+              );
             } catch (error) {
               addScanCount(timingMetrics, "historyMexcRequestFailures");
               throw error;
             } finally {
               addScanTiming(timingMetrics, "mexcCandleRequestMs", scanTimer() - requestStartedAt);
+              const networkAttempts = Math.max(0, (Number(requestBudget.used) || 0) - accountedNetworkAttempts);
+              if (networkAttempts > 0) {
+                addScanCount(timingMetrics, "historyMexcNetworkAttempts", networkAttempts);
+                timingMetrics.historyMaxNetworkAttemptsPerChunk = Math.max(
+                  timingMetrics.historyMaxNetworkAttemptsPerChunk || 0,
+                  requestBudget.used
+                );
+                accountedNetworkAttempts = requestBudget.used;
+              }
             }
             if (signal?.aborted) throw new DOMException("Scan was stopped.", "AbortError");
             const validResponseCandles = response.filter((candle) => {
@@ -389,7 +407,7 @@ export async function getLocalHistoricalCandles(store, mexc, symbol, currentOpen
           } catch (error) {
             if (signal?.aborted || error?.name === "AbortError") throw error;
             if (isRetryableHistoryRequestError(error)) {
-              const retryScheduled = attempt < 2;
+              const retryScheduled = attempt < 2 && requestBudget.remaining > 0;
               if (retryScheduled) {
                 addScanCount(timingMetrics, "historyMexcRequestRetryAttempts");
               }
@@ -410,6 +428,7 @@ export async function getLocalHistoricalCandles(store, mexc, symbol, currentOpen
               // The next bounded chunk attempt recomputes missing ranges from
               // candles already received, so successful ranges are never
               // downloaded again.
+              if (requestBudget.remaining <= 0) break;
               continue;
             }
             if (!/invalid|malformed|non-numeric|missing .*candle|OHLC/i.test(String(error?.message || ""))) throw error;

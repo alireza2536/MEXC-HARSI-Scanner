@@ -313,7 +313,7 @@ test("MEXC candle parsing retries null OHLC values instead of converting them to
   }
 });
 
-test("MEXC candle parsing falls back to proxy and stops after three proxy attempts for impossible OHLC", async () => {
+test("MEXC candle parsing shares a three-attempt budget across direct and proxy fallback", async () => {
   const originalFetch = globalThis.fetch;
   let attempts = 0;
   globalThis.fetch = async () => {
@@ -329,7 +329,7 @@ test("MEXC candle parsing falls back to proxy and stops after three proxy attemp
       client.getCandles("TEST_USDT", "Min15", 1_800_000_000, 1_800_000_900),
       /Invalid OHLC/
     );
-    assert.equal(attempts, 4, "one invalid direct response is followed by three invalid proxy attempts");
+    assert.equal(attempts, 3, "direct and proxy fallback share a maximum of three actual HTTP attempts");
   } finally {
     globalThis.fetch = originalFetch;
   }
@@ -847,6 +847,65 @@ test("MEXC limiter aggregates scheduler overshoot separately from planned wait",
   } finally {
     Date.now = originalNow;
     globalThis.setTimeout = originalSetTimeout;
+    config.requestSpacingMs = originalSpacing;
+  }
+});
+
+
+test("MEXC limiter exposes typed bounded failure diagnostics", () => {
+  const limiter = createMexcRequestLimiter();
+  for (let index = 0; index < 15; index += 1) {
+    limiter.recordFailure({
+      category: index % 2 ? "timeout" : "http_5xx",
+      details: { route: "proxy", path: "/api/v1/contract/kline/TEST_USDT", symbol: "TEST_USDT", timeframe: "Min60", stage: "fetch", attempt: index + 1 }
+    });
+  }
+  const metrics = limiter.getMetrics();
+  assert.equal(metrics.failedAttempts, 15);
+  assert.equal(metrics.failureCategories.timeout, 7);
+  assert.equal(metrics.failureCategories.http_5xx, 8);
+  assert.equal(metrics.failureSamples.length, 12, "diagnostic samples must remain bounded");
+  assert.equal(metrics.failureSamples.at(-1).attempt, 15);
+  limiter.resetMetrics();
+  assert.deepEqual(limiter.getMetrics().failureCategories, {});
+  assert.equal(limiter.getMetrics().failureSamples.length, 0);
+});
+
+test("MEXC candle request budget is shared across repeated backfill calls", async () => {
+  const originalFetch = globalThis.fetch;
+  const originalProxy = config.mexcProxyBaseUrl;
+  const originalDirect = config.mexcDirectBaseUrl;
+  const originalSpacing = config.requestSpacingMs;
+  let requests = 0;
+  config.mexcProxyBaseUrl = "https://proxy.example";
+  config.mexcDirectBaseUrl = "https://direct.example";
+  config.requestSpacingMs = 100;
+  globalThis.fetch = async () => {
+    requests += 1;
+    return new Response("temporary failure", { status: 503 });
+  };
+  try {
+    const budget = { remaining: 3, used: 0 };
+    const requestLimiter = createMexcRequestLimiter();
+    requestLimiter.markDirectRouteHealthy("candles");
+    const client = new MexcClient({ requestLimiter, networkRecoveryEnabled: false });
+    for (let call = 0; call < 3; call += 1) {
+      await assert.rejects(
+        client.getCandles("TEST_USDT", "Min60", 1_800_000_000, 1_800_003_600, { attemptBudget: budget })
+      );
+    }
+    assert.equal(requests, 3, "the same missing range must never exceed three actual HTTP attempts");
+    assert.equal(budget.used, 3);
+    assert.equal(budget.remaining, 0);
+    const metrics = requestLimiter.getMetrics();
+    assert.equal(metrics.failureCategories.http_5xx, 3);
+    assert.ok(metrics.failureSamples.every((sample) => sample.symbol === "TEST_USDT"));
+    assert.ok(metrics.failureSamples.some((sample) => sample.route === "direct"));
+    assert.ok(metrics.failureSamples.some((sample) => sample.route === "proxy"));
+  } finally {
+    globalThis.fetch = originalFetch;
+    config.mexcProxyBaseUrl = originalProxy;
+    config.mexcDirectBaseUrl = originalDirect;
     config.requestSpacingMs = originalSpacing;
   }
 });

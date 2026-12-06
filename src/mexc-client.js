@@ -155,6 +155,24 @@ function isDirectConnectivityFailure(error, timeoutSignal, requestStage, httpSta
   );
 }
 
+function classifyMexcRequestFailure(error, { stage, httpStatus, timeoutSignal, scanSignal, pauseSignal } = {}) {
+  if (scanSignal?.aborted) return "cancelled";
+  if (pauseSignal?.aborted) return "network_pause";
+  if (error?.name === "AbortError") return "cancelled";
+  if (Number(httpStatus) === 429) return "http_429";
+  if (Number(httpStatus) >= 500 && Number(httpStatus) <= 599) return "http_5xx";
+  if (timeoutSignal?.aborted || error?.name === "TimeoutError"
+      || /timed?\s*out|timeout|ETIMEDOUT|signal timed out/i.test(String(error?.message || ""))) return "timeout";
+  if (stage === "response_json" || /invalid JSON|JSON parse|unexpected token/i.test(String(error?.message || ""))) return "json_parse";
+  if (stage === "api_response" || /^MEXC API error/i.test(String(error?.message || ""))) return "api_error";
+  if (stage === "fetch" && (
+    error instanceof TypeError
+    || /failed to fetch|network request failed|load failed|ECONN|ENOTFOUND|socket|network error/i.test(String(error?.message || ""))
+  )) return "transport";
+  if (httpStatus !== null && httpStatus !== undefined && Number.isInteger(Number(httpStatus))) return "http_error";
+  return "validation_or_other";
+}
+
 export function createMexcRequestLimiter() {
   let nextRequestAt = 0;
   let nextProbeRequestAt = 0;
@@ -168,6 +186,8 @@ export function createMexcRequestLimiter() {
   let windowResponseTimeTotalMs = 0;
   const nextEndpointRequestAt = new Map();
   const directRouteHealth = new Map();
+  const failureCategories = Object.create(null);
+  const failureSamples = [];
   const routeHealthFor = (group) => {
     if (!directRouteHealth.has(group)) {
       directRouteHealth.set(group, {
@@ -354,10 +374,21 @@ export function createMexcRequestLimiter() {
     metrics.successfulRequests += 1;
     recordWindowResult(false, responseTimeMs);
   };
-  waitForRequestSlot.recordFailure = ({ pressure = false, responseTimeMs = null } = {}) => {
-    // Transport, timeout, and non-pressure API failures remain diagnostic only.
-    // Only confirmed exchange-pressure outcomes enter the adaptive pacing window.
+  waitForRequestSlot.recordDiagnosticFailure = ({ category = "validation_or_other", details = null } = {}) => {
+    failureCategories[category] = (failureCategories[category] || 0) + 1;
+    if (details) {
+      failureSamples.push({ timestamp: Date.now(), category, ...details });
+      if (failureSamples.length > 12) failureSamples.splice(0, failureSamples.length - 12);
+    }
+  };
+  waitForRequestSlot.recordFailure = ({ pressure = false, responseTimeMs = null, category = "validation_or_other", details = null } = {}) => {
+    // Keep failedAttempts backward-compatible while adding bounded, typed diagnostics.
     metrics.failedAttempts += 1;
+    failureCategories[category] = (failureCategories[category] || 0) + 1;
+    if (details) {
+      failureSamples.push({ timestamp: Date.now(), category, ...details });
+      if (failureSamples.length > 12) failureSamples.splice(0, failureSamples.length - 12);
+    }
     if (pressure) {
       metrics.pressureFailures += 1;
       recordWindowResult(true, responseTimeMs);
@@ -374,6 +405,8 @@ export function createMexcRequestLimiter() {
   };
   waitForRequestSlot.getMetrics = () => ({
     ...metrics,
+    failureCategories: { ...failureCategories },
+    failureSamples: failureSamples.map((sample) => ({ ...sample })),
     currentGlobalSpacingMs,
     responseTimeAverageMs: metrics.successfulRequests + metrics.failedAttempts > 0
       ? Number((metrics.responseTimeTotalMs / (metrics.successfulRequests + metrics.failedAttempts)).toFixed(1))
@@ -381,6 +414,8 @@ export function createMexcRequestLimiter() {
   });
   waitForRequestSlot.resetMetrics = () => {
     for (const key of Object.keys(metrics)) metrics[key] = 0;
+    for (const key of Object.keys(failureCategories)) delete failureCategories[key];
+    failureSamples.length = 0;
     windowRequests = 0;
     windowFailures = 0;
     windowRateLimits = 0;
@@ -542,7 +577,8 @@ export class MexcClient {
     fallbackToProxy = true,
     fallbackToDirect = false,
     skipConnectivityRecovery = false,
-    skipNetworkPause = false
+    skipNetworkPause = false,
+    attemptBudget = null
   } = {}) {
     const routeGroup = getMexcRouteGroup(path);
     if (routeMode === "auto" && this.networkRecoveryPromise && !skipConnectivityRecovery) {
@@ -564,6 +600,7 @@ export class MexcClient {
           maxAttempts,
           validateData,
           transformData,
+          attemptBudget,
           routeMode: "direct",
           fallbackToProxy: true,
           fallbackToDirect: false
@@ -576,6 +613,7 @@ export class MexcClient {
           maxAttempts,
           validateData,
           transformData,
+          attemptBudget,
           routeMode: "proxy",
           fallbackToProxy: false,
           fallbackToDirect: true
@@ -608,13 +646,27 @@ export class MexcClient {
               false,
               this.signal?.aborted ? 0 : 30_000
             );
+            const probeElapsedMs = Date.now() - probeStartedAt;
+            const probeMessage = String(error?.message || error);
+            const probeCategory = error?.name === "TimeoutError" || /timed?\s*out|timeout/i.test(probeMessage)
+              ? "route_probe_timeout" : "route_probe_error";
+            if (!this.signal?.aborted) {
+              this.waitForRequestSlot.recordDiagnosticFailure?.({
+                category: probeCategory,
+                details: {
+                  route: "direct", path, symbol: path.includes("/kline/") ? decodeURIComponent(path.split("/").at(-1) || "") : null,
+                  timeframe: params.interval || null, attempt: 1, stage: "route_probe",
+                  timeoutMs: 1000, durationMs: probeElapsedMs, message: probeMessage.slice(0, 180)
+                }
+              });
+            }
             console.info(JSON.stringify({
               event: "mexc_route_health_probe",
               group: routeGroup,
               route: "direct",
               outcome: this.signal?.aborted ? "cancelled" : "failed",
               timeoutMs: 1000,
-              elapsedMs: Date.now() - probeStartedAt,
+              elapsedMs: probeElapsedMs,
               error: error?.message || String(error)
             }));
           });
@@ -642,6 +694,7 @@ export class MexcClient {
           maxAttempts,
           validateData,
           transformData,
+          attemptBudget,
           routeMode: "auto",
           // Recovery is deliberately bounded to one retry. If the device is
           // online but this API route remains unavailable, surface that
@@ -677,7 +730,7 @@ export class MexcClient {
     }
 
     const timeoutMs = Math.max(1000, Number(effectiveRequestedTimeoutMs ?? config.requestTimeoutMs) || 25000);
-    for (let attempt = 0; attempt < effectiveMaxAttempts; attempt += 1) {
+    for (let attempt = 0; attempt < effectiveMaxAttempts && (!attemptBudget || attemptBudget.remaining > 0); attempt += 1) {
       const attemptTotalStartedAt = Date.now();
       const limiterWaitStartedAt = Date.now();
       await this.#waitForRequestSlot(path, routeProbe);
@@ -700,6 +753,15 @@ export class MexcClient {
       let attemptError = null;
       let responseTimeRecorded = false;
       let failureRecorded = false;
+      if (attemptBudget) {
+        if (attemptBudget.remaining <= 0) {
+          const budgetError = new Error("MEXC request attempt budget exhausted for this candle range.");
+          budgetError.code = "MEXC_ATTEMPT_BUDGET_EXHAUSTED";
+          throw budgetError;
+        }
+        attemptBudget.remaining -= 1;
+        attemptBudget.used = (Number(attemptBudget.used) || 0) + 1;
+      }
       if (!routeProbe) this.waitForRequestSlot.recordAttempt?.();
       try {
         const response = await fetch(url, {
@@ -731,7 +793,14 @@ export class MexcClient {
           if (!routeProbe) {
             this.waitForRequestSlot.recordFailure?.({
               pressure: response.status === 429 || (response.status >= 500 && response.status <= 599),
-              responseTimeMs: requestElapsedMs
+              responseTimeMs: requestElapsedMs,
+              category: response.status === 429 ? "http_429"
+                : response.status >= 500 && response.status <= 599 ? "http_5xx" : "http_error",
+              details: {
+                route: requestRoute, path, symbol: path.includes("/kline/") ? decodeURIComponent(path.split("/").at(-1) || "") : null,
+                timeframe: params.interval || null, attempt: attempt + 1, stage: "http_response",
+                httpStatus: response.status, durationMs: requestElapsedMs
+              }
             });
             failureRecorded = true;
             if (response.status === 429) this.waitForRequestSlot.recordRateLimit?.();
@@ -774,6 +843,7 @@ export class MexcClient {
           error.retryableMexcResponse = true;
           throw error;
         }
+        requestStage = "api_response";
         if (body?.success === false || (body?.code !== undefined && Number(body.code) !== 0)) {
           const apiMessage = String(body.message || body.code || "unknown");
           if (/requests? are too frequent|too frequent|rate.?limit|too many requests/i.test(apiMessage)) {
@@ -787,7 +857,14 @@ export class MexcClient {
             if (!routeProbe && !failureRecorded) {
               // Count every explicit API-level rate-limit response, including the final
               // attempt that will be surfaced to the caller rather than retried.
-              this.waitForRequestSlot.recordFailure?.({ pressure: true, responseTimeMs: fetchElapsedMs });
+              this.waitForRequestSlot.recordFailure?.({
+                pressure: true, responseTimeMs: fetchElapsedMs, category: "api_rate_limit",
+                details: {
+                  route: requestRoute, path, symbol: path.includes("/kline/") ? decodeURIComponent(path.split("/").at(-1) || "") : null,
+                  timeframe: params.interval || null, attempt: attempt + 1, stage: "api_response",
+                  httpStatus: 200, durationMs: fetchElapsedMs, message: apiMessage.slice(0, 180)
+                }
+              });
               failureRecorded = true;
             }
             const ipScopedLimit = /scope\s*:\s*IP/i.test(apiMessage);
@@ -829,8 +906,17 @@ export class MexcClient {
           if (!responseTimeRecorded) {
             this.waitForRequestSlot.recordResponseTime?.(Date.now() - attemptStartedAt);
           }
-          if (!failureRecorded) this.waitForRequestSlot.recordFailure?.({
-            pressure: Number(httpStatus) === 429 || (Number(httpStatus) >= 500 && Number(httpStatus) <= 599)
+          if (!failureRecorded && !this.signal?.aborted) this.waitForRequestSlot.recordFailure?.({
+            pressure: Number(httpStatus) === 429 || (Number(httpStatus) >= 500 && Number(httpStatus) <= 599),
+            category: classifyMexcRequestFailure(error, {
+              stage: requestStage, httpStatus, timeoutSignal, scanSignal: this.signal, pauseSignal: requestPauseSignal
+            }),
+            details: {
+              route: requestRoute, path, symbol: path.includes("/kline/") ? decodeURIComponent(path.split("/").at(-1) || "") : null,
+              timeframe: params.interval || null, attempt: attempt + 1, stage: requestStage,
+              httpStatus, durationMs: Math.max(0, Date.now() - attemptStartedAt),
+              timeoutMs, message: String(error?.message || error).slice(0, 180)
+            }
           });
         }
         if (requestStage === "response_json" && /Invalid JSON response/.test(String(error?.message || ""))) {
@@ -867,6 +953,7 @@ export class MexcClient {
               maxAttempts: originalMaxAttempts,
               validateData,
               transformData,
+              attemptBudget,
               routeMode: "direct",
               fallbackToProxy: false,
               fallbackToDirect: false
@@ -892,6 +979,7 @@ export class MexcClient {
               maxAttempts: originalMaxAttempts,
               validateData,
               transformData,
+              attemptBudget,
               routeMode: "proxy"
             });
           } catch (proxyError) {
@@ -951,6 +1039,11 @@ export class MexcClient {
           routeProbe
         }));
       }
+    }
+    if (attemptBudget && attemptBudget.remaining <= 0) {
+      const budgetError = new Error("MEXC request attempt budget exhausted for this candle range.");
+      budgetError.code = "MEXC_ATTEMPT_BUDGET_EXHAUSTED";
+      throw budgetError;
     }
     throw new Error(`MEXC request failed for ${path}`);
   }
@@ -1098,14 +1191,16 @@ export class MexcClient {
     return result;
   }
 
-  async getCandles(symbol, interval, startSeconds, endSeconds) {
+  async getCandles(symbol, interval, startSeconds, endSeconds, options = {}) {
     if (!["Min5", "Min15", "Min60"].includes(interval)) throw new Error(`Unsupported MEXC interval: ${interval}`);
     const intervalSeconds = interval === "Min5" ? 300 : interval === "Min15" ? 900 : 3600;
+    const attemptBudget = options?.attemptBudget || { remaining: 3, used: 0 };
     const data = await this.#get(
       `/api/v1/contract/kline/${encodeURIComponent(symbol)}`,
       { interval, start: startSeconds, end: endSeconds },
       {
         maxAttempts: 3,
+        attemptBudget,
         transformData: (payload) => parseCandlePayload(payload, symbol, intervalSeconds)
       }
     );
