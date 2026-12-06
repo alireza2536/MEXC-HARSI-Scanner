@@ -255,7 +255,7 @@ test("persisted HARSI state drops six initial seed totals after 210 changes", ()
   const firstPart = calculateHarsiWithState(candles.slice(0, 210));
   for (const key of ["closeState", "highState", "lowState"]) {
     assert.ok("initialGainTotal" in firstPart.state.harsiState[key]);
-    assert.ok("initialLossTotal" in warmup.state.harsiState[key]);
+    assert.ok("initialLossTotal" in firstPart.state.harsiState[key]);
   }
 
   const initialized = calculateHarsiWithState(candles.slice(210, 211), firstPart.state);
