@@ -1,7 +1,6 @@
 import {
   calculateHarsiWithState,
-  HARSI_CALCULATION_VERSION,
-  HARSI_LENGTH
+  HARSI_CALCULATION_VERSION
 } from "./harsi.js";
 import { getLiveCandleWindow } from "./live-candle-window.js";
 import {
@@ -122,7 +121,7 @@ function historyLimitFor(timeframe) {
   if (!limit) throw new TypeError(`Unsupported HARSI history timeframe: ${timeframe}`);
   return limit;
 }
-// RSI(210) needs 210 price changes, so 211 consecutive closed candles.
+// HARSI accepts short history; only the two-candle price filter needs two.
 const MIN_PRICE_FILTER_CANDLES = 2;
 const PERSISTENCE_BATCH_SIZE = 50;
 
