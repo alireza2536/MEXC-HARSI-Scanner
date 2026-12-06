@@ -66,7 +66,7 @@ for (const [timeframe, intervalSeconds] of Object.entries(INTERVALS)) {
 
     assert.equal(result.cacheHit, false);
     assert.equal(result.candles.length, 4800);
-    assert.equal(store.state.length, 2321, "SQLite cache must remain unchanged during scan");
+    assert.equal(store.state.length, 4798, "SQLite cache must remain unchanged during scan");
     assert.equal(store.writes.length, 0);
     assert.equal(result.newCandles.length, 2, "missing candles must be staged in RAM");
     assert.equal(requests.length, 2);
@@ -130,7 +130,7 @@ test("Android history requests the full window only when SQLite is empty", async
 });
 
 for (const [timeframe, intervalSeconds] of Object.entries(INTERVALS)) {
-  test(`${timeframe} history splits a 4800-candle backfill into 2000 and 800 candle requests`, async () => {
+  test(`${timeframe} history splits a 4800-candle backfill into 2000, 2000 and 800 candle requests`, async () => {
     const symbol = `${timeframe}_USDT`;
     const startSeconds = 1_800_000_000;
     const currentOpen = startSeconds + 4800 * intervalSeconds;
@@ -155,8 +155,8 @@ for (const [timeframe, intervalSeconds] of Object.entries(INTERVALS)) {
     assert.equal(store.state.length, 0);
     assert.equal(result.newCandles.length, 4800);
     assert.equal(store.writes.length, 0);
-    assert.equal(requests.length, 2);
-    assert.deepEqual(requests.map(({ end, start }) => Math.floor((end - start + 1) / intervalSeconds)), [2000, 800]);
+    assert.equal(requests.length, 3);
+    assert.deepEqual(requests.map(({ end, start }) => Math.floor((end - start + 1) / intervalSeconds)), [2000, 2000, 800]);
     assert.ok(requests.every(({ end, start }) => end - start < 2000 * intervalSeconds));
     assert.equal(requests[0].start, startSeconds);
     assert.equal(requests.at(-1).end, currentOpen - 1);
@@ -173,7 +173,7 @@ test("Android history reports a backfill attempt even when MEXC returns no missi
   const complete = makeCandles(symbol, startSeconds, 4800, intervalSeconds);
   // The latest 211 closed candles are cached, but the older part of the
   // requested 4800-candle window is missing. HARSI(210) needs 211 candles.
-  const store = createStore(complete.slice(2112));
+  const store = createStore(complete.slice(4589));
   let requests = 0;
   const mexc = {
     async getCandles() {
