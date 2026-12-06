@@ -182,6 +182,8 @@ test("when both MEXC routes fail, the next request starts on the alternate route
 
 test("HTTP 200 with an explicit MEXC rate-limit message increases limiter pressure", async () => {
   const originalFetch = globalThis.fetch;
+  const originalRateLimitCooldownMs = config.rateLimitCooldownMs;
+  config.rateLimitCooldownMs = 0;
   const requestLimiter = createMexcRequestLimiter();
   let requestCount = 0;
   globalThis.fetch = async () => {
@@ -202,6 +204,7 @@ test("HTTP 200 with an explicit MEXC rate-limit message increases limiter pressu
     assert.ok(metrics.pressureFailures >= 1, "the API-level rate limit must affect adaptive pressure");
   } finally {
     globalThis.fetch = originalFetch;
+    config.rateLimitCooldownMs = originalRateLimitCooldownMs;
   }
 });
 
