@@ -768,6 +768,145 @@ test("daily VWAP returns null when today's candles have no positive valid volume
   });
 });
 
+
+test("initial HARSI scan fetches available history into RAM and stores only compact state plus two filter candles", async () => {
+  const symbol = "NEW_LISTING_RAM_USDT";
+  const currentOpen = 1_800_000_000;
+  const intervalSeconds = 300;
+  const nowMs = (currentOpen + 60) * 1000;
+  const makeCandle = (openSeconds, index) => {
+    const base = 100 + index * 0.02;
+    return {
+      symbol,
+      open_time: new Date(openSeconds * 1000).toISOString(),
+      close_time: new Date((openSeconds + intervalSeconds) * 1000).toISOString(),
+      open_price: base,
+      high_price: base + 1,
+      low_price: base - 1,
+      close_price: base + 0.25,
+      volume: 10,
+      amount: 1000
+    };
+  };
+  const available = Array.from({ length: 80 }, (_, index) =>
+    makeCandle(currentOpen - (80 - index) * intervalSeconds, index)
+  );
+  const savedStates = [];
+  const savedFilters = [];
+  let candleRequests = 0;
+  const store = {
+    async initialize() {},
+    async getIncrementalHarsiStatesBatch() { return {}; },
+    async getPriceFilterCandlesBatch() { return {}; },
+    async persistCurrentBatch() {
+      assert.fail("Initial OHLCV history must remain in RAM and must not be archived.");
+    },
+    async persistIncrementalHarsiStates(items) { savedStates.push(...items); },
+    async persistPriceFilterCandles(items) { savedFilters.push(...items); }
+  };
+  const mexc = {
+    async getServerTimeMs() { return nowMs; },
+    async getEligibleUsdtContracts() { return [{ symbol, lastPrice: 2 }]; },
+    async getCandles(requestedSymbol, timeframe, start, end) {
+      candleRequests += 1;
+      assert.equal(requestedSymbol, symbol);
+      assert.equal(timeframe, "Min5");
+      return available.filter((row) => {
+        const open = Date.parse(row.open_time) / 1000;
+        return open >= start && open <= end;
+      });
+    }
+  };
+
+  const summary = await runLocalHarsiScan({
+    mexc, store, maxPrice: 30, nowMs, timeframe: "Min5"
+  });
+
+  assert.equal(summary.updatedContracts, 1);
+  assert.equal(summary.failedContracts, 0);
+  assert.equal(summary.results[0].candleOpenTime, available.at(-1).open_time);
+  assert.equal(typeof summary.results[0].haClose, "number");
+  assert.ok(candleRequests >= 1);
+  assert.equal(savedStates.length, 1);
+  assert.equal(savedStates[0].state.processedCandles, 80);
+  assert.equal(savedFilters.length, 1);
+  assert.deepEqual(savedFilters[0].candles, available.slice(-2));
+});
+
+test("valid HARSI checkpoint fetches and processes only newly closed candles", async () => {
+  const symbol = "INCREMENTAL_ONLY_USDT";
+  const currentOpen = 1_800_000_000;
+  const intervalSeconds = 300;
+  const nowMs = (currentOpen + 60) * 1000;
+  const makeCandle = (openSeconds, index) => {
+    const base = 100 + index * 0.02;
+    return {
+      symbol,
+      open_time: new Date(openSeconds * 1000).toISOString(),
+      close_time: new Date((openSeconds + intervalSeconds) * 1000).toISOString(),
+      open_price: base,
+      high_price: base + 1,
+      low_price: base - 1,
+      close_price: base + 0.25,
+      volume: 10,
+      amount: 1000
+    };
+  };
+  const history = Array.from({ length: 80 }, (_, index) =>
+    makeCandle(currentOpen - (81 - index) * intervalSeconds, index)
+  );
+  const newCandle = makeCandle(currentOpen - intervalSeconds, 80);
+  const oldCalculation = calculateHarsiWithState(history);
+  const savedState = {
+    symbol,
+    timeframe: "Min5",
+    state: oldCalculation.state,
+    processedCandles: oldCalculation.state.processedCandles,
+    calculationVersion: oldCalculation.state.calculationVersion,
+    lastCandleOpenTime: history.at(-1).open_time,
+    pendingHourlyCandle: null
+  };
+  const savedStates = [];
+  const savedFilters = [];
+  let requests = 0;
+  const store = {
+    async initialize() {},
+    async getIncrementalHarsiStatesBatch() { return { [symbol]: savedState }; },
+    async getPriceFilterCandlesBatch() { return { [symbol]: history.slice(-2) }; },
+    async persistCurrentBatch() {
+      assert.fail("Incremental updates must not write OHLCV archive rows.");
+    },
+    async persistIncrementalHarsiStates(items) { savedStates.push(...items); },
+    async persistPriceFilterCandles(items) { savedFilters.push(...items); }
+  };
+  const mexc = {
+    async getServerTimeMs() { return nowMs; },
+    async getEligibleUsdtContracts() { return [{ symbol, lastPrice: 2 }]; },
+    async getCandles(requestedSymbol, timeframe, start, end) {
+      requests += 1;
+      assert.equal(requestedSymbol, symbol);
+      assert.equal(timeframe, "Min5");
+      assert.equal(start, currentOpen - intervalSeconds);
+      assert.equal(end, currentOpen - intervalSeconds);
+      return [newCandle];
+    }
+  };
+
+  const summary = await runLocalHarsiScan({
+    mexc, store, maxPrice: 30, nowMs, timeframe: "Min5"
+  });
+  const expected = calculateHarsiWithState([...history, newCandle]).rows.at(-1);
+
+  assert.equal(requests, 1);
+  assert.equal(summary.failedContracts, 0);
+  assert.equal(summary.results[0].candleOpenTime, newCandle.open_time);
+  assert.equal(summary.results[0].haClose, expected.ha_close);
+  assert.equal(savedStates.length, 1);
+  assert.equal(savedStates[0].state.processedCandles, 81);
+  assert.equal(savedFilters.length, 1);
+  assert.deepEqual(savedFilters[0].candles, [history.at(-1), newCandle]);
+});
+
 test("5-minute scanner preserves incremental HARSI state when no new closed candle exists", async () => {
   const { calculateHarsiWithState } = await import("../src/harsi.js");
   const symbol = "NO_NEW_CLOSED_CANDLE_USDT";
