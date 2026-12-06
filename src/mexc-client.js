@@ -182,6 +182,7 @@ export function createMexcRequestLimiter() {
     requestAttempts: 0,
     successfulRequests: 0,
     failedAttempts: 0,
+    pressureFailures: 0,
     rateLimitResponses: 0,
     responseTimeTotalMs: 0,
     responseTimeMaxMs: 0,
@@ -334,9 +335,13 @@ export function createMexcRequestLimiter() {
     metrics.successfulRequests += 1;
     recordWindowResult(false);
   };
-  waitForRequestSlot.recordFailure = () => {
+  waitForRequestSlot.recordFailure = ({ pressure = false } = {}) => {
+    // Keep route failures visible, but only confirmed exchange-pressure signals affect adaptive pacing.
     metrics.failedAttempts += 1;
-    recordWindowResult(true);
+    if (pressure) {
+      metrics.pressureFailures += 1;
+      recordWindowResult(true);
+    }
   };
   waitForRequestSlot.recordRateLimit = () => {
     metrics.rateLimitResponses += 1;
@@ -705,7 +710,7 @@ export class MexcClient {
             this.waitForRequestSlot.markDirectRouteUnhealthy?.(routeGroup);
           }
           if (!routeProbe) {
-            this.waitForRequestSlot.recordFailure?.();
+            this.waitForRequestSlot.recordFailure?.({ pressure: response.status === 429 || (response.status >= 500 && response.status <= 599) });
             failureRecorded = true;
             if (response.status === 429) this.waitForRequestSlot.recordRateLimit?.();
           }
@@ -760,7 +765,7 @@ export class MexcClient {
             const ipScopedLimit = /scope\s*:\s*IP/i.test(apiMessage);
             if (attempt < effectiveMaxAttempts - 1 && !(ipScopedLimit && attempt >= 1)) {
               if (!routeProbe) {
-                this.waitForRequestSlot.recordFailure?.();
+                this.waitForRequestSlot.recordFailure?.({ pressure: true });
                 failureRecorded = true;
               }
               attemptOutcome = "api_rate_limit_retry";
@@ -800,7 +805,9 @@ export class MexcClient {
           if (!responseTimeRecorded) {
             this.waitForRequestSlot.recordResponseTime?.(Date.now() - attemptStartedAt);
           }
-          if (!failureRecorded) this.waitForRequestSlot.recordFailure?.();
+          if (!failureRecorded) this.waitForRequestSlot.recordFailure?.({
+            pressure: Number(httpStatus) === 429 || (Number(httpStatus) >= 500 && Number(httpStatus) <= 599)
+          });
         }
         if (requestStage === "response_json" && /Invalid JSON response/.test(String(error?.message || ""))) {
           // A malformed response is a failed attempt, but not a MEXC rate-limit event.
