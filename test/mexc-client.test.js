@@ -638,6 +638,43 @@ test("MEXC limiter attributes cooldown delay separately from queue and endpoint 
   }
 });
 
+test("MEXC limiter attributes overlapping cooldown, global queue, and endpoint pacing in scheduler order", async () => {
+  const { createMexcRequestLimiter } = await import("../src/mexc-client.js");
+  const originalNow = Date.now;
+  const originalSetTimeout = globalThis.setTimeout;
+  const start = 1_900_000_000_000;
+  let now = start;
+  Date.now = () => now;
+  // Advance a shared fake clock to each timer's absolute due time. This keeps
+  // concurrent waits deterministic without adding their delays together.
+  globalThis.setTimeout = (callback, delay, ...args) => originalSetTimeout(() => {
+    now = Math.max(now, start + Math.max(0, Number(delay) || 0));
+    callback(...args);
+  }, 0);
+  try {
+    const limiter = createMexcRequestLimiter();
+    limiter.deferFor(300);
+    await Promise.all([
+      limiter(undefined, "/api/v1/contract/ticker"),
+      limiter(undefined, "/api/v1/contract/ticker")
+    ]);
+    const metrics = limiter.getMetrics();
+    assert.equal(metrics.cooldownWaitTotalMs, 600);
+    assert.equal(metrics.globalQueueWaitTotalMs, 110);
+    assert.equal(metrics.endpointPacingWaitTotalMs, 90);
+    assert.equal(
+      metrics.limiterWaitTotalMs,
+      metrics.cooldownWaitTotalMs
+        + metrics.globalQueueWaitTotalMs
+        + metrics.endpointPacingWaitTotalMs
+        + metrics.unattributedWaitTotalMs
+    );
+  } finally {
+    Date.now = originalNow;
+    globalThis.setTimeout = originalSetTimeout;
+  }
+});
+
 test("cancelled limiter waits record only elapsed cooldown time", async () => {
   const { createMexcRequestLimiter } = await import("../src/mexc-client.js");
   const limiter = createMexcRequestLimiter();
