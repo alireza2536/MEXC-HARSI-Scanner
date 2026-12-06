@@ -113,6 +113,16 @@ test("worker count never falls below 4 or rises above 30", () => {
     responseTimeTotalMs: 100
   }));
   assert.equal(low.getWorkerCount(), 6);
+  for (let attempt = 0; attempt < 5; attempt += 1) {
+    low.observe(metrics({
+      requestAttempts: attempt + 2,
+      successfulRequests: 0,
+      failedAttempts: attempt + 2,
+      rateLimitResponses: attempt + 2,
+      responseTimeTotalMs: (attempt + 2) * 100
+    }));
+  }
+  assert.equal(low.getWorkerCount(), 4);
 
   const high = createAdaptiveWorkerController({ initialWorkerCount: 30 });
   for (let window = 1; window <= 9; window += 1) {
