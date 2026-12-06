@@ -371,7 +371,6 @@ export function createLocalSqliteStore(sqliteConnection) {
       return serializeWrite(async () => {
         throwIfAborted(signal);
         if (!scanTransactionActive) throw new Error("No active scan transaction.");
-        const rollingRows = [];
         let operations = [];
         const tables = tablesFor(timeframe);
         const candleStatement = upsertStatement(tables.candles, CANDLE_COLUMNS);
@@ -391,24 +390,6 @@ export function createLocalSqliteStore(sqliteConnection) {
           operations.push(operation);
         }
 
-        // Delete existing 4h rows once per completed batch, before its inserts.
-        if (timeframe === "Min60") {
-          const symbolSet = new Set();
-          for (const item of items) {
-            const symbol = item.current?.symbol;
-            if (symbol) symbolSet.add(symbol);
-          }
-          const symbols = [...symbolSet];
-          if (symbols.length) {
-            queueOperation({
-              statement: `DELETE FROM mexc_futures_ohlcv_4h
-                WHERE symbol IN (${symbols.map(() => "?").join(", ")})`,
-              values: symbols
-            });
-            if (operations.length >= 500) await flushOperations();
-          }
-        }
-
         for (const item of items) {
           throwIfAborted(signal);
           for (const candle of item.historicalCandles || []) {
@@ -419,44 +400,56 @@ export function createLocalSqliteStore(sqliteConnection) {
           queueOperation({ statement: harsiStatement, values: valuesFor(item.currentHarsi, HARSI_COLUMNS) });
           if (operations.length >= 500) await flushOperations();
 
-          if (timeframe === "Min60") {
-            // The scanner supplies the newest eight fully closed 1h candles;
-            // current is already included, so never append it a second time.
-            let rollingCandles = Array.isArray(item.rollingCandles) ? item.rollingCandles : null;
-            if (!rollingCandles) {
-              // Compatibility fallback for callers that still provide the
-              // seven preceding candles separately.
-              let previousCandles = Array.isArray(item.previousCandles) ? item.previousCandles : null;
-              if (!previousCandles) {
-                const previousResult = await sqliteConnection.query(
-                  `SELECT ${CANDLE_COLUMNS.join(", ")}
-                   FROM mexc_futures_ohlcv_1h
-                   WHERE symbol = ? AND open_time < ?
-                   ORDER BY open_time DESC LIMIT 7`,
-                  [item.current.symbol, item.current.open_time]
-                );
-                previousCandles = (previousResult.values || []).reverse();
-              }
-              rollingCandles = [...previousCandles, item.current];
-            }
-            const aggregates = aggregateRollingFourHourCandles(rollingCandles);
-            rollingRows.push(...aggregates);
-            for (const row of aggregates) {
-              queueOperation({
-                statement: `INSERT INTO mexc_futures_ohlcv_4h
-                  (symbol, open_time, close_time, open_price, high_price, low_price,
-                   close_price, volume, amount)
-                  VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-                values: [row.symbol, row.open_time, row.close_time, row.open_price,
-                  row.high_price, row.low_price, row.close_price, row.volume, row.amount]
-              });
-              if (operations.length >= 500) await flushOperations();
-            }
-          }
         }
 
         await flushOperations();
-        return rollingRows;
+        return items.length;
+      }, signal);
+    },
+    // Replace all affected rolling 4h rows in one deferred batch after the
+    // complete Min60 worker phase, within the caller-owned scan transaction.
+    async persistRollingFourHourBatch(rows, symbolsToReplace, signal) {
+      throwIfAborted(signal);
+      if (!Array.isArray(rows) || !Array.isArray(symbolsToReplace)) {
+        throw new TypeError("Rolling 4-hour rows and replacement symbols must be arrays.");
+      }
+      await initialize();
+      return serializeWrite(async () => {
+        throwIfAborted(signal);
+        if (!scanTransactionActive) throw new Error("Rolling 4-hour persistence requires an active scan transaction.");
+        const operations = [];
+        const uniqueSymbols = [...new Set(symbolsToReplace.filter((symbol) =>
+          typeof symbol === "string" && symbol.length > 0
+        ))];
+        for (let offset = 0; offset < uniqueSymbols.length; offset += 400) {
+          throwIfAborted(signal);
+          const symbols = uniqueSymbols.slice(offset, offset + 400);
+          operations.push({
+            statement: `DELETE FROM mexc_futures_ohlcv_4h
+              WHERE symbol IN (${symbols.map(() => "?").join(", ")})`,
+            values: symbols
+          });
+        }
+        const insertStatement = `INSERT INTO mexc_futures_ohlcv_4h
+          (symbol, open_time, close_time, open_price, high_price, low_price,
+           close_price, volume, amount)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`;
+        for (const row of rows) {
+          throwIfAborted(signal);
+          if (!row || typeof row.symbol !== "string" || !row.symbol
+              || !Number.isFinite(Date.parse(row.open_time))
+              || !Number.isFinite(Date.parse(row.close_time))
+              || !CANDLE_COLUMNS.every((column) => column in row)) {
+            throw new TypeError("Invalid rolling 4-hour candle row.");
+          }
+          operations.push({
+            statement: insertStatement,
+            values: [row.symbol, row.open_time, row.close_time, row.open_price,
+              row.high_price, row.low_price, row.close_price, row.volume, row.amount]
+          });
+        }
+        await executeScanOperations(operations, signal);
+        return rows.length;
       }, signal);
     },
     // Persist all daily VWAP values together after the complete Min15 symbol
