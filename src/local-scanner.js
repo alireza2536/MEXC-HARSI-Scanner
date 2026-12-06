@@ -123,12 +123,12 @@ function historyLimitFor(timeframe) {
   return limit;
 }
 // RSI(210) needs 210 price changes, so 211 consecutive closed candles.
-const MIN_HARSI_HISTORY_CANDLES = HARSI_LENGTH + 1;
+const MIN_PRICE_FILTER_CANDLES = 2;
 const PERSISTENCE_BATCH_SIZE = 50;
 
 class IncompleteCandleHistoryError extends Error {
   constructor(expected, received) {
-    super(`History is incomplete or non-consecutive: expected at least ${expected} consecutive closed candles for HARSI, received ${received} valid candles`);
+    super(`The latest two consecutive closed candles required by the price filter are unavailable: expected at least ${expected}, received ${received}`);
     this.name = "IncompleteCandleHistoryError";
     this.code = "INCOMPLETE_CANDLE_HISTORY";
   }
@@ -495,13 +495,14 @@ export async function getLocalHistoricalCandles(store, mexc, symbol, currentOpen
         (timingMetrics.historySymbolsWithRemainingMissingCandles || 0) + 1;
     }
   }
-  // Use the configured timeframe history for the initial HARSI calculation.
-  // RSI(210) requires 211 consecutive closed candles (210 price changes).
+  // The configured history count is a maximum, not a minimum. A newly
+  // listed symbol may have fewer candles; HARSI can calculate from those.
+  // Only the two-candle price-cross filter requires two closed candles.
   const consecutiveHistory = getConsecutiveCandleTail(merged, expectedLastOpen, intervalMs);
-  if (consecutiveHistory.length < MIN_HARSI_HISTORY_CANDLES) {
+  if (consecutiveHistory.length < MIN_PRICE_FILTER_CANDLES) {
     addScanCount(timingMetrics, "historyIncompleteSymbols");
     throw new IncompleteCandleHistoryError(
-      MIN_HARSI_HISTORY_CANDLES,
+      MIN_PRICE_FILTER_CANDLES,
       consecutiveHistory.length
     );
   }
@@ -570,7 +571,7 @@ export async function runLocalHarsiScan({ mexc, store, maxPrice, nowMs, eligible
     timeframe,
     eligibleContracts: contracts.length,
     historicalCandles: historyCandles,
-    minimumHarsiHistoryCandles: MIN_HARSI_HISTORY_CANDLES,
+    minimumPriceFilterCandles: MIN_PRICE_FILTER_CANDLES,
     currentCandleOpen: currentOpen
   });
 
