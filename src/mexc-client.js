@@ -167,7 +167,7 @@ function classifyMexcRequestFailure(error, { stage, httpStatus, timeoutSignal, s
     error instanceof TypeError
     || /failed to fetch|network request failed|load failed|ECONN|ENOTFOUND|socket|network error/i.test(String(error?.message || ""))
   )) return "transport";
-  if (Number.isInteger(Number(httpStatus))) return "http_error";
+  if (httpStatus !== null && httpStatus !== undefined && Number.isInteger(Number(httpStatus))) return "http_error";
   return "validation_or_other";
 }
 
