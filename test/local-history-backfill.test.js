@@ -286,6 +286,39 @@ test("Android history retries an invalid JSON response but does not redownload c
   assert.equal(result.newCandles.length, 1);
 });
 
+
+test("Android history retries transient HTTP 503 responses", async () => {
+  const symbol = "HTTP_503_RETRY_USDT";
+  const intervalSeconds = 300;
+  const startSeconds = 1_800_000_000;
+  const currentOpen = startSeconds + 2323 * intervalSeconds;
+  const complete = makeCandles(symbol, startSeconds, 2323, intervalSeconds);
+  const store = createStore(complete.filter((_, index) => index !== 200));
+  let requests = 0;
+  const mexc = {
+    async getCandles(requestSymbol, timeframe, start, end) {
+      requests += 1;
+      if (requests === 1) {
+        const error = new Error("MEXC HTTP 503 for kline");
+        error.httpStatus = 503;
+        throw error;
+      }
+      return complete.filter((row) => {
+        const open = Date.parse(row.open_time) / 1000;
+        return open >= start && open <= end;
+      });
+    }
+  };
+
+  const result = await getLocalHistoricalCandles(
+    store, mexc, symbol, currentOpen, undefined, "Min5", intervalSeconds
+  );
+
+  assert.equal(requests, 2);
+  assert.equal(result.candles.length, 2323);
+  assert.equal(result.newCandles.length, 1);
+});
+
 test("Android history does not retry permanent HTTP client errors", async () => {
   const symbol = "HTTP_400_NO_RETRY_USDT";
   const intervalSeconds = 300;
