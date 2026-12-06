@@ -392,6 +392,17 @@
             " در " + numberOrDash(requests.limiterWaitCount) + " نوبت");
         }
         if (requests.limiterWaitMaxMs != null) requestParts.push("بیشترین انتظار " + msValue(requests.limiterWaitMaxMs));
+        const waitBreakdown = [
+          ["صف سراسری", requests.globalQueueWaitTotalMs],
+          ["فاصله endpoint", requests.endpointPacingWaitTotalMs],
+          ["مکث فشار سرور", requests.cooldownWaitTotalMs],
+          ["انتظار تفکیک‌نشده", requests.unattributedWaitTotalMs]
+        ].filter(([, value]) => value != null);
+        if (waitBreakdown.length) {
+          requestParts.push("تفکیک انتظار: " + waitBreakdown
+            .map(([label, value]) => label + " " + msValue(value))
+            .join(" | "));
+        }
         if (requests.currentGlobalSpacingMs != null) requestParts.push("فاصله درخواست " + msValue(requests.currentGlobalSpacingMs));
         if (requestParts.length) lines.push("وضعیت درخواست‌ها: " + requestParts.join(" | "));
       }
