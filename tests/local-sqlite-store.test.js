@@ -999,7 +999,7 @@ test("compact incremental HARSI state stores calculation state and only two filt
   assert.equal(filterWrites.length, 3);
   assert.match(filterWrites[0].statement, /DELETE FROM mexc_price_filter_candles/);
   assert.deepEqual(
-    filterWrites.slice(1).map((operation) => JSON.parse(operation.values[3])),
+    filterWrites.slice(1).map((operation) => JSON.parse(operation.values[4])),
     candles
   );
 
