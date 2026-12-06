@@ -97,6 +97,29 @@ const SCHEMA = [
   )`,
   `CREATE INDEX IF NOT EXISTS idx_local_daily_vwap_date
     ON mexc_daily_vwap(utc_date DESC, symbol)`,
+  `CREATE TABLE IF NOT EXISTS mexc_incremental_harsi_state (
+    symbol TEXT NOT NULL,
+    timeframe TEXT NOT NULL CHECK(timeframe IN ('Min5','Min15','Min60','Min120','Min240')),
+    state_json TEXT NOT NULL,
+    processed_candles INTEGER NOT NULL DEFAULT 0,
+    calculation_version TEXT NOT NULL,
+    last_candle_open_time TEXT,
+    filter_candles_json TEXT NOT NULL DEFAULT '[]',
+    pending_1h_candle_json TEXT,
+    updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (symbol, timeframe)
+  )`,
+  `CREATE INDEX IF NOT EXISTS idx_incremental_harsi_timeframe
+    ON mexc_incremental_harsi_state(timeframe, last_candle_open_time)`,
+  `CREATE TABLE IF NOT EXISTS mexc_daily_vwap_state (
+    symbol TEXT NOT NULL,
+    utc_date TEXT NOT NULL,
+    vwap_daily REAL,
+    daily_candle_count INTEGER NOT NULL DEFAULT 0,
+    last_closed_candle_open_time TEXT,
+    updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (symbol, utc_date)
+  )`,
   `CREATE TABLE IF NOT EXISTS mexc_test_ohlcv_5m (
     symbol TEXT NOT NULL, open_time TEXT NOT NULL, close_time TEXT NOT NULL,
     open_price REAL NOT NULL, high_price REAL NOT NULL, low_price REAL NOT NULL,
@@ -813,6 +836,176 @@ export function createLocalSqliteStore(sqliteConnection) {
         queryValues
       );
       return result.values || [];
+    },
+
+    async getIncrementalHarsiState(symbol, timeframe) {
+      await initialize();
+      if (typeof symbol !== "string" || !symbol.trim()
+          || !["Min5", "Min15", "Min60", "Min120", "Min240"].includes(timeframe)) {
+        throw new TypeError("A valid symbol and incremental HARSI timeframe are required.");
+      }
+      const result = await sqliteConnection.query(
+        `SELECT symbol, timeframe, state_json, processed_candles, calculation_version,
+                last_candle_open_time, filter_candles_json, pending_1h_candle_json
+         FROM mexc_incremental_harsi_state
+         WHERE symbol = ? AND timeframe = ? LIMIT 1`,
+        [symbol, timeframe]
+      );
+      const row = result.values?.[0];
+      if (!row) return null;
+      return {
+        symbol: row.symbol,
+        timeframe: row.timeframe,
+        state: JSON.parse(row.state_json),
+        processedCandles: Number(row.processed_candles) || 0,
+        calculationVersion: row.calculation_version,
+        lastCandleOpenTime: row.last_candle_open_time || null,
+        filterCandles: JSON.parse(row.filter_candles_json || "[]"),
+        pendingHourlyCandle: row.pending_1h_candle_json
+          ? JSON.parse(row.pending_1h_candle_json)
+          : null
+      };
+    },
+    async getIncrementalHarsiStatesBatch(symbols, timeframe) {
+      await initialize();
+      const uniqueSymbols = [...new Set((symbols || []).filter((value) =>
+        typeof value === "string" && value.trim()
+      ))];
+      if (!uniqueSymbols.length) return Object.create(null);
+      if (!["Min5", "Min15", "Min60", "Min120", "Min240"].includes(timeframe)) {
+        throw new TypeError("Unsupported incremental HARSI timeframe.");
+      }
+      const placeholders = uniqueSymbols.map(() => "?").join(", ");
+      const result = await sqliteConnection.query(
+        `SELECT symbol, timeframe, state_json, processed_candles, calculation_version,
+                last_candle_open_time, filter_candles_json, pending_1h_candle_json
+         FROM mexc_incremental_harsi_state
+         WHERE timeframe = ? AND symbol IN (${placeholders})`,
+        [timeframe, ...uniqueSymbols]
+      );
+      const states = Object.create(null);
+      for (const row of result.values || []) {
+        states[row.symbol] = {
+          symbol: row.symbol,
+          timeframe: row.timeframe,
+          state: JSON.parse(row.state_json),
+          processedCandles: Number(row.processed_candles) || 0,
+          calculationVersion: row.calculation_version,
+          lastCandleOpenTime: row.last_candle_open_time || null,
+          filterCandles: JSON.parse(row.filter_candles_json || "[]"),
+          pendingHourlyCandle: row.pending_1h_candle_json
+            ? JSON.parse(row.pending_1h_candle_json)
+            : null
+        };
+      }
+      return states;
+    },
+    async persistIncrementalHarsiStates(items, signal) {
+      throwIfAborted(signal);
+      if (!Array.isArray(items)) throw new TypeError("Incremental HARSI states must be an array.");
+      if (!items.length) return 0;
+      await initialize();
+      return serializeWrite(async () => {
+        throwIfAborted(signal);
+        if (!scanTransactionActive) throw new Error("Incremental HARSI state writes require an active scan transaction.");
+        const statement = `INSERT INTO mexc_incremental_harsi_state
+          (symbol, timeframe, state_json, processed_candles, calculation_version,
+           last_candle_open_time, filter_candles_json, pending_1h_candle_json)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+          ON CONFLICT(symbol, timeframe) DO UPDATE SET
+            state_json = excluded.state_json,
+            processed_candles = excluded.processed_candles,
+            calculation_version = excluded.calculation_version,
+            last_candle_open_time = excluded.last_candle_open_time,
+            filter_candles_json = excluded.filter_candles_json,
+            pending_1h_candle_json = excluded.pending_1h_candle_json,
+            updated_at = CURRENT_TIMESTAMP`;
+        const operations = items.map((item) => {
+          const state = item?.state;
+          const timeframe = item?.timeframe;
+          if (!item || typeof item.symbol !== "string" || !item.symbol.trim()
+              || !["Min5", "Min15", "Min60", "Min120", "Min240"].includes(timeframe)
+              || !state || !Number.isSafeInteger(state.processedCandles) || state.processedCandles < 0
+              || typeof state.calculationVersion !== "string" || !state.calculationVersion
+              || !state.harsiState || typeof state.harsiState !== "object"
+              || (item.lastCandleOpenTime !== null && item.lastCandleOpenTime !== undefined
+                && !Number.isFinite(Date.parse(item.lastCandleOpenTime)))
+              || !Array.isArray(item.filterCandles) || item.filterCandles.length > 2
+              || (item.pendingHourlyCandle && timeframe !== "Min120")) {
+            throw new TypeError("Invalid incremental HARSI state row.");
+          }
+          return {
+            statement,
+            values: [
+              item.symbol,
+              timeframe,
+              JSON.stringify(state),
+              state.processedCandles,
+              state.calculationVersion,
+              item.lastCandleOpenTime || null,
+              JSON.stringify(item.filterCandles),
+              item.pendingHourlyCandle ? JSON.stringify(item.pendingHourlyCandle) : null
+            ]
+          };
+        });
+        await executeScanOperations(operations, signal);
+        return operations.length;
+      }, signal);
+    },
+    async getDailyVwapState(symbol, utcDate) {
+      await initialize();
+      if (typeof symbol !== "string" || !symbol.trim()
+          || typeof utcDate !== "string" || !/^\\d{4}-\\d{2}-\\d{2}$/.test(utcDate)) {
+        throw new TypeError("A symbol and UTC date are required to read daily VWAP state.");
+      }
+      const result = await sqliteConnection.query(
+        `SELECT symbol, utc_date, vwap_daily, daily_candle_count,
+                last_closed_candle_open_time, updated_at
+         FROM mexc_daily_vwap_state
+         WHERE symbol = ? AND utc_date = ? LIMIT 1`,
+        [symbol, utcDate]
+      );
+      return result.values?.[0] || null;
+    },
+    async persistDailyVwapStateBatch(rows, signal) {
+      throwIfAborted(signal);
+      if (!Array.isArray(rows)) throw new TypeError("Daily VWAP state rows must be an array.");
+      if (!rows.length) return 0;
+      await initialize();
+      return serializeWrite(async () => {
+        throwIfAborted(signal);
+        if (!scanTransactionActive) throw new Error("Daily VWAP state writes require an active scan transaction.");
+        const statement = `INSERT INTO mexc_daily_vwap_state
+          (symbol, utc_date, vwap_daily, daily_candle_count, last_closed_candle_open_time)
+          VALUES (?, ?, ?, ?, ?)
+          ON CONFLICT(symbol, utc_date) DO UPDATE SET
+            vwap_daily = excluded.vwap_daily,
+            daily_candle_count = excluded.daily_candle_count,
+            last_closed_candle_open_time = excluded.last_closed_candle_open_time,
+            updated_at = CURRENT_TIMESTAMP`;
+        const operations = rows.map((row) => {
+          if (!row || typeof row.symbol !== "string" || !row.symbol.trim()
+              || typeof row.utc_date !== "string" || !/^\\d{4}-\\d{2}-\\d{2}$/.test(row.utc_date)
+              || !Number.isInteger(row.daily_candle_count) || row.daily_candle_count < 0
+              || (row.vwap_daily !== null && !Number.isFinite(Number(row.vwap_daily)))
+              || (row.last_closed_candle_open_time !== null
+                && row.last_closed_candle_open_time !== undefined
+                && !Number.isFinite(Date.parse(row.last_closed_candle_open_time)))) {
+            throw new TypeError("Invalid daily VWAP state row.");
+          }
+          return {
+            statement,
+            values: [
+              row.symbol, row.utc_date,
+              row.vwap_daily === null ? null : Number(row.vwap_daily),
+              row.daily_candle_count,
+              row.last_closed_candle_open_time || null
+            ]
+          };
+        });
+        await executeScanOperations(operations, signal);
+        return operations.length;
+      }, signal);
     },
     async replaceTenSymbolTestCandles(rows) {
       await initialize();
