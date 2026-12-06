@@ -1,5 +1,6 @@
 const DATABASE_NAME = "harsi_local";
 const DATABASE_VERSION = 1;
+const HISTORY_CANDLES_BY_TIMEFRAME = Object.freeze({ Min5: 2000, Min15: 2000, Min60: 1000, Min240: 1000 });
 const RESULT_RETENTION_DAYS = 7;
 
 const SCHEMA = [
@@ -207,11 +208,11 @@ export function createLocalSqliteStore(sqliteConnection) {
     // OHLCV tables retain only the latest candle per symbol. Full HARSI
     // initialization history exists in RAM only; the two filter candles live
     // in mexc_price_filter_candles.
-    return `DELETE FROM ${table} AS old
-      WHERE old.open_time < (
+    return `DELETE FROM ${table}
+      WHERE open_time < (
         SELECT MAX(latest.open_time)
         FROM ${table} AS latest
-        WHERE latest.symbol = old.symbol
+        WHERE latest.symbol = ${table}.symbol
       )`;
   }
 
@@ -243,7 +244,7 @@ export function createLocalSqliteStore(sqliteConnection) {
         }
       });
     },
-    async getHistoricalCandles(symbol, beforeOpenTime, limit = HISTORY_CANDLES, timeframe = "Min15") {
+    async getHistoricalCandles(symbol, beforeOpenTime, limit = 2000, timeframe = "Min15") {
       const histories = await this.getHistoricalCandlesBatch(
         [symbol], beforeOpenTime, limit, timeframe
       );
@@ -254,7 +255,9 @@ export function createLocalSqliteStore(sqliteConnection) {
       const uniqueSymbols = [...new Set((symbols || []).filter((symbol) => typeof symbol === "string" && symbol))];
       if (uniqueSymbols.length === 0) return Object.create(null);
       const tables = tablesFor(timeframe);
-      const safeLimit = Math.max(1, Math.min(HISTORY_CANDLES, Math.floor(Number(limit) || HISTORY_CANDLES)));
+      const timeframeLimit = HISTORY_CANDLES_BY_TIMEFRAME[timeframe];
+      if (!timeframeLimit) throw new Error(`Unsupported history timeframe: ${timeframe}`);
+      const safeLimit = Math.max(1, Math.min(timeframeLimit, Math.floor(Number(limit) || timeframeLimit)));
       let result;
       let compactHistories = null;
       if (timeframe === "Min5") {
@@ -865,6 +868,7 @@ export function createLocalSqliteStore(sqliteConnection) {
 }
 
 export const LOCAL_STORE_LIMITS = Object.freeze({
-  historyCandles: HISTORY_CANDLES,
+  historyCandles: 2000,
+  historyCandlesByTimeframe: HISTORY_CANDLES_BY_TIMEFRAME,
   resultRetentionDays: RESULT_RETENTION_DAYS
 });
