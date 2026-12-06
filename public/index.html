@@ -167,13 +167,6 @@
   <section class="panel">
     <div class="vwap-filter" aria-label="فیلتر عبور قیمت">
       <p class="vwap-filter-title">فیلتر عبور قیمت</p>
-      <div class="vwap-filter-row" data-vwap-timeframe="Min5">
-        <span class="vwap-filter-timeframe">5m</span>
-        <div class="vwap-filter-options">
-          <button type="button" data-vwap-condition="crossUp" aria-pressed="false">Cross Up</button>
-          <button type="button" data-vwap-condition="crossDown" aria-pressed="false">Cross Down</button>
-        </div>
-      </div>
       <div class="vwap-filter-row" data-vwap-timeframe="Min15">
         <span class="vwap-filter-timeframe">15m</span>
         <div class="vwap-filter-options">
@@ -589,9 +582,9 @@ let scanStartRefreshTimes=null;
 let serverTimeAnchorMs=null;
 let serverTimeAnchorObservedAtMs=null;
 const filterTimeframes=new Set();
-const vwapConditions={Min5:null,Min15:null,Min60:null,Min240:null};
+const vwapConditions={Min15:null,Min60:null,Min240:null};
 function vwapConditionMatches(item){
-  return ["Min5","Min15","Min60","Min240"].every(timeframe=>{
+  return ["Min15","Min60","Min240"].every(timeframe=>{
     const condition=vwapConditions[timeframe];
     if(!condition) return true;
     const price=item["price"+timeframe],previousPrice=item["previousPrice"+timeframe],vwap=item["vwap"+timeframe];
