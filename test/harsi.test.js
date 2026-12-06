@@ -248,6 +248,33 @@ test("persistable HARSI state: 4800-candle history plus updates exactly matches 
   assert.deepEqual([...initial.rows, ...updated.rows], fullRows);
 });
 
+test("persisted HARSI state drops six warm-up-only RSI totals after candle 211", () => {
+  const candles = makeCandles(260, "COMPACT_STATE_USDT");
+  const warmup = calculateHarsiWithState(candles.slice(0, 210));
+  for (const key of ["closeState", "highState", "lowState"]) {
+    assert.ok("initialGainTotal" in warmup.state.harsiState[key]);
+    assert.ok("initialLossTotal" in warmup.state.harsiState[key]);
+  }
+
+  const initialized = calculateHarsiWithState(candles.slice(210, 211), warmup.state);
+  const state = initialized.state.harsiState;
+  for (const key of ["closeState", "highState", "lowState"]) {
+    assert.ok(!("initialGainTotal" in state[key]));
+    assert.ok(!("initialLossTotal" in state[key]));
+  }
+  assert.equal(
+    Object.values(state).reduce((sum, value) =>
+      sum + (value && typeof value === "object" ? Object.keys(value).length : 1), 0),
+    12
+  );
+
+  const continued = calculateHarsiWithState(candles.slice(211), initialized.state);
+  assert.deepEqual(
+    [...warmup.rows, ...initialized.rows, ...continued.rows],
+    calculateHarsi(candles)
+  );
+});
+
 test("persistable HARSI state continues RSI warm-up for a newly listed symbol with short history", () => {
   const candles = makeCandles(260, "NEW_LISTING_USDT");
   const initial = calculateHarsiWithState(candles.slice(0, 120));
