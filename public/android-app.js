@@ -1070,7 +1070,7 @@ async function startAndroidLocalAppOnce({ onStatus, getMin5TestSymbols } = {}) {
         elapsedMs: Date.now() - startupStartedAt
       });
       await runScan(selected, options);
-      if (!readMin5TestBaselineMetadata() && !options.symbolSubset) {
+      if (!options.symbolSubset) {
         await loadSavedRows();
         publish();
         await ensureMin5TestBaseline().catch((error) => {
