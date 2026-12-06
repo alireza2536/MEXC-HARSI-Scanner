@@ -284,11 +284,25 @@ export function calculateHarsiWithState(candles, previousState = null) {
     processedCandles,
     true
   );
+  const totalProcessedCandles = processedCandles + candles.length;
+  const harsiState = result.state;
+
+  // Once candle index HARSI_LENGTH has been processed, Wilder's initial
+  // gain/loss totals are never read again. Omit those six warm-up-only
+  // fields from the persisted state; retain them for short/new listings
+  // until the first RSI value has actually been initialized.
+  if (totalProcessedCandles >= HARSI_LENGTH + 1) {
+    for (const key of ["closeState", "highState", "lowState"]) {
+      delete harsiState[key].initialGainTotal;
+      delete harsiState[key].initialLossTotal;
+    }
+  }
+
   return {
     rows: result.rows,
     state: {
-      harsiState: result.state,
-      processedCandles: processedCandles + candles.length,
+      harsiState,
+      processedCandles: totalProcessedCandles,
       calculationVersion: HARSI_CALCULATION_VERSION
     }
   };
