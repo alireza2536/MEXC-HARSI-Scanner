@@ -194,6 +194,29 @@ test("Android history reports a backfill attempt even when MEXC returns no missi
   assert.equal(store.writes.length, 0);
 });
 
+test("newly listed symbol accepts fewer than the maximum history candles", async () => {
+  const symbol = "NEW_LISTING_USDT";
+  const intervalSeconds = 300;
+  const startSeconds = 1_800_000_000;
+  const currentOpen = startSeconds + HISTORY_COUNTS.Min5 * intervalSeconds;
+  const available = makeCandles(symbol, currentOpen / intervalSeconds - 80, 80, intervalSeconds);
+  const store = createStore(available);
+  const mexc = {
+    async getCandles() {
+      return [];
+    }
+  };
+
+  const result = await getLocalHistoricalCandles(
+    store, mexc, symbol, currentOpen, undefined, "Min5", intervalSeconds
+  );
+
+  assert.equal(result.candles.length, 80);
+  assert.equal(result.candles.at(-1).open_time, available.at(-1).open_time);
+  assert.equal(result.cacheHit, false);
+  assert.equal(result.newCandles.length, 0);
+});
+
 test("Android history fails rather than accepting an incomplete backfill", async () => {
   const intervalSeconds = 300;
   const startSeconds = 1_800_000_000;
