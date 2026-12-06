@@ -457,7 +457,7 @@ test("5-minute scanner reads shared daily VWAP without requesting or calculating
   assert.equal(persisted.current.open_time, lastClosed.open_time);
   assert.equal(persisted.previous.open_time, previousClosed.open_time);
   assert.equal(persisted.currentHarsi.open_time, lastClosed.open_time);
-  assert.equal(persisted.currentVwap, null);
+  assert.equal(Object.hasOwn(persisted, "currentVwap"), false);
   assert.equal(Object.hasOwn(summary.results[0], "vwapDaily"), false);
   assert.equal(summary.results[0].candleClose, lastClosed.close_price);
   assert.equal(summary.results[0].previousCandleClose, previousClosed.close_price);
