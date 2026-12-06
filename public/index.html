@@ -1404,7 +1404,16 @@ saveTenHistoryButton.addEventListener("click",async()=>{
     if(!isNativeApp()) throw new Error("این قابلیت فقط در نسخه نصب‌شده اندروید فعال است.");
     const bridge=await window.localHarsiReady;
     const result=await bridge.downloadTenSymbolHistory();
-    tenHistoryRows.innerHTML=result.rows.map(row=>"<tr><td>"+escapeHtml(row.symbol)+"</td><td>"+Number(row.candleCount).toLocaleString("en-US")+"</td></tr>").join("");
+    tenHistoryRows.replaceChildren();
+    for(const row of result.rows){
+      const tr=document.createElement("tr");
+      const symbolCell=document.createElement("td");
+      const countCell=document.createElement("td");
+      symbolCell.textContent=row.symbol;
+      countCell.textContent=Number(row.candleCount).toLocaleString("en-US");
+      tr.append(symbolCell,countCell);
+      tenHistoryRows.append(tr);
+    }
     tenHistoryStatus.textContent="ذخیره شد: ۲۴٬۰۰۰ کندل واقعی در جدول SQLite و فایل "+result.location;
   }catch(error){
     tenHistoryStatus.textContent="خطا: "+toEnglishDigits(error?.message||String(error));
