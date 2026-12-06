@@ -909,3 +909,36 @@ test("MEXC candle request budget is shared across repeated backfill calls", asyn
     config.requestSpacingMs = originalSpacing;
   }
 });
+
+
+test("HTTP 200 candle payload validation failures are diagnosed separately from HTTP errors", async () => {
+  const originalFetch = globalThis.fetch;
+  let attempts = 0;
+  globalThis.fetch = async () => {
+    attempts += 1;
+    return new Response(JSON.stringify({ success: true, data: {
+      time: [1_800_000_000],
+      open: [100], high: [], low: [99],
+      close: [100.5], vol: [10], amount: [1000]
+    }}), { status: 200, headers: { "content-type": "application/json" } });
+  };
+  try {
+    const limiter = createMexcRequestLimiter();
+    const client = createDirectReadyClient({ requestLimiter: limiter });
+    await assert.rejects(
+      client.getCandles("TEST_USDT", "Min15", 1_800_000_000, 1_800_000_900),
+      /Malformed high candle array for TEST_USDT/
+    );
+    assert.equal(attempts, 3, "invalid payloads remain bounded to three HTTP attempts");
+    const metrics = limiter.getMetrics();
+    assert.equal(metrics.failureCategories.response_validation, 3);
+    assert.equal(metrics.failureCategories.http_error || 0, 0);
+    assert.ok(metrics.failureSamples.every((sample) =>
+      sample.stage === "response_validation"
+      && sample.httpStatus === 200
+      && /Malformed high candle array/.test(sample.message)
+    ));
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
