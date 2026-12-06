@@ -5,7 +5,8 @@ import { getLiveCandleWindow } from "../src/live-candle-window.js";
 const TIMEFRAMES = [
   ["Min5", 300],
   ["Min15", 900],
-  ["Min60", 3600]
+  ["Min60", 3600],
+  ["Min240", 14400]
 ];
 
 test("live candle window aligns all supported timeframes to server time", () => {
