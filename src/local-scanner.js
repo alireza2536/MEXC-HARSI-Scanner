@@ -753,13 +753,18 @@ export async function runLocalHarsiScan({ mexc, store, maxPrice, nowMs, eligible
         const savedState = incrementalStates[contract.symbol] || null;
         let candlesToProcess = history.candles;
         if (savedState?.lastCandleOpenTime) {
-          const savedIndex = history.candles.findIndex(
-            (candle) => candle.open_time === savedState.lastCandleOpenTime
+          const savedOpenMs = Date.parse(savedState.lastCandleOpenTime);
+          const newerCandles = history.candles.filter(
+            (candle) => Date.parse(candle.open_time) > savedOpenMs
           );
-          // Continue only if the saved checkpoint remains in the consecutive
-          // history window. Otherwise rebuild from the available history.
-          if (savedIndex >= 0 && savedIndex < history.candles.length - 1) {
-            candlesToProcess = history.candles.slice(savedIndex + 1);
+          if (newerCandles.length > 0) {
+            const expectedNextOpenMs = savedOpenMs + candleSeconds * 1000;
+            if (Date.parse(newerCandles[0].open_time) !== expectedNextOpenMs) {
+              throw new Error("HARSI continuation has a candle gap after its saved checkpoint.");
+            }
+            // The compact state is sufficient even when its checkpoint has
+            // moved outside the rolling OHLCV window; process only newer bars.
+            candlesToProcess = newerCandles;
           }
         }
 
