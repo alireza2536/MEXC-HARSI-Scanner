@@ -1,4 +1,5 @@
 import { Capacitor } from "@capacitor/core";
+import { App } from "@capacitor/app";
 import { registerPlugin } from "@capacitor/core";
 import { CapacitorSQLite, SQLiteConnection } from "@capacitor-community/sqlite";
 import { config } from "../src/config.js";
@@ -9,6 +10,22 @@ import { createLocalSqliteStore } from "../src/local-sqlite-store.js";
 
 const DATABASE_NAME = "harsi_local";
 const BackgroundScan = registerPlugin("BackgroundScan");
+
+async function renderAndroidAppVersion() {
+  const element = document.getElementById("appVersion");
+  if (!element || !Capacitor.isNativePlatform()) return;
+  try {
+    const info = await App.getInfo();
+    const version = String(info.version || "نامشخص");
+    const build = String(info.build || "نامشخص");
+    element.textContent = `نسخه برنامه: ${version} | ساخت: ${build}`;
+  } catch (error) {
+    console.warn("[App version] Could not read native app version", error);
+    element.textContent = "نسخه برنامه: نامشخص";
+  }
+}
+
+void renderAndroidAppVersion();
 // Preserve IP-rate-limit cooldowns across refreshes and all timeframe scans
 // for the lifetime of this WebView.
 const sharedMexcRequestLimiter = createMexcRequestLimiter();
