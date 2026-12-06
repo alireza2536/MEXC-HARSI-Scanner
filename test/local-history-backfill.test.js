@@ -215,6 +215,104 @@ test("Android history fails rather than accepting an incomplete backfill", async
 });
 
 
+
+test("Android history retries a transient timeout for only the missing range", async () => {
+  const symbol = "TIMEOUT_RETRY_USDT";
+  const intervalSeconds = 3600;
+  const startSeconds = 1_800_000_000;
+  const currentOpen = startSeconds + 2323 * intervalSeconds;
+  const complete = makeCandles(symbol, startSeconds, 2323, intervalSeconds);
+  const missingIndex = 100;
+  const store = createStore(complete.filter((_, index) => index !== missingIndex));
+  const requests = [];
+  const timingMetrics = {};
+  const mexc = {
+    async getCandles(requestSymbol, timeframe, start, end) {
+      requests.push({ requestSymbol, timeframe, start, end });
+      if (requests.length === 1) {
+        const error = new Error("signal timed out");
+        error.name = "TimeoutError";
+        throw error;
+      }
+      return complete.filter((row) => {
+        const open = Date.parse(row.open_time) / 1000;
+        return open >= start && open <= end;
+      });
+    }
+  };
+
+  const result = await getLocalHistoricalCandles(
+    store, mexc, symbol, currentOpen, undefined, "Min60", intervalSeconds, null, timingMetrics
+  );
+
+  assert.equal(requests.length, 2, "one transient failure must be retried once");
+  assert.equal(result.candles.length, 2323);
+  assert.equal(result.newCandles.length, 1);
+  assert.equal(timingMetrics.historyMexcRequestFailures, 1);
+  assert.equal(timingMetrics.historyMexcRequestRetryAttempts, 1);
+  assert.equal(store.state.length, 2322, "history remains staged and SQLite is not changed");
+});
+
+test("Android history retries an invalid JSON response but does not redownload completed ranges", async () => {
+  const symbol = "INVALID_JSON_RETRY_USDT";
+  const intervalSeconds = 900;
+  const startSeconds = 1_800_000_000;
+  const currentOpen = startSeconds + 2323 * intervalSeconds;
+  const complete = makeCandles(symbol, startSeconds, 2323, intervalSeconds);
+  const missingIndex = 120;
+  const store = createStore(complete.filter((_, index) => index !== missingIndex));
+  const requests = [];
+  const mexc = {
+    async getCandles(requestSymbol, timeframe, start, end) {
+      requests.push({ requestSymbol, timeframe, start, end });
+      if (requests.length === 1) {
+        const error = new Error("Invalid JSON response from MEXC");
+        error.retryableMexcResponse = true;
+        throw error;
+      }
+      return complete.filter((row) => {
+        const open = Date.parse(row.open_time) / 1000;
+        return open >= start && open <= end;
+      });
+    }
+  };
+
+  const result = await getLocalHistoricalCandles(
+    store, mexc, symbol, currentOpen, undefined, "Min15", intervalSeconds
+  );
+
+  assert.equal(requests.length, 2);
+  assert.equal(result.candles.length, 2323);
+  assert.equal(result.newCandles.length, 1);
+});
+
+test("Android history does not retry permanent HTTP client errors", async () => {
+  const symbol = "HTTP_400_NO_RETRY_USDT";
+  const intervalSeconds = 300;
+  const startSeconds = 1_800_000_000;
+  const currentOpen = startSeconds + 2323 * intervalSeconds;
+  const complete = makeCandles(symbol, startSeconds, 2323, intervalSeconds);
+  const store = createStore(complete.filter((_, index) => index !== 100));
+  let requests = 0;
+  const mexc = {
+    async getCandles() {
+      requests += 1;
+      const error = new Error("MEXC HTTP 400 for kline");
+      error.httpStatus = 400;
+      throw error;
+    }
+  };
+
+  await assert.rejects(
+    getLocalHistoricalCandles(
+      store, mexc, symbol, currentOpen, undefined, "Min5", intervalSeconds
+    ),
+    /MEXC HTTP 400/
+  );
+  assert.equal(requests, 1, "permanent client errors must not be retried");
+  assert.equal(store.state.length, 2322);
+});
+
 test("consecutive candle tail detects the final continuous segment during ordered validation", () => {
   const intervalSeconds = 300;
   const startSeconds = 1_800_000_000;
