@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { calculateHarsi, calculateHarsiForCandle, calculateHarsiForOrderedCandle } from "../src/harsi.js";
+import { calculateHarsi, calculateHarsiForCandle, calculateHarsiForOrderedCandle, calculateHarsiIncremental } from "../src/harsi.js";
 
 function makeCandles(count, symbol = "TEST_USDT") {
   return Array.from({ length: count }, (_, index) => {
@@ -220,4 +220,18 @@ test("scalar HA state exactly preserves the legacy array recurrence, including i
     calculateHarsiForCandle(candles, target),
     expected.find((row) => row.open_time === target) ?? null
   );
+});
+
+
+test("2400 candles: full HARSI equals 2323-history plus 77 stateful updates for 10 symbols", () => {
+  const symbols = ["BTC_USDT", "ETH_USDT", "SOL_USDT", "XRP_USDT", "DOGE_USDT", "ADA_USDT", "LINK_USDT", "AVAX_USDT", "DOT_USDT", "LTC_USDT"];
+  for (const symbol of symbols) {
+    const candles = makeCandles(2400, symbol);
+    const fullRows = calculateHarsi(candles);
+    const incremental = calculateHarsiIncremental(candles.slice(0, 2323), candles.slice(2323));
+    const incrementalRows = [...incremental.historyRows, ...incremental.updateRows];
+    assert.deepEqual(incrementalRows, fullRows, symbol);
+    assert.equal(incremental.updateRows.length, 77, symbol);
+    assert.deepEqual(incremental.updateRows.at(-1), fullRows.at(-1), symbol);
+  }
 });
