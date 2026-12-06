@@ -261,8 +261,6 @@ async function startAndroidLocalAppOnce({ onStatus, getMin5TestSymbols } = {}) {
     }
   }
 
-  let pendingRefreshOptions = {};
-
   async function refreshMin5Test() {
     let metadata = readMin5TestBaselineMetadata();
     if (!metadata) {
@@ -276,13 +274,7 @@ async function startAndroidLocalAppOnce({ onStatus, getMin5TestSymbols } = {}) {
       };
     }
 
-    let status;
-    pendingRefreshOptions = { symbolSubset: metadata.symbols };
-    try {
-      status = await refreshNow(["Min5"]);
-    } finally {
-      pendingRefreshOptions = {};
-    }
+    const status = await refreshNow(["Min5"], { symbolSubset: metadata.symbols });
     const summary = status.summary || {};
     if (status.status !== "completed"
         || Number(summary.eligibleContracts) !== 10
@@ -994,8 +986,7 @@ async function startAndroidLocalAppOnce({ onStatus, getMin5TestSymbols } = {}) {
   let serviceStopUnconfirmed = false;
 
   async function refreshNow(timeframes = ["Min15"]) {
-    const options = pendingRefreshOptions;
-    pendingRefreshOptions = {};
+    const options = arguments[1] || {};
     // Never overlap refreshes. Do not silently ignore a tap when the
     // previous scan is still releasing its native service/refresh lock:
     // surface a retryable explanation so the user knows why nothing started.
