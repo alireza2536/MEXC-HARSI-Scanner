@@ -116,13 +116,22 @@ const SCHEMA = [
     processed_candles INTEGER NOT NULL DEFAULT 0,
     calculation_version TEXT NOT NULL,
     last_candle_open_time TEXT,
-    filter_candles_json TEXT NOT NULL DEFAULT '[]',
     pending_1h_candle_json TEXT,
     updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
     PRIMARY KEY (symbol, timeframe)
   )`,
   `CREATE INDEX IF NOT EXISTS idx_incremental_harsi_timeframe
     ON mexc_incremental_harsi_state(timeframe, last_candle_open_time)`,
+  `CREATE TABLE IF NOT EXISTS mexc_price_filter_candles (
+    symbol TEXT NOT NULL,
+    timeframe TEXT NOT NULL CHECK(timeframe IN ('Min5','Min15','Min60','Min120','Min240')),
+    open_time TEXT NOT NULL,
+    candle_json TEXT NOT NULL,
+    updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (symbol, timeframe, open_time)
+  )`,
+  `CREATE INDEX IF NOT EXISTS idx_price_filter_candles_latest
+    ON mexc_price_filter_candles(timeframe, symbol, open_time DESC)`,
   `CREATE TABLE IF NOT EXISTS mexc_daily_vwap_state (
     symbol TEXT NOT NULL,
     utc_date TEXT NOT NULL,
@@ -260,6 +269,47 @@ export function createLocalSqliteStore(sqliteConnection) {
             await sqliteConnection.execute("ROLLBACK");
             throw error;
           }
+        }
+        // One-time migration: move the old two-candle JSON payload out of the
+        // HARSI state table into its own price-filter dataset. The legacy column
+        // is left untouched on upgraded databases and is never read or written.
+        const filterMigration = "price_filter_candles_separated_v1";
+        const filterMigrationResult = await sqliteConnection.query(
+          "SELECT migration_id FROM mexc_schema_migrations WHERE migration_id = ? LIMIT 1",
+          [filterMigration]
+        );
+        if (!filterMigrationResult.values?.length) {
+          const columns = await sqliteConnection.query(
+            "PRAGMA table_info(mexc_incremental_harsi_state)"
+          );
+          if ((columns.values || []).some((column) => column.name === "filter_candles_json")) {
+            const legacyRows = await sqliteConnection.query(
+              "SELECT symbol, timeframe, filter_candles_json FROM mexc_incremental_harsi_state"
+            );
+            const migrationOperations = [];
+            for (const row of legacyRows.values || []) {
+              let candles = [];
+              try { candles = JSON.parse(row.filter_candles_json || "[]"); } catch {}
+              if (!Array.isArray(candles)) continue;
+              for (const candle of candles.slice(-2)) {
+                if (!candle || typeof candle.open_time !== "string"
+                    || !Number.isFinite(Date.parse(candle.open_time))) continue;
+                migrationOperations.push({
+                  statement: `INSERT OR REPLACE INTO mexc_price_filter_candles
+                    (symbol, timeframe, open_time, candle_json)
+                    VALUES (?, ?, ?, ?)`,
+                  values: [row.symbol, row.timeframe, candle.open_time, JSON.stringify(candle)]
+                });
+              }
+            }
+            for (let offset = 0; offset < migrationOperations.length; offset += 500) {
+              await sqliteConnection.executeSet(migrationOperations.slice(offset, offset + 500), true);
+            }
+          }
+          await sqliteConnection.run(
+            "INSERT INTO mexc_schema_migrations (migration_id) VALUES (?)",
+            [filterMigration]
+          );
         }
         initialized = true;
       })().catch((error) => {
@@ -785,18 +835,22 @@ export function createLocalSqliteStore(sqliteConnection) {
       const vwapJoin = includesDailyVwap
         ? "LEFT JOIN mexc_daily_vwap vwap ON vwap.symbol = latest.symbol AND vwap.utc_date = ?"
         : "";
-      const queryValues = includesDailyVwap ? [utcDate, limit] : [limit];
+      const queryValues = includesDailyVwap
+        ? [timeframe, timeframe, utcDate, limit]
+        : [timeframe, timeframe, limit];
       const result = await sqliteConnection.query(
         `SELECT latest.symbol, latest.open_time, latest.close_time, latest.ha_close,
                 latest.ha_open, latest.ha_high, latest.ha_low, latest.rsi_close,
                 latest.scan_match, latest.calculation_version,
-                current_candle.close_price,
+                current_filter.candle_json,
+                json_extract(current_filter.candle_json, '$.close_price') AS close_price,
                 (
-                  SELECT previous_candle.close_price
-                  FROM ${tables.candles} previous_candle
-                  WHERE previous_candle.symbol = latest.symbol
-                    AND previous_candle.open_time < latest.open_time
-                  ORDER BY previous_candle.open_time DESC
+                  SELECT json_extract(previous_filter.candle_json, '$.close_price')
+                  FROM mexc_price_filter_candles previous_filter
+                  WHERE previous_filter.symbol = latest.symbol
+                    AND previous_filter.timeframe = ?
+                    AND previous_filter.open_time < latest.open_time
+                  ORDER BY previous_filter.open_time DESC
                   LIMIT 1
                 ) AS previous_close_price,
                 ${vwapSelect}
@@ -808,8 +862,10 @@ export function createLocalSqliteStore(sqliteConnection) {
          ) latest_key
            ON latest_key.symbol = latest.symbol
           AND latest_key.latest_open_time = latest.open_time
-         LEFT JOIN ${tables.candles} current_candle
-           ON current_candle.symbol = latest.symbol AND current_candle.open_time = latest.open_time
+         LEFT JOIN mexc_price_filter_candles current_filter
+           ON current_filter.symbol = latest.symbol
+          AND current_filter.timeframe = ?
+          AND current_filter.open_time = latest.open_time
          ${vwapJoin}
          ORDER BY latest.close_time DESC, latest.symbol ASC LIMIT ?`,
         queryValues
@@ -825,7 +881,7 @@ export function createLocalSqliteStore(sqliteConnection) {
       }
       const result = await sqliteConnection.query(
         `SELECT symbol, timeframe, state_json, processed_candles, calculation_version,
-                last_candle_open_time, filter_candles_json, pending_1h_candle_json
+                last_candle_open_time, pending_1h_candle_json
          FROM mexc_incremental_harsi_state
          WHERE symbol = ? AND timeframe = ? LIMIT 1`,
         [symbol, timeframe]
@@ -833,8 +889,13 @@ export function createLocalSqliteStore(sqliteConnection) {
       const row = result.values?.[0];
       if (!row) return null;
       const lastCandleOpenTime = row.last_candle_open_time || null;
+      const filterRows = await sqliteConnection.query(
+        `SELECT candle_json FROM mexc_price_filter_candles
+         WHERE symbol = ? AND timeframe = ? ORDER BY open_time ASC`,
+        [symbol, timeframe]
+      );
       const filterCandles = validateStoredFilterCandles(
-        JSON.parse(row.filter_candles_json || "[]"),
+        (filterRows.values || []).map((filterRow) => JSON.parse(filterRow.candle_json)),
         lastCandleOpenTime
       );
       return {
@@ -862,16 +923,26 @@ export function createLocalSqliteStore(sqliteConnection) {
       const placeholders = uniqueSymbols.map(() => "?").join(", ");
       const result = await sqliteConnection.query(
         `SELECT symbol, timeframe, state_json, processed_candles, calculation_version,
-                last_candle_open_time, filter_candles_json, pending_1h_candle_json
+                last_candle_open_time, pending_1h_candle_json
          FROM mexc_incremental_harsi_state
          WHERE timeframe = ? AND symbol IN (${placeholders})`,
         [timeframe, ...uniqueSymbols]
       );
+      const filterResult = await sqliteConnection.query(
+        `SELECT symbol, timeframe, candle_json FROM mexc_price_filter_candles
+         WHERE timeframe = ? AND symbol IN (${placeholders})
+         ORDER BY symbol ASC, open_time ASC`,
+        [timeframe, ...uniqueSymbols]
+      );
+      const filterCandlesBySymbol = Object.create(null);
+      for (const filterRow of filterResult.values || []) {
+        (filterCandlesBySymbol[filterRow.symbol] ||= []).push(JSON.parse(filterRow.candle_json));
+      }
       const states = Object.create(null);
       for (const row of result.values || []) {
         const lastCandleOpenTime = row.last_candle_open_time || null;
         const filterCandles = validateStoredFilterCandles(
-          JSON.parse(row.filter_candles_json || "[]"),
+          filterCandlesBySymbol[row.symbol] || [],
           lastCandleOpenTime
         );
         states[row.symbol] = {
@@ -899,14 +970,13 @@ export function createLocalSqliteStore(sqliteConnection) {
         if (!scanTransactionActive) throw new Error("Incremental HARSI state writes require an active scan transaction.");
         const statement = `INSERT INTO mexc_incremental_harsi_state
           (symbol, timeframe, state_json, processed_candles, calculation_version,
-           last_candle_open_time, filter_candles_json, pending_1h_candle_json)
-          VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+           last_candle_open_time, pending_1h_candle_json)
+          VALUES (?, ?, ?, ?, ?, ?, ?)
           ON CONFLICT(symbol, timeframe) DO UPDATE SET
             state_json = excluded.state_json,
             processed_candles = excluded.processed_candles,
             calculation_version = excluded.calculation_version,
             last_candle_open_time = excluded.last_candle_open_time,
-            filter_candles_json = excluded.filter_candles_json,
             pending_1h_candle_json = excluded.pending_1h_candle_json,
             updated_at = CURRENT_TIMESTAMP`;
         const operations = items.map((item) => {
@@ -932,21 +1002,35 @@ export function createLocalSqliteStore(sqliteConnection) {
             throw new TypeError("Invalid incremental HARSI state row: exactly two ordered filter candles must end at the saved checkpoint.");
           }
           return {
-            statement,
-            values: [
-              item.symbol,
-              timeframe,
-              JSON.stringify(state),
-              state.processedCandles,
-              state.calculationVersion,
-              item.lastCandleOpenTime || null,
-              JSON.stringify(item.filterCandles),
-              item.pendingHourlyCandle ? JSON.stringify(item.pendingHourlyCandle) : null
+            stateOperation: {
+              statement,
+              values: [
+                item.symbol,
+                timeframe,
+                JSON.stringify(state),
+                state.processedCandles,
+                state.calculationVersion,
+                item.lastCandleOpenTime || null,
+                item.pendingHourlyCandle ? JSON.stringify(item.pendingHourlyCandle) : null
+              ]
+            },
+            filterOperations: [
+              {
+                statement: "DELETE FROM mexc_price_filter_candles WHERE symbol = ? AND timeframe = ?",
+                values: [item.symbol, timeframe]
+              },
+              ...item.filterCandles.map((candle) => ({
+                statement: `INSERT INTO mexc_price_filter_candles
+                  (symbol, timeframe, open_time, candle_json)
+                  VALUES (?, ?, ?, ?)`,
+                values: [item.symbol, timeframe, candle.open_time, JSON.stringify(candle)]
+              }))
             ]
           };
         });
+        const operations = items.flatMap((item) => [item.stateOperation, ...item.filterOperations]);
         await executeScanOperations(operations, signal);
-        return operations.length;
+        return items.length;
       }, signal);
     },
     async getDailyVwapState(symbol, utcDate) {
