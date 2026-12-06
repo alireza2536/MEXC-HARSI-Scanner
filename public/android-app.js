@@ -117,8 +117,8 @@ async function startAndroidLocalAppOnce({ onStatus } = {}) {
     ))).flat();
     if (savedRows.length) {
       lastSummary = {
-        eligibleContracts: Math.max(savedRows.length, savedFourHourRows.length),
-        updatedContracts: Math.max(savedRows.length, savedFourHourRows.length),
+        eligibleContracts: savedRows.length,
+        updatedContracts: savedRows.length,
         failedContracts: 0,
         historyCacheHits: 0,
         historyBackfills: 0,
