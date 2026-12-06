@@ -48,12 +48,14 @@ export function createAdaptiveWorkerController({
   let lastMetrics = snapshot(initialMetrics);
   let lastDecision = { changed: false, previous: start, current: start, reason: "initial" };
 
-  function hold(reason, currentMetrics) {
+  function hold(reason, currentMetrics, reduceWorkers = false) {
     stableWindows = 0;
     lastMetrics = currentMetrics;
+    const previous = workerCount;
+    if (reduceWorkers) workerCount = Math.max(minimum, workerCount - 2);
     lastDecision = {
-      changed: false,
-      previous: workerCount,
+      changed: workerCount !== previous,
+      previous,
       current: workerCount,
       reason
     };
@@ -64,10 +66,10 @@ export function createAdaptiveWorkerController({
     const current = snapshot(metrics);
     const delta = difference(current, lastMetrics);
 
-    // Rate limits and pressure signals may stop further growth, but workers
-    // are intentionally never reduced during a scan.
+    // Reduce scan concurrency on confirmed exchange pressure. The scanner
+    // parks workers above this target and wakes them again if the target rises.
     if (delta.rateLimitResponses > 0) {
-      return hold("rate_limit_hold", current);
+      return hold("rate_limit_reduce", current, true);
     }
 
     if (delta.requestAttempts < sampleSize) {
@@ -91,7 +93,7 @@ export function createAdaptiveWorkerController({
       || averageLimiterWaitMs > 500;
 
     if (underPressure) {
-      return hold("pressure_hold", current);
+      return hold("pressure_reduce", current, true);
     }
 
     const stable = errorRate < 0.02
