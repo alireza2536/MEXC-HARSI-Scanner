@@ -524,9 +524,23 @@ async function startAndroidLocalAppOnce({ onStatus } = {}) {
                   key,
                   Number(((metricsAfterTimeframe[key] || 0) - (metricsBeforeTimeframe[key] || 0)).toFixed(1))
                 ]));
+                const categoryKeys = new Set([
+                  ...Object.keys(metricsBeforeTimeframe.failureCategories || {}),
+                  ...Object.keys(metricsAfterTimeframe.failureCategories || {})
+                ]);
+                const failureCategories = Object.fromEntries([...categoryKeys].map((key) => [
+                  key,
+                  Math.max(0, (metricsAfterTimeframe.failureCategories?.[key] || 0)
+                    - (metricsBeforeTimeframe.failureCategories?.[key] || 0))
+                ]).filter(([, count]) => count > 0));
+                const failureSamples = (metricsAfterTimeframe.failureSamples || [])
+                  .filter((sample) => Number(sample.timestamp) >= timeframeStartedAt)
+                  .slice(-8);
                 const responseCount = delta.successfulRequests + delta.failedAttempts;
                 return {
                   ...delta,
+                  failureCategories,
+                  failureSamples,
                   responseTimeAverageMs: responseCount > 0
                     ? Number((delta.responseTimeTotalMs / responseCount).toFixed(1))
                     : 0,
