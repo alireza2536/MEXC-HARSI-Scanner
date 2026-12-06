@@ -690,7 +690,7 @@ export function createLocalSqliteStore(sqliteConnection) {
       ))];
       if (!uniqueSymbols.length) return Object.create(null);
       if (!["Min5", "Min15", "Min60", "Min240"].includes(timeframe)
-          || typeof utcDate !== "string" || !/^\\d{4}-\\d{2}-\\d{2}$/.test(utcDate)) {
+          || typeof utcDate !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(utcDate)) {
         throw new TypeError("A supported timeframe and UTC date are required to read incremental HARSI results.");
       }
       const placeholders = uniqueSymbols.map(() => "?").join(", ");
@@ -729,7 +729,9 @@ export function createLocalSqliteStore(sqliteConnection) {
         } catch {
           continue;
         }
-        const haClose = Number(savedState?.harsiState?.previousHaClose);
+        const rawHaClose = savedState?.harsiState?.previousHaClose;
+        const haClose = rawHaClose === null || rawHaClose === undefined
+          ? null : Number(rawHaClose);
         rows[row.symbol] = {
           symbol: row.symbol,
           timeframe,
