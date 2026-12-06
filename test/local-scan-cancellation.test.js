@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { runLocalHarsiScan } from "../src/local-scanner.js";
+import { calculateHarsiWithState } from "../src/harsi.js";
 import { createLocalSqliteStore } from "../src/local-sqlite-store.js";
 
 function deferred() {
@@ -168,7 +169,7 @@ test("SQLite scan rollback discards completed batches and permits the next scan 
 
   assert.equal(transactionOpen, false);
   assert.ok(
-    committedWrites.some((operation) => operation.statement.includes("INSERT INTO mexc_futures_ohlcv_15m")),
+    committedWrites.some((operation) => operation.statement.includes("INSERT INTO mexc_incremental_harsi_state")),
     "the following scan should be able to commit its candle batch"
   );
   assert.ok(
@@ -246,13 +247,24 @@ test("cancelling runLocalHarsiScan rolls back its SQLite batch and allows the ne
   };
 
   const store = createLocalSqliteStore(sqliteConnection);
-  // Keep the scanner's history read deterministic while exercising the real
-  // SQLite store implementation for batched writes, rollback, and commit.
-  store.getHistoricalCandlesBatch = async (symbols) =>
-    Object.fromEntries(symbols.map((symbol) => [
-      symbol,
-      history.map((row) => ({ ...row, symbol }))
-    ]));
+  // Seed a compact checkpoint one candle behind so this scan exercises the
+  // incremental fetch and the real transactional state/filter writes.
+  const symbol = "INTEGRATION0_USDT";
+  const seedCandles = history.slice(-2000, -1).map((row) => ({ ...row, symbol }));
+  const seedCalculation = calculateHarsiWithState(seedCandles);
+  const seededState = {
+    symbol,
+    timeframe: "Min15",
+    state: seedCalculation.state,
+    processedCandles: seedCalculation.state.processedCandles,
+    calculationVersion: seedCalculation.state.calculationVersion,
+    lastCandleOpenTime: seedCandles.at(-1).open_time,
+    pendingHourlyCandle: null
+  };
+  store.getIncrementalHarsiStatesBatch = async (symbols) =>
+    Object.fromEntries(symbols.filter((item) => item === symbol).map((item) => [item, seededState]));
+  store.getPriceFilterCandlesBatch = async (symbols) =>
+    Object.fromEntries(symbols.filter((item) => item === symbol).map((item) => [item, seedCandles.slice(-2)]));
   const controller = new AbortController();
   const contracts = Array.from({ length: 1 }, (_, index) => ({
     symbol: `INTEGRATION${index}_USDT`,
@@ -264,7 +276,10 @@ test("cancelling runLocalHarsiScan rolls back its SQLite batch and allows the ne
     mexc: {
       async getServerTimeMs() { return serverNowMs; },
       async getEligibleUsdtContracts() { return contracts; },
-      async getCandles() { return []; }
+      async getCandles(requestedSymbol) {
+        assert.equal(requestedSymbol, symbol);
+        return [{ ...history.at(-1), symbol }];
+      }
     },
     store,
     maxPrice: 10,
@@ -280,7 +295,7 @@ test("cancelling runLocalHarsiScan rolls back its SQLite batch and allows the ne
     await batchWriteStarted;
     assert.ok(
       pendingWrites.some((operation) => operation.statement.includes("INSERT INTO mexc_futures_ohlcv_15m")),
-      "the scanner's completed batch must reach the real SQLite store"
+      "the scanner's compact checkpoint must reach the real SQLite store"
     );
     assert.equal(committedWrites.length, 0, "batch writes must remain uncommitted during the scan");
 
