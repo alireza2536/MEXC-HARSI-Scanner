@@ -256,32 +256,47 @@ test("Min60 batch persists rolling 4h rows in the same open transaction", async 
   const current = rollingCandles.at(-1);
   const secondRollingCandles = rollingCandles.map((row) => ({ ...row, symbol: "ETH_USDT" }));
   const secondCurrent = secondRollingCandles.at(-1);
-  const rows = await store.persistCurrentBatch([
-    {
-      current, rollingCandles, currentHarsi: harsiRow(current),
-      currentVwap: { vwap_daily: 103.5, daily_candle_count: 20 }
-    },
-    {
-      current: secondCurrent,
-      rollingCandles: secondRollingCandles,
-      currentHarsi: harsiRow(secondCurrent)
-    }
+  await store.persistCurrentBatch([
+    { current, currentHarsi: harsiRow(current) },
+    { current: secondCurrent, currentHarsi: harsiRow(secondCurrent) }
   ], "Min60");
 
-  assert.equal(rows.length, 4);
-  assert.deepEqual(rows.slice(0, 2).map((row) => row.open_time), [
-    new Date(start).toISOString(),
-    new Date(start + 4 * 3600000).toISOString()
-  ]);
-  assert.deepEqual(rows.slice(0, 2).map((row) => row.open_price), [100, 104]);
-  const operations = db.sets[0].set;
+  const hourlyBatchSql = db.sets[0].set.map((operation) => operation.statement).join("\n");
+  assert.doesNotMatch(hourlyBatchSql, /mexc_futures_ohlcv_4h/,
+    "per-symbol 1h persistence must not calculate or write 4h rows");
+
+  const aggregate = (symbol, candles, offset) => {
+    const group = candles.slice(offset, offset + 4);
+    return {
+      symbol,
+      open_time: group[0].open_time,
+      close_time: group[3].close_time,
+      open_price: group[0].open_price,
+      high_price: Math.max(...group.map((row) => row.high_price)),
+      low_price: Math.min(...group.map((row) => row.low_price)),
+      close_price: group[3].close_price,
+      volume: group.reduce((sum, row) => sum + row.volume, 0),
+      amount: group.reduce((sum, row) => sum + row.amount, 0)
+    };
+  };
+  const rows = [
+    aggregate("BTC_USDT", rollingCandles, 0),
+    aggregate("BTC_USDT", rollingCandles, 4),
+    aggregate("ETH_USDT", secondRollingCandles, 0),
+    aggregate("ETH_USDT", secondRollingCandles, 4)
+  ];
+  const persistedCount = await store.persistRollingFourHourBatch(
+    rows, ["BTC_USDT", "ETH_USDT"]
+  );
+  assert.equal(persistedCount, 4);
+  const operations = db.sets[1].set;
   const deletes = operations.filter((operation) => /DELETE FROM mexc_futures_ohlcv_4h/.test(operation.statement));
-  assert.equal(deletes.length, 1, "one grouped delete is issued for the whole batch");
+  assert.equal(deletes.length, 1, "one grouped delete is issued for the whole deferred batch");
   assert.match(deletes[0].statement, /WHERE symbol IN \(\?, \?\)/);
   assert.deepEqual(deletes[0].values, ["BTC_USDT", "ETH_USDT"]);
   const sql = operations.map((operation) => operation.statement).join("\n");
   assert.match(sql, /INSERT INTO mexc_futures_ohlcv_4h/);
-  assert.equal(db.sets[0].transaction, false);
+  assert.equal(db.sets[1].transaction, false);
   await store.rollbackScanTransaction();
 });
 
@@ -389,15 +404,16 @@ test("real SQLite rolls back earlier 25-item batch writes when a later operation
     BEFORE INSERT ON mexc_futures_ohlcv_4h
     BEGIN SELECT RAISE(ABORT, 'forced 4h insert failure'); END;`);
   // The trigger is installed on the same connection while the transaction is open.
-  // Force the next batch to fail after earlier candle/HARSI statements have run.
+  // Force the deferred 4h batch to fail after the 1h candle/HARSI writes have run.
+  await store.persistCurrentBatch([item], "Min60");
   await assert.rejects(
-    store.persistCurrentBatch([{
-      ...item,
-      current: { ...current, symbol: "FAIL_USDT" },
-      currentHarsi: { ...harsiRow(current), symbol: "FAIL_USDT" },
-      previousCandles: previousCandles.map((row) => ({ ...row, symbol: "FAIL_USDT" })),
-      currentVwap: { vwap_daily: 10, daily_candle_count: 1 }
-    }], "Min60"),
+    store.persistRollingFourHourBatch([{
+      symbol: "FAIL_USDT",
+      open_time: "2026-11-25T00:00:00.000Z",
+      close_time: "2026-11-25T04:00:00.000Z",
+      open_price: 100, high_price: 105, low_price: 95,
+      close_price: 103, volume: 40, amount: 4000
+    }], ["FAIL_USDT"]),
     /forced 4h insert failure/
   );
   await store.rollbackScanTransaction();
