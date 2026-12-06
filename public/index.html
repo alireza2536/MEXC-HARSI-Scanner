@@ -19,6 +19,8 @@
     .timeframe-picker button.active{background:#1E3A8A;border-color:#1E3A8A;color:#fff}
     .timeframe-picker button:focus-visible{outline:2px solid #93c5fd;outline-offset:2px}
     #refresh.is-cancel{background:#9F1239}
+    #min5TestRefresh{display:block;width:100%;max-width:320px;margin:10px auto 0;padding:10px 12px;font-size:12px;background:#26364d;color:#e5edf8;border:1px solid #40536d}
+    #min5TestMessage{min-height:18px;margin:7px 0 0;text-align:center;color:#9fb0c7;font-size:11px;line-height:1.7}
     .progress-track{height:9px;margin:18px 0 9px;background:#26364d;border-radius:999px;overflow:hidden}
     .progress-fill{height:100%;width:0;background:#16a36a;border-radius:999px;transition:width .25s ease}
     .progress-track.is-indeterminate .progress-fill{width:32%!important;animation:progress-indeterminate 1.25s ease-in-out infinite}
@@ -128,6 +130,8 @@
       <button id="timeframe1h" type="button" aria-pressed="false">۱ ساعت</button>
     </div>
     <button id="refresh">بروزرسانی</button>
+    <button id="min5TestRefresh" type="button">به‌روزرسانی آزمایشی ۱۰ ارز</button>
+    <p id="min5TestMessage" aria-live="polite">فایل پایه ۱۰ ارز و ۲۳۲۳ کندل، در صورت آماده‌بودن تاریخچه، خودکار ذخیره می‌شود.</p>
     <div class="progress-track" role="progressbar" aria-label="میزان پردازش" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
       <div id="progressFill" class="progress-fill"></div>
     </div>
@@ -1329,6 +1333,17 @@ async function cancelActiveScan(){
   }
   await refreshStatus();
 }
+window.localHarsiGetVisibleSymbols = () => {
+  const rawSymbolsByDisplay = new Map();
+  for (const item of latestResultsByKey.values()) {
+    const display = String(item.symbol || "").trim().toUpperCase().replace(/[_-]?USDT$/i, "").replace(/[_-]/g, "");
+    if (display && !rawSymbolsByDisplay.has(display)) rawSymbolsByDisplay.set(display, item.symbol);
+  }
+  return [...rows.querySelectorAll(".coin-card")].slice(0, 10).map(card => {
+    const display = String(card.firstElementChild?.textContent || "").trim();
+    return rawSymbolsByDisplay.get(display);
+  }).filter(Boolean);
+};
 async function refreshStatus(){
   if(desktopApp){
     try{render(await window.harsiDesktop.getStatus());}
@@ -1379,6 +1394,23 @@ button.addEventListener("click",async()=>{
   }
 });
 
+const min5TestButton = document.getElementById("min5TestRefresh");
+const min5TestMessage = document.getElementById("min5TestMessage");
+min5TestButton.addEventListener("click", async () => {
+  min5TestButton.disabled = true;
+  min5TestMessage.textContent = "در حال اجرای آزمایش ۱۰ ارز...";
+  try {
+    if (!isNativeApp()) throw new Error("این قابلیت فقط در نسخه اندروید فعال است.");
+    const bridge = await window.localHarsiReady;
+    const result = await bridge.refreshMin5Test();
+    min5TestMessage.textContent = result.message || "عملیات آزمایشی پایان یافت.";
+  } catch (error) {
+    min5TestMessage.textContent = toEnglishDigits(error?.message || String(error));
+  } finally {
+    min5TestButton.disabled = false;
+    await refreshStatus();
+  }
+});
 refreshStatus();
 // Poll all app modes, including Android, as a fallback if a WebView status event is missed.
 setInterval(refreshStatus,3000);
