@@ -543,12 +543,6 @@ export async function runLocalHarsiScan({ mexc, store, maxPrice, nowMs, eligible
   const serverNowMs = Number.isFinite(nowMs) ? nowMs : await mexc.getServerTimeMs();
   addScanTiming(timingMetrics, "mexcServerTimeMs", scanTimer() - serverTimeStartedAt);
   throwIfAborted();
-  const pruneStartedAt = scanTimer();
-  try {
-    await store.pruneExpiredHarsi(new Date(serverNowMs), timeframe, signal);
-  } finally {
-    addScanTiming(timingMetrics, "sqliteHarsiPruneMs", scanTimer() - pruneStartedAt);
-  }
   throwIfAborted();
   const liveWindow = getLiveCandleWindow(serverNowMs, timeframe, HISTORY_CANDLES);
   const { nowSeconds, currentOpen, candleCloseTime } = liveWindow;
