@@ -179,8 +179,8 @@ test("an HTTP 429 from the fallback recovery probe is not classified as device o
 test("offline loss during a multi-contract scan stops workers, rolls back completed batches, and recovers online", async () => {
   const serverNowMs = Date.parse("2026-01-01T12:07:00.000Z");
   const currentOpenSeconds = Math.floor(serverNowMs / 1000 / 900) * 900;
-  const history = Array.from({ length: 2323 }, (_, index) => {
-    const openMs = (currentOpenSeconds - (2323 - index) * 900) * 1000;
+  const history = Array.from({ length: 4800 }, (_, index) => {
+    const openMs = (currentOpenSeconds - (4800 - index) * 900) * 1000;
     const base = 100 + index * 0.01;
     return {
       symbol: "",
