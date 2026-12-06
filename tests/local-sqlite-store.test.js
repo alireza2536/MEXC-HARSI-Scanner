@@ -277,12 +277,12 @@ test("saved daily VWAP joins Min15, Min60, and Min240 results, but never Min5", 
 
   await store.getLatestHarsiResults(100, "Min60", "2026-11-24");
   assert.match(db.queries.at(-1).statement, /LEFT JOIN mexc_daily_vwap/);
-  assert.deepEqual(db.queries.at(-1).values, ["Min15", "Min15", "2026-11-24", 100]);
+  assert.deepEqual(db.queries.at(-1).values, ["Min60", "Min60", "2026-11-24", 100]);
 
   await store.getLatestHarsiResults(100, "Min240", "2026-11-24");
   assert.match(db.queries.at(-1).statement, /mexc_harsi_results_4h/);
   assert.match(db.queries.at(-1).statement, /LEFT JOIN mexc_daily_vwap/);
-  assert.deepEqual(db.queries.at(-1).values, ["Min15", "Min15", "2026-11-24", 100]);
+  assert.deepEqual(db.queries.at(-1).values, ["Min240", "Min240", "2026-11-24", 100]);
 
   await store.getLatestHarsiResults(100, "Min5", "2026-11-24");
   assert.doesNotMatch(db.queries.at(-1).statement, /mexc_daily_vwap/);
