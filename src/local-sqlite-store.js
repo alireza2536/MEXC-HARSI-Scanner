@@ -1,6 +1,6 @@
 const DATABASE_NAME = "harsi_local";
 const DATABASE_VERSION = 1;
-const HISTORY_CANDLES_BY_TIMEFRAME = Object.freeze({ Min5: 2000, Min15: 2000, Min60: 1000, Min240: 1000 });
+const HISTORY_CANDLES = 4800;
 const RESULT_RETENTION_DAYS = 7;
 
 const SCHEMA = [
@@ -204,15 +204,42 @@ export function createLocalSqliteStore(sqliteConnection) {
     }
   }
 
-  function candleRetentionStatement(table) {
-    // OHLCV tables retain only the latest candle per symbol. Full HARSI
-    // initialization history exists in RAM only; the two filter candles live
-    // in mexc_price_filter_candles.
+  function candleRetentionStatement(table, timeframe) {
+    if (timeframe === "Min5" || timeframe === "Min15" || timeframe === "Min60" || timeframe === "Min240") {
+      // Materialize one retention boundary per symbol. This avoids recalculating
+      // the 2323rd-newest timestamp for every old candle in either scan.
+      return `WITH retention_cutoffs AS MATERIALIZED (
+        SELECT symbols.symbol,
+          (
+            SELECT keep.open_time
+            FROM ${table} AS keep
+            WHERE keep.symbol = symbols.symbol
+            ORDER BY keep.open_time DESC
+            LIMIT 1 OFFSET ${HISTORY_CANDLES - 1}
+          ) AS cutoff
+        FROM (SELECT DISTINCT symbol FROM ${table}) AS symbols
+      )
+      DELETE FROM ${table}
+      WHERE EXISTS (
+        SELECT 1
+        FROM retention_cutoffs AS cutoff
+        WHERE cutoff.symbol = ${table}.symbol
+          AND cutoff.cutoff IS NOT NULL
+          AND ${table}.open_time < cutoff.cutoff
+      )`;
+    }
+
     return `DELETE FROM ${table}
-      WHERE open_time < (
-        SELECT MAX(latest.open_time)
-        FROM ${table} AS latest
-        WHERE latest.symbol = ${table}.symbol
+      WHERE rowid IN (
+        SELECT old.rowid
+        FROM ${table} AS old
+        WHERE old.open_time < (
+          SELECT keep.open_time
+          FROM ${table} AS keep
+          WHERE keep.symbol = old.symbol
+          ORDER BY keep.open_time DESC
+          LIMIT 1 OFFSET ${HISTORY_CANDLES - 1}
+        )
       )`;
   }
 
@@ -244,20 +271,18 @@ export function createLocalSqliteStore(sqliteConnection) {
         }
       });
     },
-    async getHistoricalCandles(symbol, beforeOpenTime, limit = 2000, timeframe = "Min15") {
+    async getHistoricalCandles(symbol, beforeOpenTime, limit = HISTORY_CANDLES, timeframe = "Min15") {
       const histories = await this.getHistoricalCandlesBatch(
         [symbol], beforeOpenTime, limit, timeframe
       );
       return histories[symbol] || [];
     },
-    async getHistoricalCandlesBatch(symbols, beforeOpenTime, limit = 2000, timeframe = "Min15") {
+    async getHistoricalCandlesBatch(symbols, beforeOpenTime, limit = HISTORY_CANDLES, timeframe = "Min15") {
       await initialize();
       const uniqueSymbols = [...new Set((symbols || []).filter((symbol) => typeof symbol === "string" && symbol))];
       if (uniqueSymbols.length === 0) return Object.create(null);
       const tables = tablesFor(timeframe);
-      const timeframeLimit = HISTORY_CANDLES_BY_TIMEFRAME[timeframe];
-      if (!timeframeLimit) throw new Error(`Unsupported history timeframe: ${timeframe}`);
-      const safeLimit = Math.max(1, Math.min(timeframeLimit, Math.floor(Number(limit) || timeframeLimit)));
+      const safeLimit = Math.max(1, Math.min(HISTORY_CANDLES, Math.floor(Number(limit) || HISTORY_CANDLES)));
       let result;
       let compactHistories = null;
       if (timeframe === "Min5") {
@@ -868,7 +893,6 @@ export function createLocalSqliteStore(sqliteConnection) {
 }
 
 export const LOCAL_STORE_LIMITS = Object.freeze({
-  historyCandles: 2000,
-  historyCandlesByTimeframe: HISTORY_CANDLES_BY_TIMEFRAME,
+  historyCandles: HISTORY_CANDLES,
   resultRetentionDays: RESULT_RETENTION_DAYS
 });
