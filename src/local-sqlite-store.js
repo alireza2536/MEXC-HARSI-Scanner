@@ -683,6 +683,68 @@ export function createLocalSqliteStore(sqliteConnection) {
       }
       return states;
     },
+    async getIncrementalHarsiResultsBatch(symbols, timeframe, utcDate = new Date().toISOString().slice(0, 10)) {
+      await initialize();
+      const uniqueSymbols = [...new Set((symbols || []).filter((value) =>
+        typeof value === "string" && value.trim()
+      ))];
+      if (!uniqueSymbols.length) return Object.create(null);
+      if (!["Min5", "Min15", "Min60", "Min240"].includes(timeframe)
+          || typeof utcDate !== "string" || !/^\\d{4}-\\d{2}-\\d{2}$/.test(utcDate)) {
+        throw new TypeError("A supported timeframe and UTC date are required to read incremental HARSI results.");
+      }
+      const placeholders = uniqueSymbols.map(() => "?").join(", ");
+      const result = await sqliteConnection.query(
+        `SELECT state.symbol, state.last_candle_open_time,
+                state.state_json,
+                current_filter.close_price AS close_price,
+                (
+                  SELECT previous_filter.close_price
+                  FROM mexc_price_filter_candles previous_filter
+                  WHERE previous_filter.symbol = state.symbol
+                    AND previous_filter.timeframe = state.timeframe
+                    AND previous_filter.open_time < state.last_candle_open_time
+                  ORDER BY previous_filter.open_time DESC
+                  LIMIT 1
+                ) AS previous_close_price,
+                ${timeframe === "Min5" ? "NULL" : "vwap.vwap_daily"} AS vwap_daily
+         FROM mexc_incremental_harsi_state state
+         LEFT JOIN mexc_price_filter_candles current_filter
+           ON current_filter.symbol = state.symbol
+          AND current_filter.timeframe = state.timeframe
+          AND current_filter.open_time = state.last_candle_open_time
+         ${timeframe === "Min5"
+           ? ""
+           : "LEFT JOIN mexc_daily_vwap vwap ON vwap.symbol = state.symbol AND vwap.utc_date = ?"}
+         WHERE state.timeframe = ? AND state.symbol IN (${placeholders})`,
+        timeframe === "Min5"
+          ? [timeframe, ...uniqueSymbols]
+          : [utcDate, timeframe, ...uniqueSymbols]
+      );
+      const rows = Object.create(null);
+      for (const row of result.values || []) {
+        let savedState;
+        try {
+          savedState = JSON.parse(row.state_json || "{}");
+        } catch {
+          continue;
+        }
+        const haClose = Number(savedState?.harsiState?.previousHaClose);
+        rows[row.symbol] = {
+          symbol: row.symbol,
+          timeframe,
+          candleOpenTime: row.last_candle_open_time || null,
+          haClose: Number.isFinite(haClose) ? haClose : null,
+          candleClose: row.close_price === null || row.close_price === undefined
+            ? null : Number(row.close_price),
+          previousCandleClose: row.previous_close_price === null || row.previous_close_price === undefined
+            ? null : Number(row.previous_close_price),
+          vwapDaily: row.vwap_daily === null || row.vwap_daily === undefined
+            ? null : Number(row.vwap_daily)
+        };
+      }
+      return rows;
+    },
     async persistIncrementalHarsiStates(items, signal) {
       throwIfAborted(signal);
       if (!Array.isArray(items)) throw new TypeError("Incremental HARSI states must be an array.");
