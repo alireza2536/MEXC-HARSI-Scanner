@@ -246,60 +246,64 @@ test("final cleanup and refresh metadata commit the scan transaction exactly onc
   assert.ok(result.timingMetrics.scanTransactionOpenMs >= result.timingMetrics.sqliteCommitMs);
 });
 
-test("Min60 batch persists rolling 4h rows in the same open transaction", async () => {
+test("Min240 batch persists direct 4h candles and HARSI in the scan transaction", async () => {
   const db = fakeConnection();
   const store = createLocalSqliteStore(db);
   await store.initialize();
   await store.beginScanTransaction();
-  const start = Date.parse("2026-11-24T00:00:00.000Z");
-  const rollingCandles = Array.from({ length: 8 }, (_, index) =>
-    candle("BTC_USDT", new Date(start + index * 3600000).toISOString(), 3600000, index)
-  );
-  const current = rollingCandles.at(-1);
-  const secondRollingCandles = rollingCandles.map((row) => ({ ...row, symbol: "ETH_USDT" }));
-  const secondCurrent = secondRollingCandles.at(-1);
-  await store.persistCurrentBatch([
-    { current, currentHarsi: harsiRow(current) },
-    { current: secondCurrent, currentHarsi: harsiRow(secondCurrent) }
-  ], "Min60");
+  const current = candle("BTC_USDT", "2026-11-24T00:00:00.000Z", 14400000, 0);
+  await store.persistCurrentBatch([{
+    current,
+    currentHarsi: harsiRow(current)
+  }], "Min240");
 
-  const hourlyBatchSql = db.sets[0].set.map((operation) => operation.statement).join("\n");
-  assert.doesNotMatch(hourlyBatchSql, /mexc_futures_ohlcv_4h/,
-    "per-symbol 1h persistence must not calculate or write 4h rows");
-
-  const aggregate = (symbol, candles, offset) => {
-    const group = candles.slice(offset, offset + 4);
-    return {
-      symbol,
-      open_time: group[0].open_time,
-      close_time: group[3].close_time,
-      open_price: group[0].open_price,
-      high_price: Math.max(...group.map((row) => row.high_price)),
-      low_price: Math.min(...group.map((row) => row.low_price)),
-      close_price: group[3].close_price,
-      volume: group.reduce((sum, row) => sum + row.volume, 0),
-      amount: group.reduce((sum, row) => sum + row.amount, 0)
-    };
-  };
-  const rows = [
-    aggregate("BTC_USDT", rollingCandles, 0),
-    aggregate("BTC_USDT", rollingCandles, 4),
-    aggregate("ETH_USDT", secondRollingCandles, 0),
-    aggregate("ETH_USDT", secondRollingCandles, 4)
-  ];
-  const persistedCount = await store.persistRollingFourHourBatch(
-    rows, ["BTC_USDT", "ETH_USDT"]
-  );
-  assert.equal(persistedCount, 4);
-  const operations = db.sets[1].set;
-  const deletes = operations.filter((operation) => /DELETE FROM mexc_futures_ohlcv_4h/.test(operation.statement));
-  assert.equal(deletes.length, 1, "one grouped delete is issued for the whole deferred batch");
-  assert.match(deletes[0].statement, /WHERE symbol IN \(\?, \?\)/);
-  assert.deepEqual(deletes[0].values, ["BTC_USDT", "ETH_USDT"]);
+  const operations = db.sets.flatMap((entry) => entry.set);
   const sql = operations.map((operation) => operation.statement).join("\n");
   assert.match(sql, /INSERT INTO mexc_futures_ohlcv_4h/);
-  assert.equal(db.sets[1].transaction, false);
+  assert.match(sql, /INSERT INTO mexc_harsi_results_4h/);
+  assert.doesNotMatch(sql, /mexc_futures_ohlcv_1h/);
+  assert.equal(db.sets.every((entry) => entry.transaction === false), true);
   await store.rollbackScanTransaction();
+});
+
+test("saved daily VWAP joins Min15, Min60, and Min240 results, but never Min5", async () => {
+  const db = fakeConnection();
+  const store = createLocalSqliteStore(db);
+  await store.initialize();
+
+  await store.getLatestHarsiResults(100, "Min15", "2026-11-24");
+  assert.match(db.queries.at(-1).statement, /LEFT JOIN mexc_daily_vwap/);
+  assert.deepEqual(db.queries.at(-1).values, ["2026-11-24", 100]);
+
+  await store.getLatestHarsiResults(100, "Min60", "2026-11-24");
+  assert.match(db.queries.at(-1).statement, /LEFT JOIN mexc_daily_vwap/);
+  assert.deepEqual(db.queries.at(-1).values, ["2026-11-24", 100]);
+
+  await store.getLatestHarsiResults(100, "Min240", "2026-11-24");
+  assert.match(db.queries.at(-1).statement, /mexc_harsi_results_4h/);
+  assert.match(db.queries.at(-1).statement, /LEFT JOIN mexc_daily_vwap/);
+  assert.deepEqual(db.queries.at(-1).values, ["2026-11-24", 100]);
+
+  await store.getLatestHarsiResults(100, "Min5", "2026-11-24");
+  assert.doesNotMatch(db.queries.at(-1).statement, /mexc_daily_vwap/);
+  assert.deepEqual(db.queries.at(-1).values, [100]);
+
+  const latestResultsSql = db.queries.at(-1).statement;
+  assert.match(latestResultsSql, /MAX\(open_time\) AS latest_open_time/);
+  assert.match(latestResultsSql, /GROUP BY symbol/);
+  assert.match(latestResultsSql, /latest_key\.latest_open_time = latest\.open_time/);
+  assert.doesNotMatch(latestResultsSql, /ROW_NUMBER\(\) OVER/);
+});
+
+test("saved 4h result compatibility method reads direct 4h HARSI rows with daily VWAP", async () => {
+  const db = fakeConnection();
+  const store = createLocalSqliteStore(db);
+  await store.initialize();
+
+  await store.getLatestFourHourResults(100);
+  assert.match(db.queries.at(-1).statement, /mexc_harsi_results_4h/);
+  assert.match(db.queries.at(-1).statement, /LEFT JOIN mexc_daily_vwap/);
+  assert.deepEqual(db.queries.at(-1).values, ["2026-12-06", 100]);
 });
 
 test("saved daily VWAP is joined to Min15 and Min5 results, but not Min60", async () => {
