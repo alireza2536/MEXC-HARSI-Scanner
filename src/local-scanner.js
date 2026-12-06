@@ -113,11 +113,10 @@ const MIN_HARSI_HISTORY_CANDLES = HARSI_LENGTH + 1;
 const PERSISTENCE_BATCH_SIZE = 50;
 
 class IncompleteCandleHistoryError extends Error {
-  constructor(expected, received, rollingWindowInvalid = false) {
+  constructor(expected, received) {
     super(`History is incomplete or non-consecutive: expected at least ${expected} consecutive closed candles for HARSI, received ${received} valid candles`);
     this.name = "IncompleteCandleHistoryError";
     this.code = "INCOMPLETE_CANDLE_HISTORY";
-    this.rollingWindowInvalid = rollingWindowInvalid;
   }
 }
 
