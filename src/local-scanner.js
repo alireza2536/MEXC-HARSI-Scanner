@@ -937,7 +937,7 @@ export async function runLocalHarsiScan({ mexc, store, maxPrice, nowMs, eligible
         if (!current || !previous || priceFilterCandles?.length !== 2) {
           throw new Error("The two latest closed candles required by the price filter are unavailable.");
         }
-        if (!currentHarsi || !Number.isFinite(Number(currentHarsi.ha_close))) {
+        if (!currentHarsi || typeof currentHarsi.ha_close !== "number" || !Number.isFinite(currentHarsi.ha_close)) {
           throw new Error("HARSI value is unavailable for the latest closed candle.");
         }
         if (Date.parse(current.open_time) !== expectedLastOpenMs
