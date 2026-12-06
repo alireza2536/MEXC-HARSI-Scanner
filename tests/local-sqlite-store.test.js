@@ -1001,6 +1001,35 @@ test("compact incremental HARSI state stores calculation state and only two filt
   assert.deepEqual(db.events, ["begin", "rollback"]);
 });
 
+test("price-filter reader restores the two closed candles per symbol in chronological order", async () => {
+  const db = fakeConnection();
+  const store = createLocalSqliteStore(db);
+  await store.initialize();
+  const older = candle("BTC_USDT", "2026-12-05T22:00:00.000Z", 300000, 1);
+  const newer = candle("BTC_USDT", "2026-12-05T22:05:00.000Z", 300000, 2);
+  const other = candle("ETH_USDT", "2026-12-05T22:05:00.000Z", 300000, 3);
+  db.query = async (statement, values) => {
+    db.queries.push({ statement, values });
+    if (statement.includes("FROM mexc_price_filter_candles")
+        && statement.includes("candle_json")) {
+      return { values: [
+        { symbol: "BTC_USDT", open_time: older.open_time, candle_json: JSON.stringify(older) },
+        { symbol: "BTC_USDT", open_time: newer.open_time, candle_json: JSON.stringify(newer) },
+        { symbol: "ETH_USDT", open_time: other.open_time, candle_json: JSON.stringify(other) }
+      ] };
+    }
+    return { values: [] };
+  };
+
+  const rows = await store.getPriceFilterCandlesBatch(
+    ["BTC_USDT", "ETH_USDT", "SOL_USDT"], "Min5"
+  );
+  assert.deepEqual(rows.BTC_USDT, [older, newer]);
+  assert.deepEqual(rows.ETH_USDT, [other]);
+  assert.deepEqual(rows.SOL_USDT, []);
+  assert.match(db.queries.at(-1).statement, /ORDER BY symbol ASC, open_time ASC/);
+});
+
 test("HARSI state and price-filter candles validate independently", async () => {
   const db = fakeConnection();
   const store = createLocalSqliteStore(db);
