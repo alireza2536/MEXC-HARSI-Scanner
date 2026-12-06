@@ -104,7 +104,7 @@ test("HARSI calculates from available history while keeping RSI length fixed at 
 
 test("RSI open follows the previous close RSI with Pine nz fallback on the first valid bar", () => {
   const rows = calculateHarsi(makeCandles(288));
-  assert.equal(rows.length, 78);
+  assert.equal(rows.length, 287);
 
   // The first valid RSI bar falls back to its own close RSI via nz(closeRSI[1], closeRSI).
   assert.ok(Math.abs(rows[0].rsi_open - rows[0].rsi_close) < 1e-10);
@@ -197,7 +197,7 @@ test("HARSI single-candle calculation matches full result for out-of-order input
 });
 
 test("HARSI single-candle calculation returns null for an unavailable target candle", () => {
-  const candles = makeCandles(210);
+  const candles = makeCandles(1);
   assert.equal(calculateHarsiForCandle(candles, candles.at(-1).open_time), null);
   assert.equal(calculateHarsiForCandle(makeCandles(288), "not-a-candle"), null);
 });
@@ -250,15 +250,15 @@ test("persistable HARSI state: 4800-candle history plus updates exactly matches 
   assert.deepEqual([...initial.rows, ...updated.rows], fullRows);
 });
 
-test("persisted HARSI state drops six warm-up-only RSI totals after candle 211", () => {
+test("persisted HARSI state drops six initial seed totals after 210 changes", () => {
   const candles = makeCandles(260, "COMPACT_STATE_USDT");
-  const warmup = calculateHarsiWithState(candles.slice(0, 210));
+  const firstPart = calculateHarsiWithState(candles.slice(0, 210));
   for (const key of ["closeState", "highState", "lowState"]) {
-    assert.ok("initialGainTotal" in warmup.state.harsiState[key]);
+    assert.ok("initialGainTotal" in firstPart.state.harsiState[key]);
     assert.ok("initialLossTotal" in warmup.state.harsiState[key]);
   }
 
-  const initialized = calculateHarsiWithState(candles.slice(210, 211), warmup.state);
+  const initialized = calculateHarsiWithState(candles.slice(210, 211), firstPart.state);
   const state = initialized.state.harsiState;
   for (const key of ["closeState", "highState", "lowState"]) {
     assert.ok(!("initialGainTotal" in state[key]));
@@ -272,7 +272,7 @@ test("persisted HARSI state drops six warm-up-only RSI totals after candle 211",
 
   const continued = calculateHarsiWithState(candles.slice(211), initialized.state);
   assert.deepEqual(
-    [...warmup.rows, ...initialized.rows, ...continued.rows],
+    [...firstPart.rows, ...initialized.rows, ...continued.rows],
     calculateHarsi(candles)
   );
 });
