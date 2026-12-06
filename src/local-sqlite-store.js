@@ -1,6 +1,6 @@
 const DATABASE_NAME = "harsi_local";
 const DATABASE_VERSION = 1;
-const HISTORY_CANDLES = 2323;
+const HISTORY_CANDLES = 4800;
 const RESULT_RETENTION_DAYS = 7;
 
 const SCHEMA = [
@@ -483,11 +483,7 @@ export function createLocalSqliteStore(sqliteConnection) {
             if (operations.length >= 500) await flushOperations();
           }
           queueOperation({ statement: candleStatement, values: valuesFor(item.current, CANDLE_COLUMNS) });
-          // Min5 HARSI is written later in one deferred batch after all candle
-          // rows have been persisted and read back from SQLite.
-          if (timeframe !== "Min5") {
-            queueOperation({ statement: harsiStatement, values: valuesFor(item.currentHarsi, HARSI_COLUMNS) });
-          }
+          queueOperation({ statement: harsiStatement, values: valuesFor(item.currentHarsi, HARSI_COLUMNS) });
           if (operations.length >= 500) await flushOperations();
 
         }
