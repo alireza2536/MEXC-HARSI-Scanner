@@ -654,6 +654,23 @@ test("cancelled limiter waits record only elapsed cooldown time", async () => {
   assert.ok(metrics.cooldownWaitTotalMs <= metrics.limiterWaitTotalMs);
 });
 
+test("a new cooldown invalidates queued reservations and preserves spacing after release", async () => {
+  const limiter = createMexcRequestLimiter();
+  await limiter(undefined, "/api/v1/contract/kline/");
+
+  const firstPending = limiter(undefined, "/api/v1/contract/kline/").then(() => Date.now());
+  const secondPending = limiter(undefined, "/api/v1/contract/kline/").then(() => Date.now());
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  limiter.deferFor(150);
+
+  const [firstReleasedAt, secondReleasedAt] = await Promise.all([firstPending, secondPending]);
+  assert.ok(
+    secondReleasedAt - firstReleasedAt >= 90,
+    `queued requests were released only ${secondReleasedAt - firstReleasedAt}ms apart after cooldown`
+  );
+});
+
+
 test("adaptive request pacing never drops below 100ms", async () => {
   const { createMexcRequestLimiter } = await import("../src/mexc-client.js");
   const limiter = createMexcRequestLimiter();
