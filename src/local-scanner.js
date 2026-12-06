@@ -473,7 +473,7 @@ export async function getLocalHistoricalCandles(store, mexc, symbol, currentOpen
         (timingMetrics.historySymbolsWithRemainingMissingCandles || 0) + 1;
     }
   }
-  // A full 2323-candle warmup is used to closely match TradingView; HARSI RSI(210) requires
+  // A full 4800-candle warmup is used to closely match TradingView; HARSI RSI(210) requires
   // 211 consecutive closed candles (210 price changes). Use the latest uninterrupted run.
   const consecutiveHistory = getConsecutiveCandleTail(merged, expectedLastOpen, intervalMs);
   if (consecutiveHistory.length < MIN_HARSI_HISTORY_CANDLES) {
@@ -785,7 +785,7 @@ export async function runLocalHarsiScan({ mexc, store, maxPrice, nowMs, eligible
 
         validCurrentCandles += 1;
         if (timeframe === "Min15") {
-          // The 2323-candle history is consecutive and ends at the last
+          // The 4800-candle history is consecutive and ends at the last
           // closed 15m candle. Retain only today's rows, not the full history.
           const utcDayStart = new Date(serverNowMs);
           utcDayStart.setUTCHours(0, 0, 0, 0);
