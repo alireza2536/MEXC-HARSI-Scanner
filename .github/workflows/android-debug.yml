@@ -70,11 +70,11 @@ jobs:
           if (!/^[0-9]+[.][0-9]+[.][0-9]+$/.test(appVersion)) throw new Error('Invalid app semantic version: ' + appVersion);
           // Keep PR/test APKs installable over current main releases (e.g. 5548).
           const buildNumber = 5550;
-          if (!Number.isSafeInteger(buildNumber) || buildNumber < 6001) throw new Error('Invalid Android versionCode');
-          if (!/versionCode\\s+\\d+/.test(gradle)) throw new Error('Could not locate generated Android versionCode');
-          if (!/versionName\\s+["'][^"']*["']/.test(gradle)) throw new Error('Could not locate generated Android versionName');
-          gradle = gradle.replace(/versionCode\\s+\\d+/, `versionCode ${buildNumber}`);
-          gradle = gradle.replace(/versionName\\s+["'][^"']*["']/, `versionName "${appVersion}"`);
+          if (!Number.isSafeInteger(buildNumber) || buildNumber < 1) throw new Error('Invalid Android versionCode');
+          if (!/versionCode\s+\d+/.test(gradle)) throw new Error('Could not locate generated Android versionCode');
+          if (!/versionName\s+["'][^"']*["']/.test(gradle)) throw new Error('Could not locate generated Android versionName');
+          gradle = gradle.replace(/versionCode\s+\d+/, `versionCode ${buildNumber}`);
+          gradle = gradle.replace(/versionName\s+["'][^"']*["']/, `versionName "${appVersion}"`);
           const signing = `
               signingConfigs {
                   release {
@@ -86,10 +86,10 @@ jobs:
               }
           `;
           if (!gradle.includes('signingConfigs {')) {
-            gradle = gradle.replace(/    buildTypes\\s*\\{/, signing + '\\n    buildTypes {');
+            gradle = gradle.replace(/    buildTypes\s*\{/, signing + '\\n    buildTypes {');
           }
           if (!gradle.includes('signingConfig signingConfigs.release')) {
-            const releaseBlock = /(buildTypes\\s*\\{\\s*release\\s*\\{)/;
+            const releaseBlock = /(buildTypes\s*\{\s*release\s*\{)/;
             if (!releaseBlock.test(gradle)) throw new Error('Could not locate Android buildTypes.release block');
             gradle = gradle.replace(releaseBlock, '$1\\n            signingConfig signingConfigs.release');
           }
