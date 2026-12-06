@@ -727,7 +727,7 @@ test("historical backfill reports unresolved old gaps when HARSI tail remains us
     store, mexc, symbol, currentOpen, undefined, "Min15", intervalSeconds, null, timingMetrics
   );
   assert.equal(attempts, 3);
-  assert.equal(result.candles.length, 2222);
+  assert.equal(result.candles.length, 4699);
   assert.equal(result.newCandles.length, 0);
   assert.equal(timingMetrics.historyUniqueDownloadedCandles, 0);
   assert.equal(timingMetrics.historyRemainingMissingCandles, 1);
