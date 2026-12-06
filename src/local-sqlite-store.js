@@ -230,7 +230,7 @@ export function createLocalSqliteStore(sqliteConnection) {
           [directFourHourMigration]
         );
         if (!migration.values?.length) {
-          await sqliteConnection.beginTransaction();
+          await sqliteConnection.execute("BEGIN");
           try {
             await sqliteConnection.execute("DELETE FROM mexc_harsi_results_4h");
             await sqliteConnection.execute("DELETE FROM mexc_futures_ohlcv_4h");
@@ -246,9 +246,9 @@ export function createLocalSqliteStore(sqliteConnection) {
               "INSERT INTO mexc_schema_migrations (migration_id) VALUES (?)",
               [directFourHourMigration]
             );
-            await sqliteConnection.commitTransaction();
+            await sqliteConnection.execute("COMMIT");
           } catch (error) {
-            await sqliteConnection.rollbackTransaction();
+            await sqliteConnection.execute("ROLLBACK");
             throw error;
           }
         }
