@@ -4,6 +4,7 @@ import android.Manifest;
 import android.content.Intent;
 import android.content.IntentFilter;
 import android.content.ContentValues;
+import android.database.Cursor;
 import android.net.Uri;
 import android.net.ConnectivityManager;
 import android.net.Network;
@@ -134,23 +135,61 @@ public class BackgroundScanPlugin extends Plugin {
             call.reject("محتوا یا نام فایل معتبر نیست.");
             return;
         }
+        boolean overwrite = call.getBoolean("overwrite", true);
         try {
             ContentValues values = new ContentValues();
             values.put(MediaStore.MediaColumns.DISPLAY_NAME, fileName);
-            values.put(MediaStore.MediaColumns.MIME_TYPE, "text/plain");
+            values.put(MediaStore.MediaColumns.MIME_TYPE, fileName.toLowerCase().endsWith(".json")
+                ? "application/json" : "text/plain");
             Uri uri;
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                values.put(MediaStore.MediaColumns.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS + "/Harsi");
+                String relativePath = Environment.DIRECTORY_DOWNLOADS + "/Harsi/";
+                android.content.ContentResolver resolver = getContext().getContentResolver();
+                String selection = MediaStore.MediaColumns.DISPLAY_NAME + "=? AND "
+                    + MediaStore.MediaColumns.RELATIVE_PATH + "=?";
+                try (Cursor cursor = resolver.query(
+                    MediaStore.Downloads.EXTERNAL_CONTENT_URI,
+                    new String[] { MediaStore.MediaColumns._ID },
+                    selection,
+                    new String[] { fileName, relativePath },
+                    null
+                )) {
+                    if (cursor != null && cursor.moveToFirst()) {
+                        if (!overwrite) {
+                            call.resolve(new com.getcapacitor.JSObject()
+                                .put("fileName", fileName)
+                                .put("location", "Downloads/Harsi/" + fileName)
+                                .put("alreadyExists", true));
+                            return;
+                        }
+                        do {
+                            long existingId = cursor.getLong(0);
+                            Uri existingUri = android.content.ContentUris.withAppendedId(
+                                MediaStore.Downloads.EXTERNAL_CONTENT_URI, existingId
+                            );
+                            resolver.delete(existingUri, null, null);
+                        } while (cursor.moveToNext());
+                    }
+                }
+                values.put(MediaStore.MediaColumns.RELATIVE_PATH, relativePath);
                 values.put(MediaStore.MediaColumns.IS_PENDING, 1);
-                uri = getContext().getContentResolver().insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values);
+                uri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values);
             } else {
                 java.io.File dir = new java.io.File(getContext().getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS), "Harsi");
                 if (!dir.exists() && !dir.mkdirs()) throw new java.io.IOException("ساخت پوشه دانلود ناموفق بود.");
                 java.io.File file = new java.io.File(dir, fileName);
-                try (OutputStream out = new java.io.FileOutputStream(file)) {
+                if (file.exists() && !overwrite) {
+                    call.resolve(new com.getcapacitor.JSObject()
+                        .put("fileName", fileName)
+                        .put("location", file.getAbsolutePath())
+                        .put("alreadyExists", true));
+                    return;
+                }
+                try (OutputStream out = new java.io.FileOutputStream(file, false)) {
                     out.write(content.getBytes(StandardCharsets.UTF_8));
                 }
-                call.resolve(new com.getcapacitor.JSObject().put("fileName", fileName).put("location", file.getAbsolutePath()));
+                call.resolve(new com.getcapacitor.JSObject()
+                    .put("fileName", fileName).put("location", file.getAbsolutePath()).put("alreadyExists", false));
                 return;
             }
             if (uri == null) throw new java.io.IOException("ساخت فایل در پوشه دانلود ناموفق بود.");
@@ -163,7 +202,10 @@ public class BackgroundScanPlugin extends Plugin {
                 done.put(MediaStore.MediaColumns.IS_PENDING, 0);
                 getContext().getContentResolver().update(uri, done, null, null);
             }
-            call.resolve(new com.getcapacitor.JSObject().put("fileName", fileName).put("location", "Downloads/Harsi/" + fileName));
+            call.resolve(new com.getcapacitor.JSObject()
+                .put("fileName", fileName)
+                .put("location", "Downloads/Harsi/" + fileName)
+                .put("alreadyExists", false));
         } catch (Exception error) {
             call.reject("ذخیره فایل در پوشه دانلود ناموفق بود: " + error.getMessage(), error);
         }
