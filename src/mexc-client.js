@@ -288,9 +288,9 @@ export function createMexcRequestLimiter() {
           // more than the time actually spent waiting.
           let remainingWaitMs = actualWaitMs;
           for (const [prefix, plannedDuration] of [
+            ["cooldown", cooldownWaitMs],
             ["globalQueue", globalQueueWaitMs],
-            ["endpointPacing", endpointPacingWaitMs],
-            ["cooldown", cooldownWaitMs]
+            ["endpointPacing", endpointPacingWaitMs]
           ]) {
             const duration = Math.min(remainingWaitMs, plannedDuration);
             if (duration <= 0) continue;
