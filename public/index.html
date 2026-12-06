@@ -390,7 +390,9 @@
         const failureLabels = {
           timeout: "Timeout", transport: "Network", http_429: "HTTP 429",
           http_5xx: "HTTP 5xx", http_error: "HTTP other", api_rate_limit: "API limit",
-          api_error: "API error", json_parse: "JSON", validation_or_other: "Other"
+          api_error: "API error", json_parse: "JSON", network_pause: "Network pause",
+          route_probe_timeout: "Probe timeout", route_probe_error: "Probe error",
+          validation_or_other: "Other"
         };
         const categorizedFailures = Object.entries(requests.failureCategories || {})
           .filter(([, count]) => Number(count) > 0)
@@ -399,7 +401,7 @@
         const failureSamples = Array.isArray(requests.failureSamples) ? requests.failureSamples : [];
         if (failureSamples.length) {
           requestParts.push("نمونه خطا: " + failureSamples.map((sample) => [
-            sample.category, sample.route, sample.timeframe, sample.symbol,
+            sample.category, sample.route, sample.path, sample.timeframe, sample.symbol,
             sample.stage, sample.httpStatus ? "HTTP " + sample.httpStatus : "",
             sample.durationMs != null ? msValue(sample.durationMs) : ""
           ].filter(Boolean).join("/")).join("; "));
