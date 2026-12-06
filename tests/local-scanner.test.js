@@ -147,7 +147,7 @@ test("15-minute scanner uses only the last fully closed candle for HARSI and res
   assert.equal(Object.isFrozen(progress[0].errors), true);
   assert.equal(Object.isFrozen(progress[0].errorCounts), true);
   assert.equal(calls.maxPrice, null);
-  assert.equal(calls.pruneResults, 1);
+  assert.equal(calls.pruneResults, 0);
   assert.equal(calls.pruneHistory, 0);
   // The complete 15m history already includes today's closed candles, so VWAP reuses it.
   assert.equal(calls.candleRequests, 0);
