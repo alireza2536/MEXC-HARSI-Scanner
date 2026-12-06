@@ -255,8 +255,8 @@ async function startAndroidLocalAppOnce({ onStatus } = {}) {
     let progressPublishTimer = null;
 
     try {
-      const initialWorkerCount = 15;
-      const minWorkerCount = 15;
+      const initialWorkerCount = 8;
+      const minWorkerCount = 4;
       const maxWorkerCount = 30;
       requestLimiter.resetMetrics?.();
       const dailyVwapCache = new Map();
