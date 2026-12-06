@@ -237,7 +237,7 @@ function isRetryableHistoryRequestError(error) {
 
 // Coalesce the active workers' history reads into bounded multi-symbol queries.
 // Each returned symbol keeps its own latest N candles; groups never mix histories.
-export function createHistoricalCandleBatchLoader(store, beforeOpenTime, limit = HISTORY_CANDLES, timeframe = "Min15", timingMetrics = null) {
+export function createHistoricalCandleBatchLoader(store, beforeOpenTime, limit = HISTORY_CANDLES_BY_TIMEFRAME[timeframe], timeframe = "Min15", timingMetrics = null) {
   const pending = [];
   let scheduled = false;
 
@@ -293,7 +293,7 @@ export function createHistoricalCandleBatchLoader(store, beforeOpenTime, limit =
 export async function getLocalHistoricalCandles(store, mexc, symbol, currentOpen, signal, timeframe, candleSeconds, historicalLoader = null, timingMetrics = null) {
   if (signal?.aborted) throw new DOMException("Scan was stopped.", "AbortError");
   const intervalMs = candleSeconds * 1000;
-  const historyLimit = historyLimit_BY_TIMEFRAME[timeframe];
+  const historyLimit = HISTORY_CANDLES_BY_TIMEFRAME[timeframe];
   if (!historyLimit) throw new TypeError('Unsupported HARSI history timeframe: ' + timeframe);
   const expectedStartOpen = (currentOpen - historyLimit * candleSeconds) * 1000;
   const expectedLastOpen = (currentOpen - candleSeconds) * 1000;
@@ -482,10 +482,10 @@ export async function getLocalHistoricalCandles(store, mexc, symbol, currentOpen
   // A full 4800-candle warmup is used to closely match TradingView; HARSI RSI(210) requires
   // 211 consecutive closed candles (210 price changes). Use the latest uninterrupted run.
   const consecutiveHistory = getConsecutiveCandleTail(merged, expectedLastOpen, intervalMs);
-  if (consecutiveHistory.length < MIN_HARSI_historyLimit) {
+  if (consecutiveHistory.length < MIN_HARSI_HISTORY_CANDLES) {
     addScanCount(timingMetrics, "historyIncompleteSymbols");
     throw new IncompleteCandleHistoryError(
-      MIN_HARSI_historyLimit,
+      MIN_HARSI_HISTORY_CANDLES,
       consecutiveHistory.length
     );
   }
