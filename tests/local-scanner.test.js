@@ -62,7 +62,7 @@ test("scanner prunes expired HARSI using MEXC server time rather than the device
 import test from "node:test";
 import assert from "node:assert/strict";
 import { createHistoricalCandleBatchLoader, getLocalHistoricalCandles, getSharedDailyVwap, runLocalHarsiScan } from "../src/local-scanner.js";
-import { aggregateRollingFourHourCandles, calculateDailyVwap } from "../src/vwap.js";
+import { calculateDailyVwap } from "../src/vwap.js";
 import { calculateHarsi } from "../src/harsi.js";
 
 const INTERVAL_SECONDS = 900;
@@ -293,15 +293,13 @@ test("local scanner fetches and persists 4h candles directly from MEXC", async (
   assert.equal(Object.hasOwn(summary.results[0], "vwapDaily"), false);
 });
 
-test("hourly scanner does not invalidate 4h rows for a temporary MEXC network error", async () => {
+test("hourly scanner reports temporary MEXC network errors without affecting direct 4h data", async () => {
   const currentOpen = Math.floor(CURRENT_OPEN / 3600) * 3600;
   const nowMs = (currentOpen + 60) * 1000;
-  let invalidationCount = 0;
   const store = {
     async initialize() {},
     async pruneExpiredHarsi() {},
     async getHistoricalCandles() { return []; },
-    async persistRollingFourHourBatch() { invalidationCount += 1; },
     async pruneCandleHistory() {},
     async upsertCandles() {}
   };
@@ -314,7 +312,6 @@ test("hourly scanner does not invalidate 4h rows for a temporary MEXC network er
   const summary = await runLocalHarsiScan({
     mexc, store, maxPrice: 30, nowMs, timeframe: "Min60"
   });
-  assert.equal(invalidationCount, 0);
   assert.equal(summary.failedContracts, 1);
 });
 
@@ -466,67 +463,6 @@ test("5-minute scanner calculates HARSI incrementally during the fetch worker", 
   assert.equal(typeof summary.timingMetrics.harsiCalculationMs, "number");
   assert.equal(typeof summary.timingMetrics.sqlitePersistenceMs, "number");
 });
-
-test("rolling 4-hour aggregation builds two overlapping-window source candles", () => {
-  const start = Date.parse("2026-11-26T00:00:00.000Z");
-  const hourly = Array.from({ length: 8 }, (_, index) => ({
-    symbol: "BTC_USDT",
-    open_time: new Date(start + index * 3600000).toISOString(),
-    close_time: new Date(start + (index + 1) * 3600000).toISOString(),
-    open_price: 100 + index,
-    high_price: 105 + index,
-    low_price: 95 + index,
-    close_price: 102 + index,
-    volume: 10 + index,
-    amount: 1000 + index
-  }));
-  const first = aggregateRollingFourHourCandles(hourly);
-  assert.equal(first.length, 2);
-  assert.equal(first[0].open_time, hourly[0].open_time);
-  assert.equal(first[0].close_time, hourly[3].close_time);
-  assert.equal(first[0].open_price, hourly[0].open_price);
-  assert.equal(first[0].high_price, hourly[3].high_price);
-  assert.equal(first[0].low_price, hourly[0].low_price);
-  assert.equal(first[0].close_price, hourly[3].close_price);
-  assert.equal(first[0].volume, 46);
-  assert.equal(first[0].amount, 4006);
-  assert.equal(first[1].open_time, hourly[4].open_time);
-  assert.equal(first[1].close_time, hourly[7].close_time);
-
-  const shifted = aggregateRollingFourHourCandles(hourly.slice(1).concat([{
-    ...hourly[7],
-    open_time: new Date(start + 8 * 3600000).toISOString(),
-    close_time: new Date(start + 9 * 3600000).toISOString(),
-    open_price: 108, high_price: 113, low_price: 103, close_price: 110
-  }]));
-  assert.equal(shifted.length, 2);
-  assert.equal(shifted[0].open_time, hourly[1].open_time);
-  assert.equal(shifted[1].open_time, hourly[5].open_time);
-
-  const reversed = aggregateRollingFourHourCandles([...hourly].reverse());
-  assert.deepEqual(reversed, first);
-});
-
-test("rolling 4-hour aggregation rejects missing or non-consecutive hourly candles", () => {
-  const start = Date.parse("2026-11-26T00:00:00.000Z");
-  const hourly = Array.from({ length: 8 }, (_, index) => ({
-    symbol: "BTC_USDT",
-    open_time: new Date(start + index * 3600000).toISOString(),
-    close_time: new Date(start + (index + 1) * 3600000).toISOString(),
-    open_price: 100, high_price: 101, low_price: 99, close_price: 100,
-    volume: 1, amount: 100
-  }));
-  assert.deepEqual(aggregateRollingFourHourCandles(hourly.slice(0, 7)), []);
-  const gap = hourly.map((candle, index) => index === 4
-    ? { ...candle, open_time: new Date(start + 5 * 3600000).toISOString() }
-    : candle);
-  assert.deepEqual(aggregateRollingFourHourCandles(gap), []);
-  const missingPrice = hourly.map((candle, index) => index === 6
-    ? { ...candle, close_price: null }
-    : candle);
-  assert.deepEqual(aggregateRollingFourHourCandles(missingPrice), []);
-});
-
 
 test("HARSI scanner accepts exactly 211 consecutive closed candles for RSI(210)", async () => {
   const symbol = "NEW_LISTING_USDT";
@@ -817,23 +753,4 @@ test("daily VWAP returns null when today's candles have no positive valid volume
 });
 
 
-test("rolling 4-hour aggregation preserves zero defaults and rejects non-finite totals", () => {
-  const start = Date.parse("2026-11-26T00:00:00.000Z");
-  const hourly = Array.from({ length: 8 }, (_, index) => ({
-    symbol: "BTC_USDT",
-    open_time: new Date(start + index * 3600000).toISOString(),
-    close_time: new Date(start + (index + 1) * 3600000).toISOString(),
-    open_price: 100, high_price: 101, low_price: 99, close_price: 100,
-    volume: 1, amount: 10
-  }));
-  hourly[0] = { ...hourly[0], volume: null, amount: null };
-  const aggregated = aggregateRollingFourHourCandles(hourly);
-  assert.equal(aggregated.length, 2);
-  assert.equal(aggregated[0].volume, 3);
-  assert.equal(aggregated[0].amount, 30);
 
-  const invalidVolume = hourly.map((item, index) => index === 2
-    ? { ...item, volume: Number.NaN }
-    : item);
-  assert.deepEqual(aggregateRollingFourHourCandles(invalidVolume), []);
-});
