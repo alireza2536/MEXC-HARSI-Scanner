@@ -237,7 +237,7 @@ test("local scanner supports the 1-hour timeframe with hourly candle spacing", a
   assert.equal(persistedTimeframe, "Min60");
   const fourHour = summary.results.find((row) => row.timeframe === "Min240");
   assert.ok(fourHour);
-  assert.equal(fourHour.previousCandleClose, history.at(-8).close_price);
+  assert.equal(fourHour.previousCandleClose, history.at(-5).close_price);
   assert.equal(fourHour.candleClose, history.at(-1).close_price);
   assert.equal(Object.hasOwn(fourHour, "vwapDaily"), false);
 });
