@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { calculateHarsi, calculateHarsiForCandle, calculateHarsiForOrderedCandle, calculateHarsiIncremental } from "../src/harsi.js";
+import { calculateHarsi, calculateHarsiForCandle, calculateHarsiForOrderedCandle, calculateHarsiIncremental, calculateHarsiWithState } from "../src/harsi.js";
 
 function makeCandles(count, symbol = "TEST_USDT") {
   return Array.from({ length: count }, (_, index) => {
@@ -234,4 +234,35 @@ test("2400 candles: full HARSI equals 2323-history plus 77 stateful updates for 
     assert.equal(incremental.updateRows.length, 77, symbol);
     assert.deepEqual(incremental.updateRows.at(-1), fullRows.at(-1), symbol);
   }
+});
+
+
+test("persistable HARSI state: 4800-candle history plus updates exactly matches a full calculation", () => {
+  const candles = makeCandles(4877, "STATE_TEST_USDT");
+  const fullRows = calculateHarsi(candles);
+  const initial = calculateHarsiWithState(candles.slice(0, 4800));
+  assert.equal(initial.state.processedCandles, 4800);
+  assert.equal(initial.state.calculationVersion, "jayrogers-pine-v4-length-210-smoothing-1");
+  const updated = calculateHarsiWithState(candles.slice(4800), initial.state);
+  assert.equal(updated.state.processedCandles, 4877);
+  assert.deepEqual([...initial.rows, ...updated.rows], fullRows);
+});
+
+test("persistable HARSI state continues RSI warm-up for a newly listed symbol with short history", () => {
+  const candles = makeCandles(260, "NEW_LISTING_USDT");
+  const initial = calculateHarsiWithState(candles.slice(0, 120));
+  assert.equal(initial.rows.length, 0);
+  assert.equal(initial.state.processedCandles, 120);
+  const next = calculateHarsiWithState(candles.slice(120, 200), initial.state);
+  const last = calculateHarsiWithState(candles.slice(200), next.state);
+  assert.deepEqual([...initial.rows, ...next.rows, ...last.rows], calculateHarsi(candles));
+  assert.equal(last.state.processedCandles, 260);
+});
+
+test("persistable HARSI state rejects a calculation-version mismatch", () => {
+  const initial = calculateHarsiWithState(makeCandles(250));
+  assert.throws(() => calculateHarsiWithState(makeCandles(1), {
+    ...initial.state,
+    calculationVersion: "old-version"
+  }), /incompatible/);
 });
