@@ -802,10 +802,10 @@ test("5-minute scanner preserves incremental HARSI state when no new closed cand
     processedCandles: previousCalculation.state.processedCandles,
     calculationVersion: previousCalculation.state.calculationVersion,
     lastCandleOpenTime: closedHistory.at(-1).open_time,
-    filterCandles: closedHistory.slice(-2),
     pendingHourlyCandle: null
   };
   const persistedStates = [];
+  const persistedFilterCandles = [];
   let persistedBatch = null;
   const store = {
     async initialize() {},
@@ -830,6 +830,9 @@ test("5-minute scanner preserves incremental HARSI state when no new closed cand
     async persistIncrementalHarsiStates(items, timeframe) {
       persistedStates.push(...items);
       assert.equal(timeframe, undefined);
+    },
+    async persistPriceFilterCandles(items) {
+      persistedFilterCandles.push(...items);
     },
     async pruneCandleHistory(timeframe) {
       assert.equal(timeframe, "Min5");
@@ -863,9 +866,15 @@ test("5-minute scanner preserves incremental HARSI state when no new closed cand
     persistedStates[0].lastCandleOpenTime,
     previousState.lastCandleOpenTime
   );
+  assert.equal(persistedFilterCandles.length, 1);
   assert.deepEqual(
-    persistedStates[0].filterCandles,
-    previousState.filterCandles,
-    "The two saved filter candles must remain unchanged."
+    persistedFilterCandles[0].candles,
+    closedHistory.slice(-2),
+    "The two price-filter candles must be saved independently of HARSI state."
+  );
+  assert.equal(
+    Object.hasOwn(persistedStates[0], "filterCandles"),
+    false,
+    "HARSI state must not contain price-filter candle data."
   );
 });
