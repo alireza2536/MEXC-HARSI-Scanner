@@ -215,8 +215,8 @@ function isRetryableHistoryRequestError(error) {
     if (current.name === "TimeoutError") return true;
     if (current.name === "AbortError") return false;
     const message = String(current.message || "");
-    if (/\\bMEXC HTTP 5\\d\\d\\b/i.test(message)
-        || /timed?\\s*out|timeout|ETIMEDOUT|signal timed out/i.test(message)
+    if (/\bMEXC HTTP 5\d\d\b/i.test(message)
+        || /timed?\s*out|timeout|ETIMEDOUT|signal timed out/i.test(message)
         || /failed to fetch|network request failed|load failed|ECONN(?:RESET|REFUSED|ABORTED)?|ENOTFOUND|EAI_AGAIN|socket hang up|network error/i.test(message)) {
       return true;
     }
