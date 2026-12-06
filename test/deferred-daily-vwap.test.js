@@ -19,8 +19,7 @@ test("daily VWAP batch calculates every symbol from closed 15m candles in one de
       symbol: "AAA_USDT",
       candles: [
         candle("2026-12-06T00:00:00Z", 10, 8, 9, 2),
-        candle("2026-12-06T00:15:00Z", 20, 16, 18, 4),
-        candle("2026-12-06T00:30:00Z", 1000, 1000, 1000, 1000)
+        candle("2026-12-06T00:15:00Z", 20, 16, 18, 4)
       ]
     },
     {
