@@ -896,11 +896,26 @@ test("real SQLite replaces stale 4h rows with exactly two fresh rolling aggregat
   const current = rollingCandles.at(-1);
 
   await store.beginScanTransaction();
-  const aggregates = await store.persistCurrentBatch([{
+  await store.persistCurrentBatch([{
     current,
-    rollingCandles,
     currentHarsi: harsiRow(current)
   }], "Min60");
+  const aggregate = (offset) => {
+    const group = rollingCandles.slice(offset, offset + 4);
+    return {
+      symbol: "BTC_USDT",
+      open_time: group[0].open_time,
+      close_time: group[3].close_time,
+      open_price: group[0].open_price,
+      high_price: Math.max(...group.map((row) => row.high_price)),
+      low_price: Math.min(...group.map((row) => row.low_price)),
+      close_price: group[3].close_price,
+      volume: group.reduce((sum, row) => sum + row.volume, 0),
+      amount: group.reduce((sum, row) => sum + row.amount, 0)
+    };
+  };
+  const aggregates = [aggregate(0), aggregate(4)];
+  await store.persistRollingFourHourBatch(aggregates, ["BTC_USDT"]);
   await store.commitScan({
     timeframes: ["Min60"],
     refreshEntries: [],
