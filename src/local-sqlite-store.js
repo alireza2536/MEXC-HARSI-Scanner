@@ -176,24 +176,6 @@ function valuesFor(row, columns) {
   return columns.map((column) => row[column] ?? null);
 }
 
-function validateStoredFilterCandles(filterCandles, lastCandleOpenTime) {
-  if (typeof lastCandleOpenTime !== "string"
-      || !Number.isFinite(Date.parse(lastCandleOpenTime))
-      || !Array.isArray(filterCandles) || filterCandles.length !== 2
-      || !filterCandles.every((candle) =>
-        candle && typeof candle.open_time === "string"
-        && Number.isFinite(Date.parse(candle.open_time))
-        && Number.isFinite(Number(candle.close_price))
-      )
-      || Date.parse(filterCandles[0].open_time)
-        >= Date.parse(filterCandles[1].open_time)
-      || Date.parse(filterCandles[1].open_time)
-        !== Date.parse(lastCandleOpenTime)) {
-    throw new TypeError("Invalid price-filter data: exactly two ordered candles must end at the saved checkpoint.");
-  }
-  return filterCandles;
-}
-
 function upsertStatement(table, columns) {
   const placeholders = columns.map(() => "?").join(", ");
   const updates = columns
