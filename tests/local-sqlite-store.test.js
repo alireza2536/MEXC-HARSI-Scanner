@@ -1030,7 +1030,7 @@ test("compact incremental HARSI state stores calculation state and only two filt
   assert.deepEqual(db.events, ["begin", "rollback"]);
 });
 
-test("compact incremental HARSI state rejects unsupported timeframes and excess filter candles", async () => {
+test("HARSI state and price-filter candles validate independently", async () => {
   const db = fakeConnection();
   const store = createLocalSqliteStore(db);
   await store.initialize();
@@ -1042,11 +1042,10 @@ test("compact incremental HARSI state rejects unsupported timeframes and excess 
   };
   await assert.rejects(store.persistIncrementalHarsiStates([{
     symbol: "BTC_USDT", timeframe: "Min30", state,
-    lastCandleOpenTime: null, filterCandles: []
+    lastCandleOpenTime: "2026-12-06T10:00:00.000Z"
   }]), /Invalid incremental HARSI state/);
-  await assert.rejects(store.persistIncrementalHarsiStates([{
-    symbol: "BTC_USDT", timeframe: "Min5", state,
-    lastCandleOpenTime: null, filterCandles: [1, 2, 3]
-  }]), /Invalid incremental HARSI state/);
+  await assert.rejects(store.persistPriceFilterCandles([{
+    symbol: "BTC_USDT", timeframe: "Min5", candles: [1, 2, 3]
+  }]), /Invalid price-filter candle row/);
   await store.rollbackScanTransaction();
 });
