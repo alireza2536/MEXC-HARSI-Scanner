@@ -1,21 +1,27 @@
 import http from "node:http";
 import { validateKlineRange } from "./mexc-kline-limits.mjs";
+import { createSharedMexcUpstreamLimiter, getRetryAfterMs } from "./mexc-upstream-limiter.mjs";
 
 const PORT = Number(process.env.PORT || 10000);
 const UPSTREAM = "https://contract.mexc.com";
 const UPSTREAM_TIMEOUT_MS = 15_000;
 const MAX_BODY_BYTES = 12 * 1024 * 1024;
-const MAX_IN_FLIGHT = 40;
-const RATE_PER_SECOND = 12;
-const RATE_BURST = 30;
+const MAX_IN_FLIGHT = 8;
+const MAX_PENDING = 120;
+const UPSTREAM_SPACING_MS = 200;
+const DEFAULT_UPSTREAM_COOLDOWN_MS = 30_000;
 const CACHE_TTL_MS = {
   "/api/v1/contract/ping": 2_000,
   "/api/v1/contract/detail": 30_000,
   "/api/v1/contract/ticker": 3_000
 };
 const cache = new Map();
-const clients = new Map();
+const upstreamLimiter = createSharedMexcUpstreamLimiter({
+  spacingMs: UPSTREAM_SPACING_MS,
+  defaultCooldownMs: DEFAULT_UPSTREAM_COOLDOWN_MS
+});
 let inFlight = 0;
+let queued = 0;
 
 const allowedOrigins = new Set([
   "capacitor://localhost",
@@ -43,25 +49,6 @@ function applyCors(request, response) {
   response.setHeader("access-control-allow-methods", "GET, OPTIONS");
   response.setHeader("access-control-allow-headers", "Accept");
   response.setHeader("access-control-max-age", "600");
-  return true;
-}
-
-function isRateAllowed(ip) {
-  const now = Date.now();
-  const current = clients.get(ip) || { tokens: RATE_BURST, updatedAt: now };
-  current.tokens = Math.min(RATE_BURST, current.tokens + ((now - current.updatedAt) / 1000) * RATE_PER_SECOND);
-  current.updatedAt = now;
-  if (current.tokens < 1) {
-    clients.set(ip, current);
-    return false;
-  }
-  current.tokens -= 1;
-  clients.set(ip, current);
-  if (clients.size > 10_000) {
-    for (const [key, value] of clients) {
-      if (now - value.updatedAt > 60_000) clients.delete(key);
-    }
-  }
   return true;
 }
 
@@ -128,19 +115,37 @@ async function proxyRequest(path, url, response) {
     return;
   }
 
-  if (inFlight >= MAX_IN_FLIGHT) {
-    return sendJson(response, 503, { success: false, code: "PROXY_BUSY", message: "Proxy is busy; retry shortly." });
+  if (inFlight >= MAX_IN_FLIGHT && queued >= MAX_PENDING) {
+    return sendJson(response, 503, { success: false, code: "PROXY_BUSY", message: "Proxy queue is full; retry shortly." });
   }
 
   const upstreamUrl = new URL(path, UPSTREAM);
   for (const [name, value] of url.searchParams) upstreamUrl.searchParams.set(name, value);
-  inFlight += 1;
+  let slotQueued = false;
+  let requestStarted = false;
+  queued += 1;
+  slotQueued = true;
   try {
+    await upstreamLimiter.waitForSlot();
+    queued -= 1;
+    slotQueued = false;
+    inFlight += 1;
+    requestStarted = true;
     const upstream = await fetch(upstreamUrl, {
       method: "GET",
       headers: { accept: "application/json" },
       signal: AbortSignal.timeout(UPSTREAM_TIMEOUT_MS)
     });
+    if (upstream.status === 429) {
+      const retryAfterMs = getRetryAfterMs(upstream.headers.get("retry-after"));
+      upstreamLimiter.deferFor(retryAfterMs ?? DEFAULT_UPSTREAM_COOLDOWN_MS);
+      console.warn(JSON.stringify({
+        event: "mexc_upstream_rate_limited",
+        cooldownMs: retryAfterMs ?? DEFAULT_UPSTREAM_COOLDOWN_MS,
+        queuedRequests: queued,
+        inFlightRequests: inFlight
+      }));
+    }
     const body = await upstream.text();
     if (Buffer.byteLength(body, "utf8") > MAX_BODY_BYTES) {
       return sendJson(response, 502, { success: false, code: "UPSTREAM_RESPONSE_TOO_LARGE", message: "MEXC response exceeded the allowed size." });
@@ -168,7 +173,8 @@ async function proxyRequest(path, url, response) {
       message: timedOut ? "MEXC upstream request timed out." : "MEXC upstream request failed."
     });
   } finally {
-    inFlight -= 1;
+    if (slotQueued) queued = Math.max(0, queued - 1);
+    if (requestStarted) inFlight = Math.max(0, inFlight - 1);
   }
 }
 
@@ -202,12 +208,6 @@ const server = http.createServer(async (request, response) => {
       normalizedPath: path || null,
       receivedQuery
     });
-  }
-
-  const forwarded = request.headers["x-forwarded-for"]?.split(",")[0]?.trim();
-  const ip = forwarded || request.socket.remoteAddress || "unknown";
-  if (!isRateAllowed(ip)) {
-    return sendJson(response, 429, { success: false, code: "PROXY_RATE_LIMIT", message: "Too many requests; retry shortly." }, { "retry-after": "1" });
   }
 
   await proxyRequest(path, url, response);
