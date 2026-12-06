@@ -86,6 +86,7 @@ const SCHEMA = [
     updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
     PRIMARY KEY (symbol, open_time)
   )`,
+  `DROP INDEX IF EXISTS idx_local_ohlcv_4h_symbol_time`,
   `CREATE TABLE IF NOT EXISTS mexc_harsi_results_4h (
     symbol TEXT NOT NULL, open_time TEXT NOT NULL, close_time TEXT NOT NULL,
     rsi_open REAL, rsi_high REAL, rsi_low REAL, rsi_close REAL,
@@ -531,6 +532,130 @@ export function createLocalSqliteStore(sqliteConnection) {
         await executeScanOperations(operations, signal);
         return operations.length;
       }, signal);
+    },
+    async persistDailyVwapBatch(rows, signal) {
+      throwIfAborted(signal);
+      if (!Array.isArray(rows)) throw new TypeError("Daily VWAP rows must be an array.");
+      if (rows.length === 0) return 0;
+      await initialize();
+      return serializeWrite(async () => {
+        throwIfAborted(signal);
+        if (!scanTransactionActive) throw new Error("Daily VWAP persistence requires an active scan transaction.");
+        const statement = `INSERT INTO mexc_daily_vwap
+          (symbol, utc_date, vwap_daily, daily_candle_count)
+          VALUES (?, ?, ?, ?)
+          ON CONFLICT(symbol, utc_date) DO UPDATE SET
+            vwap_daily = excluded.vwap_daily,
+            daily_candle_count = excluded.daily_candle_count,
+            updated_at = CURRENT_TIMESTAMP`;
+        const operations = rows.map((row) => {
+          if (typeof row.symbol !== "string" || !row.symbol
+              || typeof row.utc_date !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(row.utc_date)
+              || !Number.isInteger(row.daily_candle_count) || row.daily_candle_count < 0
+              || (row.vwap_daily !== null && !Number.isFinite(row.vwap_daily))) {
+            throw new TypeError("Invalid daily VWAP row.");
+          }
+          return {
+            statement,
+            values: [row.symbol, row.utc_date, row.vwap_daily, row.daily_candle_count]
+          };
+        });
+        await executeScanOperations(operations, signal);
+        return operations.length;
+      }, signal);
+    },
+    async commitScan(
+      { timeframes = [], refreshEntries = [], serverNowIso = new Date().toISOString() } = {},
+      signal,
+      { onStage = null, onBeforeCommit = null } = {}
+    ) {
+      throwIfAborted(signal);
+      await initialize();
+      if (!scanTransactionActive) throw new Error("No active scan transaction to commit.");
+      const touchedTimeframes = new Set(timeframes);
+      const harsiCleanupOperations = [];
+      const candleCleanupOperations = [];
+      const dailyVwapCleanupOperations = [];
+      const refreshOperations = [];
+
+      for (const timeframe of touchedTimeframes) {
+        const tables = tablesFor(timeframe);
+        const cutoff = new Date(Date.parse(serverNowIso) - RESULT_RETENTION_DAYS * 86400000).toISOString();
+        harsiCleanupOperations.push({
+          statement: `DELETE FROM ${tables.harsi} WHERE close_time < ?`,
+          values: [cutoff]
+        });
+        candleCleanupOperations.push({
+          statement: candleRetentionStatement(tables.candles, timeframe),
+          values: []
+        });
+        // Shared daily VWAP is cleaned once below, not once per scanner timeframe.
+      }
+
+      for (const { timeframe, candleCloseTime } of refreshEntries) {
+        if (!touchedTimeframes.has(timeframe)) {
+          throw new Error(`Refresh timestamp supplied without scan data for ${timeframe}.`);
+        }
+        refreshOperations.push({
+          statement: `INSERT INTO mexc_timeframe_refresh_state (timeframe, candle_open_time, updated_at)
+            VALUES (?, ?, ?)
+            ON CONFLICT(timeframe) DO UPDATE SET
+              candle_open_time = excluded.candle_open_time,
+              updated_at = excluded.updated_at`,
+          values: [timeframe, candleCloseTime, candleCloseTime]
+        });
+      }
+
+      const vwapCutoffDate = new Date(Date.parse(serverNowIso) - RESULT_RETENTION_DAYS * 86400000)
+        .toISOString().slice(0, 10);
+      dailyVwapCleanupOperations.push({
+        statement: "DELETE FROM mexc_daily_vwap WHERE utc_date < ?",
+        values: [vwapCutoffDate]
+      });
+      const totalOperationCount = harsiCleanupOperations.length
+        + candleCleanupOperations.length + dailyVwapCleanupOperations.length + refreshOperations.length;
+      const finalizationStartedAt = Date.now();
+      const timingMetrics = {};
+      try {
+        await serializeWrite(async () => {
+          const runFinalizationStage = async (name, metricKey, operations) => {
+            throwIfAborted(signal);
+            onStage?.(name);
+            const stageStartedAt = Date.now();
+            try {
+              await executeTimedStage(name, () => executeScanOperations(operations, signal));
+            } finally {
+              timingMetrics[metricKey] = Date.now() - stageStartedAt;
+            }
+          };
+          await runFinalizationStage("پاک‌سازی نتایج HARSI", "harsiCleanupMs", harsiCleanupOperations);
+          await runFinalizationStage("پاک‌سازی تاریخچه کندل‌ها", "candleCleanupMs", candleCleanupOperations);
+          await runFinalizationStage("پاک‌سازی تاریخچه VWAP روزانه", "dailyVwapCleanupMs", dailyVwapCleanupOperations);
+          await runFinalizationStage("ذخیره زمان‌های به‌روزرسانی", "refreshStateWriteMs", refreshOperations);
+          throwIfAborted(signal);
+          // This is the single point after which rollback is no longer safe:
+          // all cancellable cleanup has completed and COMMIT is about to begin.
+          onBeforeCommit?.();
+          throwIfAborted(signal);
+          const commitStartedAt = Date.now();
+          try {
+            await executeTimedStage("COMMIT تراکنش", () => sqliteConnection.commitTransaction());
+          } finally {
+            timingMetrics.sqliteCommitMs = Date.now() - commitStartedAt;
+          }
+          timingMetrics.scanTransactionOpenMs = Date.now()
+            - (scanTransactionStartedAt ?? finalizationStartedAt);
+          scanTransactionActive = false;
+          scanTransactionStartedAt = null;
+        }, signal);
+      } finally {
+        timingMetrics.totalFinalizationMs = Date.now() - finalizationStartedAt;
+      }
+      return {
+        operationCount: totalOperationCount,
+        timeframes: [...touchedTimeframes],
+        timingMetrics: { ...timingMetrics }
+      };
     },
     async getDailyVwap(symbol, utcDate) {
       await initialize();
