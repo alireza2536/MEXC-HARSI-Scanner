@@ -171,7 +171,7 @@ test("15-minute scanner uses only the last fully closed candle for HARSI and res
   assert.equal(Object.hasOwn(calls.persist[0], "currentVwap"), false);
 });
 
-test("local scanner supports the 1-hour timeframe with hourly candle spacing", async () => {
+test("local scanner supports 1h independently without producing derived 4h results", async () => {
   const symbol = "TEST_USDT";
   const intervalSeconds = 3600;
   const currentOpen = 1_800_000_000;
@@ -204,11 +204,6 @@ test("local scanner supports the 1-hour timeframe with hourly candle spacing", a
       persistedTimeframe = timeframe;
       assert.equal(items.length, 1);
     },
-    async persistRollingFourHourBatch(rows, symbols) {
-      assert.equal(symbols.length, 1);
-      assert.equal(symbols[0], symbol);
-      assert.equal(rows.length, 2);
-    },
     async pruneCandleHistory(timeframe) { assert.equal(timeframe, "Min60"); },
     async upsertCandles() { assert.fail("A complete hourly cache must not be backfilled."); }
   };
@@ -235,83 +230,67 @@ test("local scanner supports the 1-hour timeframe with hourly candle spacing", a
   assert.equal(summary.candleOpenTime, history.at(-1).open_time);
   assert.equal(summary.candleCloseTime, history.at(-1).close_time);
   assert.equal(persistedTimeframe, "Min60");
-  const fourHour = summary.results.find((row) => row.timeframe === "Min240");
-  assert.ok(fourHour);
-  assert.equal(fourHour.previousCandleClose, history.at(-5).close_price);
-  assert.equal(fourHour.candleClose, history.at(-1).close_price);
-  assert.equal(Object.hasOwn(fourHour, "vwapDaily"), false);
+  assert.equal(summary.results.length, 1);
+  assert.equal(summary.results[0].timeframe, "Min60");
 });
 
-test("hourly scanner invalidates stale 4h rows when backfilled history is incomplete", async () => {
-  const currentOpen = Math.floor(CURRENT_OPEN / 3600) * 3600;
+test("local scanner fetches and persists 4h candles directly from MEXC", async () => {
+  const symbol = "DIRECT_4H_USDT";
+  const intervalSeconds = 14400;
+  const currentOpen = Math.floor(CURRENT_OPEN / intervalSeconds) * intervalSeconds;
   const nowMs = (currentOpen + 60) * 1000;
-  const invalidated = [];
-  const store = {
-    async initialize() {},
-    async pruneExpiredHarsi() {},
-    async getHistoricalCandles() { return []; },
-    async persistRollingFourHourBatch(rows, symbols) { invalidated.push(...symbols); assert.equal(rows.length, 0); },
-    async pruneCandleHistory() {},
-    async upsertCandles() {}
+  const fourHourCandle = (openSeconds, index) => {
+    const base = 100 + index * 0.01;
+    return {
+      symbol,
+      open_time: new Date(openSeconds * 1000).toISOString(),
+      close_time: new Date((openSeconds + intervalSeconds) * 1000).toISOString(),
+      open_price: base, high_price: base + 1, low_price: base - 1,
+      close_price: base + 0.25, volume: 10, amount: 1000
+    };
   };
-  const mexc = {
-    async getServerTimeMs() { return nowMs; },
-    async getEligibleUsdtContracts() { return [{ symbol: "GAP_USDT", lastPrice: 1 }]; },
-    async getCandles(_symbol, timeframe) {
-      assert.equal(timeframe, "Min60");
-      return [];
-    }
-  };
-
-  const summary = await runLocalHarsiScan({
-    mexc, store, maxPrice: 30, nowMs, timeframe: "Min60"
-  });
-  assert.deepEqual(invalidated, ["GAP_USDT"]);
-  assert.equal(summary.failedContracts, 0);
-  assert.equal(summary.skippedContracts, 1);
-  assert.equal(summary.errorCounts.insufficient_history, 1);
-  assert.equal(summary.updatedContracts, 0);
-});
-
-test("hourly scanner preserves 4h rows when available history is below HARSI warmup and latest candles are valid", async () => {
-  const currentOpen = Math.floor(CURRENT_OPEN / 3600) * 3600;
-  const nowMs = (currentOpen + 60) * 1000;
-  const invalidated = [];
-  const hourly = (openSeconds, index) => ({
-    symbol: "OLDER_GAP_USDT",
-    open_time: new Date(openSeconds * 1000).toISOString(),
-    close_time: new Date((openSeconds + 3600) * 1000).toISOString(),
-    open_price: 100 + index, high_price: 102 + index,
-    low_price: 99 + index, close_price: 101 + index,
-    volume: 10, amount: 100
-  });
-  const partialHistory = Array.from({ length: 101 }, (_, index) =>
-    hourly(currentOpen - (101 - index) * 3600, index)
+  const history = Array.from({ length: 4800 }, (_, index) =>
+    fourHourCandle(currentOpen - (4800 - index) * intervalSeconds, index)
   );
+  let persistedTimeframe = null;
+  let requestCount = 0;
   const store = {
     async initialize() {},
     async pruneExpiredHarsi() {},
     async getHistoricalCandles() { return []; },
-    async persistRollingFourHourBatch(_rows, symbols) { invalidated.push(...symbols); },
-    async pruneCandleHistory() {},
-    async upsertCandles() {}
+    async persistCurrentBatch(items, timeframe) {
+      persistedTimeframe = timeframe;
+      assert.equal(items.length, 1);
+      assert.equal(items[0].current.open_time, history.at(-1).open_time);
+      assert.equal(items[0].currentHarsi.open_time, history.at(-1).open_time);
+    },
+    async pruneCandleHistory(timeframe) { assert.equal(timeframe, "Min240"); },
+    async upsertCandles() { assert.fail("Initial direct 4h history must be persisted in the scan transaction."); }
   };
   const mexc = {
     async getServerTimeMs() { return nowMs; },
-    async getEligibleUsdtContracts() { return [{ symbol: "OLDER_GAP_USDT", lastPrice: 1 }]; },
-    async getCandles(_symbol, timeframe) {
-      assert.equal(timeframe, "Min60");
-      return partialHistory;
+    async getEligibleUsdtContracts() { return [{ symbol, lastPrice: 2 }]; },
+    async getCandles(requestedSymbol, timeframe, start, end) {
+      requestCount += 1;
+      assert.equal(requestedSymbol, symbol);
+      assert.equal(timeframe, "Min240");
+      return history.filter((row) => {
+        const open = Date.parse(row.open_time) / 1000;
+        return open >= start && open <= end;
+      });
     }
   };
 
-  const summary = await runLocalHarsiScan({
-    mexc, store, maxPrice: 30, nowMs, timeframe: "Min60"
-  });
-  assert.deepEqual(invalidated, []);
+  const summary = await runLocalHarsiScan({ mexc, store, maxPrice: 30, nowMs, timeframe: "Min240" });
+  assert.equal(requestCount, 3);
+  assert.equal(persistedTimeframe, "Min240");
+  assert.equal(summary.updatedContracts, 1);
   assert.equal(summary.failedContracts, 0);
-  assert.equal(summary.skippedContracts, 1);
-  assert.equal(summary.errorCounts.insufficient_history, 1);
+  assert.equal(summary.skippedContracts, 0);
+  assert.equal(summary.results.length, 1);
+  assert.equal(summary.results[0].timeframe, "Min240");
+  assert.equal(summary.results[0].candleOpenTime, history.at(-1).open_time);
+  assert.equal(Object.hasOwn(summary.results[0], "vwapDaily"), false);
 });
 
 test("hourly scanner does not invalidate 4h rows for a temporary MEXC network error", async () => {
