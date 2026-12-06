@@ -955,7 +955,7 @@ export function createLocalSqliteStore(sqliteConnection) {
     async getDailyVwapState(symbol, utcDate) {
       await initialize();
       if (typeof symbol !== "string" || !symbol.trim()
-          || typeof utcDate !== "string" || !/^\\d{4}-\\d{2}-\\d{2}$/.test(utcDate)) {
+          || typeof utcDate !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(utcDate)) {
         throw new TypeError("A symbol and UTC date are required to read daily VWAP state.");
       }
       const result = await sqliteConnection.query(
@@ -985,7 +985,7 @@ export function createLocalSqliteStore(sqliteConnection) {
             updated_at = CURRENT_TIMESTAMP`;
         const operations = rows.map((row) => {
           if (!row || typeof row.symbol !== "string" || !row.symbol.trim()
-              || typeof row.utc_date !== "string" || !/^\\d{4}-\\d{2}-\\d{2}$/.test(row.utc_date)
+              || typeof row.utc_date !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(row.utc_date)
               || !Number.isInteger(row.daily_candle_count) || row.daily_candle_count < 0
               || (row.vwap_daily !== null && !Number.isFinite(Number(row.vwap_daily)))
               || (row.last_closed_candle_open_time !== null
