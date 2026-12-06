@@ -74,6 +74,10 @@ jobs:
           let gradle = fs.readFileSync(file, 'utf8');
           const packageJson = JSON.parse(fs.readFileSync('package.json', 'utf8'));
           const appVersion = packageJson.version;
+          const capacitorConfigPath = 'capacitor.config.json';
+          const capacitorConfig = JSON.parse(fs.readFileSync(capacitorConfigPath, 'utf8'));
+          capacitorConfig.appName = `Harsi Scanner ${process.env.BUILD_NUMBER}`;
+          fs.writeFileSync(capacitorConfigPath, JSON.stringify(capacitorConfig, null, 2) + '\n');
           if (!/^\d+\.\d+\.\d+$/.test(appVersion)) throw new Error('Invalid app semantic version: ' + appVersion);
           // Keep versionCode above legacy test builds (4000+) so they can update in place.
           const buildNumber = 5000 + Number(process.env.BUILD_NUMBER);
