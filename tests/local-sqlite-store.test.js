@@ -977,25 +977,24 @@ test("compact incremental HARSI state stores calculation state and only two filt
     symbol: "BTC_USDT",
     timeframe: "Min5",
     state,
-    lastCandleOpenTime: candles[1].open_time,
-    filterCandles: candles
+    lastCandleOpenTime: candles[1].open_time
   }]);
   assert.equal(saved, 1);
-  const writes = db.sets.at(-1).set;
-  const stateWrite = writes.find((operation) =>
-    operation.statement.includes("INSERT INTO mexc_incremental_harsi_state")
-  );
-  assert.ok(stateWrite);
+  const stateWrites = db.sets.at(-1).set;
+  const stateWrite = stateWrites[0];
   assert.match(stateWrite.statement, /INSERT INTO mexc_incremental_harsi_state/);
-  assert.doesNotMatch(stateWrite.statement, /filter_candles_json/);
+  assert.doesNotMatch(stateWrite.statement, /filter_candles_json|mexc_price_filter_candles/);
   assert.equal(stateWrite.values[0], "BTC_USDT");
   assert.equal(stateWrite.values[1], "Min5");
   assert.deepEqual(JSON.parse(stateWrite.values[2]), state);
   assert.equal(stateWrite.values[3], 4800);
   assert.equal(stateWrite.values[6], null);
-  const filterWrites = writes.filter((operation) =>
-    operation.statement.includes("mexc_price_filter_candles")
-  );
+  assert.equal(stateWrites.length, 1, "HARSI state writes must not write filter candles.");
+
+  assert.equal(await store.persistPriceFilterCandles([{
+    symbol: "BTC_USDT", timeframe: "Min5", candles
+  }]), 1);
+  const filterWrites = db.sets.at(-1).set;
   assert.equal(filterWrites.length, 3);
   assert.match(filterWrites[0].statement, /DELETE FROM mexc_price_filter_candles/);
   assert.deepEqual(
@@ -1008,7 +1007,6 @@ test("compact incremental HARSI state stores calculation state and only two filt
     timeframe: "Min120",
     state,
     lastCandleOpenTime: candles[1].open_time,
-    filterCandles: candles,
     pendingHourlyCandle: candle("BTC_USDT", "2026-12-05T23:00:00.000Z", 3600000, 3)
   }]);
   const pendingWrite = db.sets.at(-1).set.find((operation) =>
