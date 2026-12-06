@@ -121,7 +121,7 @@ test("Android history requests the full window only when SQLite is empty", async
   );
 
   assert.equal(result.candles.length, 4800);
-  assert.equal(requests.length, 2);
+  assert.equal(requests.length, 3);
   assert.equal(requests[0].start, startSeconds);
   assert.equal(requests.at(-1).end, currentOpen - 1);
   assert.ok(requests.every(({ end, start }) => end - start < 2000 * intervalSeconds));
