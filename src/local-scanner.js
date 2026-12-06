@@ -247,7 +247,8 @@ function isRetryableHistoryRequestError(error) {
 
 // Coalesce the active workers' history reads into bounded multi-symbol queries.
 // Each returned symbol keeps its own latest N candles; groups never mix histories.
-export function createHistoricalCandleBatchLoader(store, beforeOpenTime, limit = historyLimitFor(timeframe), timeframe = "Min15", timingMetrics = null) {
+export function createHistoricalCandleBatchLoader(store, beforeOpenTime, limit = null, timeframe = "Min15", timingMetrics = null) {
+  limit = Number.isInteger(limit) && limit > 0 ? limit : historyLimitFor(timeframe);
   const pending = [];
   let scheduled = false;
 
