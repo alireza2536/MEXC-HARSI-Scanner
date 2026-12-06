@@ -302,10 +302,15 @@ export function createLocalSqliteStore(sqliteConnection) {
               FROM (
                 SELECT open_time, close_time, open_price, high_price, low_price,
                        close_price, volume, amount
-                FROM ${tables.candles}
-                WHERE symbol = ? AND open_time < ?
-                ORDER BY open_time DESC
-                LIMIT ?
+                FROM (
+                  SELECT open_time, close_time, open_price, high_price, low_price,
+                         close_price, volume, amount
+                  FROM ${tables.candles}
+                  WHERE symbol = ? AND open_time < ?
+                  ORDER BY open_time DESC
+                  LIMIT ?
+                ) AS newest
+                ORDER BY open_time ASC
               )) AS candles_json`
         );
         try {
@@ -316,7 +321,7 @@ export function createLocalSqliteStore(sqliteConnection) {
           compactHistories = Object.create(null);
           for (const row of result.values || []) {
             const candles = JSON.parse(row.candles_json || "[]");
-            compactHistories[row.symbol] = candles.reverse().map((values) => ({
+            compactHistories[row.symbol] = candles.map((values) => ({
               symbol: row.symbol,
               open_time: values[0],
               close_time: values[1],
