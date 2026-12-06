@@ -347,11 +347,11 @@ export function createMexcRequestLimiter() {
     metrics.rateLimitResponses += 1;
     windowRateLimits += 1;
   };
-  waitForRequestSlot.recordResponseTime = (milliseconds) => {
+  waitForRequestSlot.recordResponseTime = (milliseconds, { includeInPressureWindow = true } = {}) => {
     const elapsed = Math.max(0, Number(milliseconds) || 0);
     metrics.responseTimeTotalMs += elapsed;
     metrics.responseTimeMaxMs = Math.max(metrics.responseTimeMaxMs, elapsed);
-    windowResponseTimeTotalMs += elapsed;
+    if (includeInPressureWindow) windowResponseTimeTotalMs += elapsed;
   };
   waitForRequestSlot.getMetrics = () => ({
     ...metrics,
@@ -803,7 +803,7 @@ export class MexcClient {
         }
         if (!routeProbe) {
           if (!responseTimeRecorded) {
-            this.waitForRequestSlot.recordResponseTime?.(Date.now() - attemptStartedAt);
+            this.waitForRequestSlot.recordResponseTime?.(Date.now() - attemptStartedAt, { includeInPressureWindow: false });
           }
           if (!failureRecorded) this.waitForRequestSlot.recordFailure?.({
             pressure: Number(httpStatus) === 429 || (Number(httpStatus) >= 500 && Number(httpStatus) <= 599)
