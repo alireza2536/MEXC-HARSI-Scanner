@@ -44,7 +44,7 @@ export function startAndroidLocalApp(options = {}) {
   return androidStartupPromise;
 }
 
-async function startAndroidLocalAppOnce({ onStatus } = {}) {
+async function startAndroidLocalAppOnce({ onStatus, getMin5TestSymbols } = {}) {
   if (!Capacitor.isNativePlatform()) {
     throw new Error("Local SQLite mode is available only inside the Android app.");
   }
@@ -153,6 +153,164 @@ async function startAndroidLocalAppOnce({ onStatus } = {}) {
     }
   }
 
+  const MIN5_TEST_BASELINE_FILE = "harsi_min5_incremental_baseline.json";
+  const MIN5_TEST_UPDATE_FILE = "harsi_min5_incremental_update.json";
+  const MIN5_TEST_METADATA_KEY = "harsiMin5IncrementalBaselineV1";
+  let min5TestBaselinePromise = null;
+
+  function readMin5TestBaselineMetadata() {
+    try {
+      const raw = window.localStorage.getItem(MIN5_TEST_METADATA_KEY);
+      if (!raw) return null;
+      const value = JSON.parse(raw);
+      if (!Array.isArray(value.symbols) || value.symbols.length !== 10
+          || !value.lastOpenTimeBySymbol || typeof value.lastOpenTimeBySymbol !== "object") return null;
+      return value;
+    } catch {
+      return null;
+    }
+  }
+
+  async function ensureMin5TestBaseline() {
+    const savedMetadata = readMin5TestBaselineMetadata();
+    if (savedMetadata) return { created: false, exists: true, metadata: savedMetadata };
+    if (min5TestBaselinePromise) return min5TestBaselinePromise;
+
+    min5TestBaselinePromise = (async () => {
+      let symbols = typeof getMin5TestSymbols === "function"
+        ? getMin5TestSymbols().map((symbol) => String(symbol || "").trim()).filter(Boolean)
+        : [];
+      if (symbols.length !== 10) {
+        const rows = await store.getLatestHarsiResults(2000, "Min5");
+        rows.sort((a, b) => {
+          const av = a.ha_close === null || a.ha_close === undefined ? null : Number(a.ha_close);
+          const bv = b.ha_close === null || b.ha_close === undefined ? null : Number(b.ha_close);
+          if (av === null && bv === null) return String(a.symbol).localeCompare(String(b.symbol));
+          if (av === null) return 1;
+          if (bv === null) return -1;
+          return bv - av || String(a.symbol).localeCompare(String(b.symbol));
+        });
+        symbols = rows.slice(0, 10).map((row) => row.symbol);
+      }
+      symbols = [...new Set(symbols)];
+      if (symbols.length !== 10) {
+        return { created: false, exists: false, reason: "هنوز ۱۰ ردیف معتبر در جدول ۵ دقیقه برای تهیه فایل پایه وجود ندارد." };
+      }
+
+      const histories = await store.getHistoricalCandlesBatch(
+        symbols, "9999-12-31T23:59:59.999Z", 2323, "Min5"
+      );
+      const lastOpenTimeBySymbol = {};
+      const candlesBySymbol = {};
+      for (const symbol of symbols) {
+        const candles = histories?.[symbol] || [];
+        if (candles.length !== 2323) {
+          throw new Error(`تاریخچه ${symbol} کامل نیست؛ ${candles.length} از ۲۳۲۳ کندل دریافت شد. فایل پایه ساخته نشد.`);
+        }
+        for (let index = 1; index < candles.length; index += 1) {
+          if (Date.parse(candles[index].open_time) - Date.parse(candles[index - 1].open_time) !== 300000) {
+            throw new Error(`تاریخچه ۵ دقیقه ${symbol} پیوسته نیست؛ فایل پایه ساخته نشد.`);
+          }
+        }
+        lastOpenTimeBySymbol[symbol] = candles[candles.length - 1].open_time;
+        candlesBySymbol[symbol] = candles.map((candle) => [
+          candle.open_time, candle.close_time, candle.open_price, candle.high_price,
+          candle.low_price, candle.close_price, candle.volume, candle.amount
+        ]);
+      }
+
+      const metadata = {
+        version: 1,
+        timeframe: "Min5",
+        createdAt: new Date().toISOString(),
+        symbols,
+        lastOpenTimeBySymbol
+      };
+      const payload = {
+        schema: "harsi-min5-incremental-baseline-v1",
+        ...metadata,
+        candleFields: ["open_time", "close_time", "open_price", "high_price", "low_price", "close_price", "volume", "amount"],
+        candleCountPerSymbol: 2323,
+        candlesBySymbol
+      };
+      await BackgroundScan.saveTextToDownloads({
+        content: JSON.stringify(payload),
+        fileName: MIN5_TEST_BASELINE_FILE,
+        overwrite: true
+      });
+      window.localStorage.setItem(MIN5_TEST_METADATA_KEY, JSON.stringify(metadata));
+      const message = "فایل پایه ۲۳۲۳ کندلی برای ۱۰ ارز اول جدول در Downloads/Harsi ذخیره شد. اکنون می‌توانید به‌روزرسانی آزمایشی را اجرا کنید.";
+      const messageElement = document.getElementById("min5TestMessage");
+      if (messageElement) messageElement.textContent = message;
+      console.info("[HARSI Min5 test] baseline exported", { symbols, fileName: MIN5_TEST_BASELINE_FILE });
+      return { created: true, exists: true, metadata, message };
+    })();
+
+    try {
+      return await min5TestBaselinePromise;
+    } finally {
+      min5TestBaselinePromise = null;
+    }
+  }
+
+  async function refreshMin5Test() {
+    let metadata = readMin5TestBaselineMetadata();
+    if (!metadata) {
+      const baseline = await ensureMin5TestBaseline();
+      if (!baseline.exists) {
+        throw new Error(baseline.reason || "فایل پایه آماده نیست؛ ابتدا یک اسکن عادی ۵ دقیقه انجام دهید.");
+      }
+      return {
+        baselineCreated: true,
+        message: baseline.message || "فایل پایه ذخیره شد. اکنون دوباره دکمه آزمایش را بزنید تا فقط همان ۱۰ ارز به‌روزرسانی شوند."
+      };
+    }
+
+    const status = await refreshNow(["Min5"], { symbolSubset: metadata.symbols });
+    if (status.status !== "completed") {
+      throw new Error(status.error || "به‌روزرسانی آزمایشی با موفقیت کامل نشد؛ فایل دوم ذخیره نشد.");
+    }
+
+    const clauses = metadata.symbols.map(() => "(symbol = ? AND open_time > ?)").join(" OR ");
+    const queryValues = metadata.symbols.flatMap((symbol) => [
+      symbol, metadata.lastOpenTimeBySymbol[symbol]
+    ]);
+    const result = await db.query(
+      `SELECT symbol, open_time, close_time, open_price, high_price, low_price,
+              close_price, volume, amount
+       FROM mexc_futures_ohlcv_5m
+       WHERE (${clauses})
+       ORDER BY symbol ASC, open_time ASC`,
+      queryValues
+    );
+    const newCandles = result.values || [];
+    const payload = {
+      schema: "harsi-min5-incremental-update-v1",
+      timeframe: "Min5",
+      baselineCreatedAt: metadata.createdAt,
+      updatedAt: new Date().toISOString(),
+      symbols: metadata.symbols,
+      candleFields: ["symbol", "open_time", "close_time", "open_price", "high_price", "low_price", "close_price", "volume", "amount"],
+      newClosedCandles: newCandles,
+      scanSummary: {
+        updatedContracts: Number(status.summary?.updatedContracts) || 0,
+        failedContracts: Number(status.summary?.failedContracts) || 0,
+        skippedContracts: Number(status.summary?.skippedContracts) || 0
+      }
+    };
+    await BackgroundScan.saveTextToDownloads({
+      content: JSON.stringify(payload),
+      fileName: MIN5_TEST_UPDATE_FILE,
+      overwrite: true
+    });
+    const message = newCandles.length
+      ? `آزمایش انجام شد؛ فقط ۱۰ ارز پردازش شدند و ${newCandles.length} کندل جدید در فایل دوم ذخیره شد.`
+      : "اسکن ۱۰ ارز پایان یافت، اما هنوز کندل ۵ دقیقه‌ای جدیدی بسته نشده است. فایل دوم با فهرست خالی ذخیره شد؛ پس از بسته‌شدن کندل بعدی دوباره آزمایش کنید.";
+    const messageElement = document.getElementById("min5TestMessage");
+    if (messageElement) messageElement.textContent = message;
+    return { updated: true, newCandles: newCandles.length, message, status };
+  }
+
   let startupReady = false;
   let startupClockRetryTimer = null;
 
@@ -235,6 +393,9 @@ async function startAndroidLocalAppOnce({ onStatus } = {}) {
   await loadSavedRows();
   startupReady = true;
   publish();
+  void ensureMin5TestBaseline().catch((error) => {
+    console.warn("[HARSI Min5 test] baseline export deferred", error);
+  });
 
   function getStatus() {
     return {
@@ -256,7 +417,7 @@ async function startAndroidLocalAppOnce({ onStatus } = {}) {
     onStatus?.(getStatus());
   }
 
-  async function runScan(timeframes) {
+  async function runScan(timeframes, { symbolSubset = null } = {}) {
     if (running) return;
     running = true;
     controller = new AbortController();
@@ -399,7 +560,18 @@ async function startAndroidLocalAppOnce({ onStatus } = {}) {
       publish();
       const preparationStartedAt = Date.now();
       console.info("[Harsi startup] requesting eligible contracts");
-      const eligibleContracts = await sharedMexc.getEligibleUsdtContracts(config.maxPrice);
+      const marketContracts = await sharedMexc.getEligibleUsdtContracts(config.maxPrice);
+      const requestedSymbols = Array.isArray(symbolSubset)
+        ? new Set(symbolSubset.map((symbol) => String(symbol).toUpperCase()))
+        : null;
+      const eligibleContracts = requestedSymbols
+        ? marketContracts.filter((contract) => requestedSymbols.has(String(contract.symbol).toUpperCase()))
+        : marketContracts;
+      if (requestedSymbols && eligibleContracts.length !== requestedSymbols.size) {
+        const found = new Set(eligibleContracts.map((contract) => String(contract.symbol).toUpperCase()));
+        const missing = [...requestedSymbols].filter((symbol) => !found.has(symbol));
+        throw new Error("برخی از ۱۰ نماد آزمایشی دیگر در فهرست قراردادهای فعال MEXC نیستند: " + missing.join(", "));
+      }
       console.info("[Harsi startup] eligible contracts received", {
         count: eligibleContracts.length,
         elapsedMs: Date.now() - preparationStartedAt
@@ -792,7 +964,7 @@ async function startAndroidLocalAppOnce({ onStatus } = {}) {
   // recovery flag until a later stop() call confirms the service is stopped.
   let serviceStopUnconfirmed = false;
 
-  async function refreshNow(timeframes = ["Min15"]) {
+  async function refreshNow(timeframes = ["Min15"], options = {}) {
     // Never overlap refreshes. Do not silently ignore a tap when the
     // previous scan is still releasing its native service/refresh lock:
     // surface a retryable explanation so the user knows why nothing started.
@@ -875,7 +1047,14 @@ async function startAndroidLocalAppOnce({ onStatus } = {}) {
       console.info("[Harsi startup] beginning market-data preparation", {
         elapsedMs: Date.now() - startupStartedAt
       });
-      await runScan(selected);
+      await runScan(selected, options);
+      if (!readMin5TestBaselineMetadata() && !options.symbolSubset) {
+        await loadSavedRows();
+        publish();
+        await ensureMin5TestBaseline().catch((error) => {
+          console.warn("[HARSI Min5 test] baseline export deferred after scan", error);
+        });
+      }
       return getStatus();
     } catch (error) {
       if (cancelRequested || error?.name === "AbortError") {
@@ -941,13 +1120,15 @@ async function startAndroidLocalAppOnce({ onStatus } = {}) {
       await activeRefresh;
       return getStatus();
     },
-    refreshNow
+    refreshNow,
+    refreshMin5Test
   };
 }
 
 if (Capacitor.isNativePlatform()) {
   window.localHarsiReady = startAndroidLocalApp({
-    onStatus: (job) => window.localHarsiRender?.(job)
+    onStatus: (job) => window.localHarsiRender?.(job),
+    getMin5TestSymbols: () => window.localHarsiGetVisibleSymbols?.() || []
   }).then((runtime) => {
     window.localHarsiBridge = runtime;
     window.localHarsiRender?.(runtime.getStatus());
