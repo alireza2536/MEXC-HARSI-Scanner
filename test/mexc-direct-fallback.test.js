@@ -57,6 +57,7 @@ test("MEXC stays on proxy and retries a failed direct probe only after thirty se
     assert.equal(urls[0], config.mexcProxyBaseUrl);
     await waitFor(() => !requestLimiter.isDirectRouteProbeInFlight("server_time"));
     assert.equal(requestLimiter.isDirectRouteHealthy("server_time"), false);
+    assert.equal(requestLimiter.getMetrics().pressureFailures, 0, "a failed Direct probe must not count as MEXC pressure when Proxy succeeds");
     const directAttemptsAfterFirstProbe = urls.filter((url) => url === config.mexcDirectBaseUrl).length;
 
     await client.getServerTimeMs();
@@ -163,6 +164,7 @@ test("when both MEXC routes fail, the next request starts on the alternate route
     await assert.rejects(client.getServerTimeMs());
     await waitFor(() => !requestLimiter.isDirectRouteProbeInFlight("server_time"));
     assert.equal(requestLimiter.getPreferredRoute("server_time"), "direct");
+    assert.equal(requestLimiter.getMetrics().pressureFailures, 0, "transport failures on both routes must not count as exchange pressure");
 
     const beforeSecondRequest = urls.length;
     await assert.rejects(client.getServerTimeMs());
@@ -174,5 +176,55 @@ test("when both MEXC routes fail, the next request starts on the alternate route
     globalThis.fetch = originalFetch;
     config.mexcDirectBaseUrl = originalDirectBaseUrl;
     config.mexcProxyBaseUrl = originalProxyBaseUrl;
+  }
+});
+
+
+test("HTTP 200 with an explicit MEXC rate-limit message increases limiter pressure", async () => {
+  const originalFetch = globalThis.fetch;
+  const originalRateLimitCooldownMs = config.rateLimitCooldownMs;
+  config.rateLimitCooldownMs = 0;
+  const requestLimiter = createMexcRequestLimiter();
+  let requestCount = 0;
+  globalThis.fetch = async () => {
+    requestCount += 1;
+    return new Response(JSON.stringify({
+      success: false,
+      code: 429,
+      message: "Too many requests"
+    }), { status: 200, headers: { "content-type": "application/json" } });
+  };
+
+  try {
+    const client = new MexcClient({ requestLimiter, networkRecoveryEnabled: false });
+    await assert.rejects(client.get5mCandles("BTC_USDT", 1_800_000_000, 1_800_000_300), /Too many requests/);
+    const metrics = requestLimiter.getMetrics();
+    assert.ok(requestCount >= 1, "the mocked MEXC endpoint must be called");
+    assert.ok(metrics.rateLimitResponses >= 1, "the API-level rate limit must be counted");
+    assert.ok(metrics.pressureFailures >= 1, "the API-level rate limit must affect adaptive pressure");
+  } finally {
+    globalThis.fetch = originalFetch;
+    config.rateLimitCooldownMs = originalRateLimitCooldownMs;
+  }
+});
+
+test("network timeout failures remain diagnostic but do not increase limiter pressure", async () => {
+  const originalFetch = globalThis.fetch;
+  const requestLimiter = createMexcRequestLimiter();
+  globalThis.fetch = async () => {
+    // Ensure the diagnostic duration is measurably positive even on fast CI runners.
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    throw new TypeError("Network timeout");
+  };
+
+  try {
+    const client = new MexcClient({ requestLimiter, networkRecoveryEnabled: false });
+    await assert.rejects(client.getServerTimeMs(), /Network request failed|timed out|fallback failed/i);
+    const metrics = requestLimiter.getMetrics();
+    assert.ok(metrics.failedAttempts >= 1, "transport failures must remain visible in diagnostics");
+    assert.equal(metrics.pressureFailures, 0, "transport timeouts must not be classified as MEXC pressure");
+    assert.ok(metrics.responseTimeTotalMs > 0, "transport duration must remain in aggregate diagnostics");
+  } finally {
+    globalThis.fetch = originalFetch;
   }
 });
