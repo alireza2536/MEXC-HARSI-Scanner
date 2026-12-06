@@ -294,7 +294,7 @@ test("cancelling runLocalHarsiScan rolls back its SQLite batch and allows the ne
   try {
     await batchWriteStarted;
     assert.ok(
-      pendingWrites.some((operation) => operation.statement.includes("INSERT INTO mexc_futures_ohlcv_15m")),
+      pendingWrites.some((operation) => operation.statement.includes("INSERT INTO mexc_incremental_harsi_state")),
       "the scanner's compact checkpoint must reach the real SQLite store"
     );
     assert.equal(committedWrites.length, 0, "batch writes must remain uncommitted during the scan");
@@ -313,21 +313,12 @@ test("cancelling runLocalHarsiScan rolls back its SQLite batch and allows the ne
 
   const nextScanController = new AbortController();
   await store.beginScanTransaction(nextScanController.signal);
-  await store.persistCurrentBatch([{
-    contract: { symbol: "NEXT_SCAN_USDT", lastPrice: 2 },
-    current: {
-      symbol: "NEXT_SCAN_USDT", open_time: history.at(-1).open_time,
-      close_time: history.at(-1).close_time, open_price: 1, high_price: 2,
-      low_price: 0.9, close_price: 1.5, volume: 10, amount: 15
-    },
-    currentHarsi: {
-      symbol: "NEXT_SCAN_USDT", open_time: history.at(-1).open_time,
-      close_time: history.at(-1).close_time, rsi_open: 50, rsi_high: 51,
-      rsi_low: 49, rsi_close: 50, ha_open: 1, ha_high: 2, ha_low: 0.9,
-      ha_close: 1.5, scan_match: false, calculation_version: "test"
-    },
-    currentVwap: { utc_date: "2026-01-01", vwap_daily: 1.2, daily_candle_count: 1 }
-  }], "Min15", nextScanController.signal);
+  const nextState = { ...seededState, symbol: "NEXT_SCAN_USDT" };
+  const nextFilters = seedCandles.slice(-2).map((row) => ({ ...row, symbol: "NEXT_SCAN_USDT" }));
+  await store.persistIncrementalHarsiStates([nextState], nextScanController.signal);
+  await store.persistPriceFilterCandles([{
+    symbol: "NEXT_SCAN_USDT", timeframe: "Min15", candles: nextFilters
+  }], nextScanController.signal);
   await store.commitScan({
     timeframes: ["Min15"],
     refreshEntries: [{ timeframe: "Min15", candleCloseTime: history.at(-1).close_time }],
@@ -336,8 +327,13 @@ test("cancelling runLocalHarsiScan rolls back its SQLite batch and allows the ne
 
   assert.equal(transactionOpen, false);
   assert.ok(
-    committedWrites.some((operation) => operation.statement.includes("INSERT INTO mexc_futures_ohlcv_15m")
+    committedWrites.some((operation) => operation.statement.includes("INSERT INTO mexc_incremental_harsi_state")
       && operation.values.includes("NEXT_SCAN_USDT")),
-    "a fresh scan must be able to persist and commit after cancellation"
+    "a fresh scan must commit a compact HARSI checkpoint after cancellation"
+  );
+  assert.ok(
+    committedWrites.some((operation) => operation.statement.includes("INSERT INTO mexc_price_filter_candles")
+      && operation.values.includes("NEXT_SCAN_USDT")),
+    "a fresh scan must commit price-filter candles after cancellation"
   );
 });
