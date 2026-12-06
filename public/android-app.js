@@ -934,10 +934,7 @@ async function startAndroidLocalAppOnce({ onStatus } = {}) {
   async function downloadTenSymbolHistory() {
     if (running || refreshInFlight) throw new Error("ابتدا منتظر پایان اسکن جاری بمانید.");
     running = true;
-    activeJob = "starting";
     lastError = null;
-    currentProgress = { stage: "preparing", message: "دریافت ۲۴۰۰ کندل ۵ دقیقه‌ای برای ۱۰ ارز..." };
-    publish();
     const testClient = new MexcClient({
       requestLimiter: sharedMexcRequestLimiter,
       getDeviceNetworkStatus: () => BackgroundScan.getNetworkStatus(),
