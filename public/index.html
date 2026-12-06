@@ -98,6 +98,8 @@
     .up-to-date-dialog button{margin-top:10px;background:#1E3A8A;color:#fff}
     @media(max-width:540px){.ha-filter{padding:12px}}
 
+    .test-history-table{width:100%;border-collapse:collapse;margin-top:12px}.test-history-table th,.test-history-table td{padding:7px 3px;border-bottom:1px solid #26364d;text-align:center;font-size:12px}
+    #saveTenHistory{margin-top:10px;background:#1E3A8A;color:#fff}#tenHistoryStatus{margin:10px 0 0;text-align:center;color:#9fb0c7;font-size:12px;line-height:1.8}
     .ha-topbar{display:flex;align-items:center;justify-content:center;position:relative;min-height:42px;margin-bottom:10px}
     .ha-topbar h1{margin:0;font-size:19px}
     .ha-menu button{margin:4px 0;padding:12px;font-size:14px}
@@ -148,6 +150,18 @@
         <div id="scanErrorList" class="scan-error-list"></div>
       </div>
     </details>
+  </section>
+  <section class="panel" id="tenHistoryPanel">
+    <h2 style="margin:0;text-align:center;font-size:16px">ذخیره تاریخچه ۱۰ ارز | ۵ دقیقه</h2>
+    <p class="muted" style="text-align:center;margin:8px 0">دریافت ۲۴۰۰ کندل بسته‌شده از MEXC و ذخیره در جدول جداگانه و فایل پوشه Download/Harsi</p>
+    <button id="saveTenHistory" type="button">دریافت و ذخیره ۲۴۰۰ کندل برای ۱۰ ارز</button>
+    <p id="tenHistoryStatus" aria-live="polite">هنوز داده‌ای برای این آزمایش ذخیره نشده است.</p>
+    <div class="table-wrap">
+      <table class="test-history-table">
+        <thead><tr><th>ارز</th><th>تعداد کندل ذخیره‌شده</th></tr></thead>
+        <tbody id="tenHistoryRows"><tr><td colspan="2">—</td></tr></tbody>
+      </table>
+    </div>
   </section>
   <section class="panel">
     <div class="vwap-filter" aria-label="فیلتر عبور قیمت">
@@ -1379,6 +1393,24 @@ button.addEventListener("click",async()=>{
   }
 });
 
+const saveTenHistoryButton=document.getElementById("saveTenHistory");
+const tenHistoryStatus=document.getElementById("tenHistoryStatus");
+const tenHistoryRows=document.getElementById("tenHistoryRows");
+saveTenHistoryButton.addEventListener("click",async()=>{
+  saveTenHistoryButton.disabled=true;
+  tenHistoryStatus.textContent="در حال دریافت داده‌های واقعی از MEXC؛ لطفاً برنامه را نبندید...";
+  tenHistoryRows.innerHTML="<tr><td colspan=\"2\">در حال دریافت...</td></tr>";
+  try{
+    if(!isNativeApp()) throw new Error("این قابلیت فقط در نسخه نصب‌شده اندروید فعال است.");
+    const bridge=await window.localHarsiReady;
+    const result=await bridge.downloadTenSymbolHistory();
+    tenHistoryRows.innerHTML=result.rows.map(row=>"<tr><td>"+escapeHtml(row.symbol)+"</td><td>"+Number(row.candleCount).toLocaleString("en-US")+"</td></tr>").join("");
+    tenHistoryStatus.textContent="ذخیره شد: ۲۴٬۰۰۰ کندل واقعی در جدول SQLite و فایل "+result.location;
+  }catch(error){
+    tenHistoryStatus.textContent="خطا: "+toEnglishDigits(error?.message||String(error));
+    tenHistoryRows.innerHTML="<tr><td colspan=\"2\">ذخیره کامل نشد</td></tr>";
+  }finally{saveTenHistoryButton.disabled=false;}
+});
 refreshStatus();
 // Poll all app modes, including Android, as a fallback if a WebView status event is missed.
 setInterval(refreshStatus,3000);
