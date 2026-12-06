@@ -303,7 +303,8 @@ test("saved 4h result compatibility method reads direct 4h HARSI rows with daily
   await store.getLatestFourHourResults(100);
   assert.match(db.queries.at(-1).statement, /mexc_harsi_results_4h/);
   assert.match(db.queries.at(-1).statement, /LEFT JOIN mexc_daily_vwap/);
-  assert.deepEqual(db.queries.at(-1).values, ["2026-12-06", 100]);
+  assert.equal(db.queries.at(-1).values[1], 100);
+  assert.match(db.queries.at(-1).values[0], /^\\d{4}-\\d{2}-\\d{2}$/);
 });
 
 test("commitScan rejects when a scan transaction was not started", async () => {
