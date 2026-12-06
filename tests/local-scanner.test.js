@@ -35,16 +35,11 @@ test("daily VWAP reuses complete cached 15m candles and falls back when any inte
   assert.equal(fallbackResult.daily_candle_count, expectedCount);
 });
 
-test("scanner prunes expired HARSI using MEXC server time rather than the device clock", async () => {
+test("scanner startup no longer prunes or reads historical HARSI result rows", async () => {
   const serverNowMs = Date.parse("2026-11-30T12:00:00.000Z");
   const calls = [];
   const store = {
-    async initialize() { calls.push("initialize"); },
-    async pruneExpiredHarsi(now, timeframe) {
-      calls.push("prune");
-      assert.equal(now.toISOString(), "2026-11-30T12:00:00.000Z");
-      assert.equal(timeframe, "Min15");
-    }
+    async initialize() { calls.push("initialize"); }
   };
   const mexc = {
     async getServerTimeMs() {
@@ -56,7 +51,7 @@ test("scanner prunes expired HARSI using MEXC server time rather than the device
   };
 
   await runLocalHarsiScan({ mexc, store, maxPrice: 30, eligibleContracts: [] });
-  assert.deepEqual(calls, ["initialize", "server-time", "prune"]);
+  assert.deepEqual(calls, ["initialize", "server-time"]);
 });
 
 import test from "node:test";
