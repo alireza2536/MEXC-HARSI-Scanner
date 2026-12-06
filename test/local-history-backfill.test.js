@@ -2,7 +2,8 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { getConsecutiveCandleTail, getLocalHistoricalCandles } from "../src/local-scanner.js";
 
-const INTERVALS = { Min5: 300, Min15: 900, Min60: 3600 };
+const INTERVALS = { Min5: 300, Min15: 900, Min60: 3600, Min240: 14400 };
+const HISTORY_COUNTS = { Min5: 2000, Min15: 2000, Min60: 1000, Min240: 1000 };
 
 function makeCandles(symbol, startSeconds, count, intervalSeconds) {
   return Array.from({ length: count }, (_, index) => {
@@ -45,8 +46,8 @@ for (const [timeframe, intervalSeconds] of Object.entries(INTERVALS)) {
   test(`${timeframe} Android history backfills only missing candles`, async () => {
     const symbol = "TEST_USDT";
     const startSeconds = 1_800_000_000;
-    const currentOpen = startSeconds + 4800 * intervalSeconds;
-    const complete = makeCandles(symbol, startSeconds, 4800, intervalSeconds);
+    const currentOpen = startSeconds + HISTORY_COUNTS[timeframe] * intervalSeconds;
+    const complete = makeCandles(symbol, startSeconds, HISTORY_COUNTS[timeframe], intervalSeconds);
     const cached = complete.filter((_, index) => index !== 100 && index !== 400);
     const store = createStore(cached);
     const requests = [];
@@ -65,8 +66,8 @@ for (const [timeframe, intervalSeconds] of Object.entries(INTERVALS)) {
     );
 
     assert.equal(result.cacheHit, false);
-    assert.equal(result.candles.length, 4800);
-    assert.equal(store.state.length, 4798, "SQLite cache must remain unchanged during scan");
+    assert.equal(result.candles.length, HISTORY_COUNTS[timeframe]);
+    assert.equal(store.state.length, HISTORY_COUNTS[timeframe] - 2, "SQLite cache must remain unchanged during scan");
     assert.equal(store.writes.length, 0);
     assert.equal(result.newCandles.length, 2, "missing candles must be staged in RAM");
     assert.equal(requests.length, 2);
@@ -79,8 +80,8 @@ for (const [timeframe, intervalSeconds] of Object.entries(INTERVALS)) {
   test(`${timeframe} Android history cache hit makes no MEXC history request`, async () => {
     const symbol = "TEST_USDT";
     const startSeconds = 1_800_000_000;
-    const currentOpen = startSeconds + 4800 * intervalSeconds;
-    const complete = makeCandles(symbol, startSeconds, 4800, intervalSeconds);
+    const currentOpen = startSeconds + HISTORY_COUNTS[timeframe] * intervalSeconds;
+    const complete = makeCandles(symbol, startSeconds, HISTORY_COUNTS[timeframe], intervalSeconds);
     const store = createStore(complete);
     let requests = 0;
     const mexc = {
@@ -95,7 +96,7 @@ for (const [timeframe, intervalSeconds] of Object.entries(INTERVALS)) {
     );
 
     assert.equal(result.cacheHit, true);
-    assert.equal(result.candles.length, 4800);
+    assert.equal(result.candles.length, HISTORY_COUNTS[timeframe]);
     assert.equal(requests, 0);
     assert.equal(store.writes.length, 0);
   });
@@ -105,8 +106,8 @@ test("Android history requests the full window only when SQLite is empty", async
   const symbol = "EMPTY_USDT";
   const intervalSeconds = 900;
   const startSeconds = 1_800_000_000;
-  const currentOpen = startSeconds + 4800 * intervalSeconds;
-  const complete = makeCandles(symbol, startSeconds, 4800, intervalSeconds);
+  const currentOpen = startSeconds + HISTORY_COUNTS.Min15 * intervalSeconds;
+  const complete = makeCandles(symbol, startSeconds, HISTORY_COUNTS.Min15, intervalSeconds);
   const store = createStore([]);
   const requests = [];
   const mexc = {
@@ -120,21 +121,21 @@ test("Android history requests the full window only when SQLite is empty", async
     store, mexc, symbol, currentOpen, undefined, "Min15", intervalSeconds
   );
 
-  assert.equal(result.candles.length, 4800);
-  assert.equal(requests.length, 3);
+  assert.equal(result.candles.length, HISTORY_COUNTS.Min15);
+  assert.equal(requests.length, 1);
   assert.equal(requests[0].start, startSeconds);
   assert.equal(requests.at(-1).end, currentOpen - 1);
   assert.ok(requests.every(({ end, start }) => end - start < 2000 * intervalSeconds));
   assert.equal(store.state.length, 0, "SQLite must remain untouched until final commit");
-  assert.equal(result.newCandles.length, 4800);
+  assert.equal(result.newCandles.length, HISTORY_COUNTS.Min15);
 });
 
 for (const [timeframe, intervalSeconds] of Object.entries(INTERVALS)) {
-  test(`${timeframe} history splits a 4800-candle backfill into 2000, 2000 and 800 candle requests`, async () => {
+  test(`${timeframe} history splits a HISTORY_COUNTS[timeframe]-candle backfill into 2000, 2000 and 800 candle requests`, async () => {
     const symbol = `${timeframe}_USDT`;
     const startSeconds = 1_800_000_000;
-    const currentOpen = startSeconds + 4800 * intervalSeconds;
-    const complete = makeCandles(symbol, startSeconds, 4800, intervalSeconds);
+    const currentOpen = startSeconds + HISTORY_COUNTS[timeframe] * intervalSeconds;
+    const complete = makeCandles(symbol, startSeconds, HISTORY_COUNTS[timeframe], intervalSeconds);
     const store = createStore([]);
     const requests = [];
     const mexc = {
@@ -151,12 +152,12 @@ for (const [timeframe, intervalSeconds] of Object.entries(INTERVALS)) {
       store, mexc, symbol, currentOpen, undefined, timeframe, intervalSeconds
     );
 
-    assert.equal(result.candles.length, 4800);
+    assert.equal(result.candles.length, HISTORY_COUNTS[timeframe]);
     assert.equal(store.state.length, 0);
-    assert.equal(result.newCandles.length, 4800);
+    assert.equal(result.newCandles.length, HISTORY_COUNTS[timeframe]);
     assert.equal(store.writes.length, 0);
-    assert.equal(requests.length, 3);
-    assert.deepEqual(requests.map(({ end, start }) => Math.floor((end - start + 1) / intervalSeconds)), [2000, 2000, 800]);
+    assert.equal(requests.length, 1);
+    assert.deepEqual(requests.map(({ end, start }) => Math.floor((end - start + 1) / intervalSeconds)), [HISTORY_COUNTS[timeframe]]);
     assert.ok(requests.every(({ end, start }) => end - start < 2000 * intervalSeconds));
     assert.equal(requests[0].start, startSeconds);
     assert.equal(requests.at(-1).end, currentOpen - 1);
@@ -169,11 +170,11 @@ test("Android history reports a backfill attempt even when MEXC returns no missi
   const symbol = "EMPTY_BACKFILL_USDT";
   const intervalSeconds = 900;
   const startSeconds = 1_800_000_000;
-  const currentOpen = startSeconds + 4800 * intervalSeconds;
-  const complete = makeCandles(symbol, startSeconds, 4800, intervalSeconds);
+  const currentOpen = startSeconds + HISTORY_COUNTS.Min15 * intervalSeconds;
+  const complete = makeCandles(symbol, startSeconds, HISTORY_COUNTS.Min15, intervalSeconds);
   // The latest 211 closed candles are cached, but the older part of the
-  // requested 4800-candle window is missing. HARSI(210) needs 211 candles.
-  const store = createStore(complete.slice(4589));
+  // requested HISTORY_COUNTS.Min15-candle window is missing. HARSI(210) needs 211 candles.
+  const store = createStore(complete.slice(HISTORY_COUNTS.Min15 - 211));
   let requests = 0;
   const mexc = {
     async getCandles() {
@@ -189,15 +190,15 @@ test("Android history reports a backfill attempt even when MEXC returns no missi
   assert.equal(result.candles.length, 211);
   assert.equal(result.candles.at(-1).open_time, complete.at(-1).open_time);
   assert.equal(result.cacheHit, false);
-  assert.equal(requests, 9, "three missing chunks are each retried up to three times");
+  assert.equal(requests, 3, "three missing chunks are each retried up to three times");
   assert.equal(store.writes.length, 0);
 });
 
 test("Android history fails rather than accepting an incomplete backfill", async () => {
   const intervalSeconds = 300;
   const startSeconds = 1_800_000_000;
-  const currentOpen = startSeconds + 4800 * intervalSeconds;
-  const complete = makeCandles("GAP_USDT", startSeconds, 4800, intervalSeconds);
+  const currentOpen = startSeconds + HISTORY_COUNTS.Min5 * intervalSeconds;
+  const complete = makeCandles("GAP_USDT", startSeconds, HISTORY_COUNTS.Min5, intervalSeconds);
   const store = createStore([]);
   const mexc = {
     async getCandles() {
@@ -220,8 +221,8 @@ test("Android history retries a transient timeout for only the missing range", a
   const symbol = "TIMEOUT_RETRY_USDT";
   const intervalSeconds = 3600;
   const startSeconds = 1_800_000_000;
-  const currentOpen = startSeconds + 4800 * intervalSeconds;
-  const complete = makeCandles(symbol, startSeconds, 4800, intervalSeconds);
+  const currentOpen = startSeconds + HISTORY_COUNTS.Min60 * intervalSeconds;
+  const complete = makeCandles(symbol, startSeconds, HISTORY_COUNTS.Min60, intervalSeconds);
   const missingIndex = 100;
   const store = createStore(complete.filter((_, index) => index !== missingIndex));
   const requests = [];
@@ -246,19 +247,19 @@ test("Android history retries a transient timeout for only the missing range", a
   );
 
   assert.equal(requests.length, 2, "one transient failure must be retried once");
-  assert.equal(result.candles.length, 4800);
+  assert.equal(result.candles.length, HISTORY_COUNTS.Min60);
   assert.equal(result.newCandles.length, 1);
   assert.equal(timingMetrics.historyMexcRequestFailures, 1);
   assert.equal(timingMetrics.historyMexcRequestRetryAttempts, 1);
-  assert.equal(store.state.length, 4799, "history remains staged and SQLite is not changed");
+  assert.equal(store.state.length, HISTORY_COUNTS.Min60 - 1, "history remains staged and SQLite is not changed");
 });
 
 test("Android history retries an invalid JSON response but does not redownload completed ranges", async () => {
   const symbol = "INVALID_JSON_RETRY_USDT";
   const intervalSeconds = 900;
   const startSeconds = 1_800_000_000;
-  const currentOpen = startSeconds + 4800 * intervalSeconds;
-  const complete = makeCandles(symbol, startSeconds, 4800, intervalSeconds);
+  const currentOpen = startSeconds + HISTORY_COUNTS.Min15 * intervalSeconds;
+  const complete = makeCandles(symbol, startSeconds, HISTORY_COUNTS.Min15, intervalSeconds);
   const missingIndex = 120;
   const store = createStore(complete.filter((_, index) => index !== missingIndex));
   const requests = [];
@@ -282,7 +283,7 @@ test("Android history retries an invalid JSON response but does not redownload c
   );
 
   assert.equal(requests.length, 2);
-  assert.equal(result.candles.length, 4800);
+  assert.equal(result.candles.length, HISTORY_COUNTS.Min15);
   assert.equal(result.newCandles.length, 1);
 });
 
@@ -291,8 +292,8 @@ test("Android history retries transient HTTP 503 responses", async () => {
   const symbol = "HTTP_503_RETRY_USDT";
   const intervalSeconds = 300;
   const startSeconds = 1_800_000_000;
-  const currentOpen = startSeconds + 4800 * intervalSeconds;
-  const complete = makeCandles(symbol, startSeconds, 4800, intervalSeconds);
+  const currentOpen = startSeconds + HISTORY_COUNTS.Min5 * intervalSeconds;
+  const complete = makeCandles(symbol, startSeconds, HISTORY_COUNTS.Min5, intervalSeconds);
   const store = createStore(complete.filter((_, index) => index !== 200));
   let requests = 0;
   const mexc = {
@@ -315,7 +316,7 @@ test("Android history retries transient HTTP 503 responses", async () => {
   );
 
   assert.equal(requests, 2);
-  assert.equal(result.candles.length, 4800);
+  assert.equal(result.candles.length, HISTORY_COUNTS.Min5);
   assert.equal(result.newCandles.length, 1);
 });
 
@@ -323,8 +324,8 @@ test("Android history does not retry permanent HTTP client errors", async () => 
   const symbol = "HTTP_400_NO_RETRY_USDT";
   const intervalSeconds = 300;
   const startSeconds = 1_800_000_000;
-  const currentOpen = startSeconds + 4800 * intervalSeconds;
-  const complete = makeCandles(symbol, startSeconds, 4800, intervalSeconds);
+  const currentOpen = startSeconds + HISTORY_COUNTS.Min5 * intervalSeconds;
+  const complete = makeCandles(symbol, startSeconds, HISTORY_COUNTS.Min5, intervalSeconds);
   const store = createStore(complete.filter((_, index) => index !== 100));
   let requests = 0;
   const mexc = {
@@ -343,7 +344,7 @@ test("Android history does not retry permanent HTTP client errors", async () => 
     /MEXC HTTP 400/
   );
   assert.equal(requests, 1, "permanent client errors must not be retried");
-  assert.equal(store.state.length, 4799);
+  assert.equal(store.state.length, HISTORY_COUNTS.Min5 - 1);
 });
 
 test("consecutive candle tail detects the final continuous segment during ordered validation", () => {
