@@ -155,8 +155,10 @@ function isDirectConnectivityFailure(error, timeoutSignal, requestStage, httpSta
   );
 }
 
-function classifyMexcRequestFailure(error, { stage, httpStatus, timeoutSignal, scanSignal } = {}) {
-  if (scanSignal?.aborted || error?.name === "AbortError") return "cancelled";
+function classifyMexcRequestFailure(error, { stage, httpStatus, timeoutSignal, scanSignal, pauseSignal } = {}) {
+  if (scanSignal?.aborted) return "cancelled";
+  if (pauseSignal?.aborted) return "network_pause";
+  if (error?.name === "AbortError") return "cancelled";
   if (Number(httpStatus) === 429) return "http_429";
   if (Number(httpStatus) >= 500 && Number(httpStatus) <= 599) return "http_5xx";
   if (timeoutSignal?.aborted || error?.name === "TimeoutError"
@@ -371,6 +373,13 @@ export function createMexcRequestLimiter() {
   waitForRequestSlot.recordSuccess = (responseTimeMs = null) => {
     metrics.successfulRequests += 1;
     recordWindowResult(false, responseTimeMs);
+  };
+  waitForRequestSlot.recordDiagnosticFailure = ({ category = "validation_or_other", details = null } = {}) => {
+    failureCategories[category] = (failureCategories[category] || 0) + 1;
+    if (details) {
+      failureSamples.push({ timestamp: Date.now(), category, ...details });
+      if (failureSamples.length > 12) failureSamples.splice(0, failureSamples.length - 12);
+    }
   };
   waitForRequestSlot.recordFailure = ({ pressure = false, responseTimeMs = null, category = "validation_or_other", details = null } = {}) => {
     // Keep failedAttempts backward-compatible while adding bounded, typed diagnostics.
@@ -637,13 +646,25 @@ export class MexcClient {
               false,
               this.signal?.aborted ? 0 : 30_000
             );
+            const probeElapsedMs = Date.now() - probeStartedAt;
+            const probeMessage = String(error?.message || error);
+            const probeCategory = error?.name === "TimeoutError" || /timed?\s*out|timeout/i.test(probeMessage)
+              ? "route_probe_timeout" : "route_probe_error";
+            this.waitForRequestSlot.recordDiagnosticFailure?.({
+              category: probeCategory,
+              details: {
+                route: "direct", path, symbol: path.includes("/kline/") ? decodeURIComponent(path.split("/").at(-1) || "") : null,
+                timeframe: params.interval || null, attempt: 1, stage: "route_probe",
+                timeoutMs: 1000, durationMs: probeElapsedMs, message: probeMessage.slice(0, 180)
+              }
+            });
             console.info(JSON.stringify({
               event: "mexc_route_health_probe",
               group: routeGroup,
               route: "direct",
               outcome: this.signal?.aborted ? "cancelled" : "failed",
               timeoutMs: 1000,
-              elapsedMs: Date.now() - probeStartedAt,
+              elapsedMs: probeElapsedMs,
               error: error?.message || String(error)
             }));
           });
@@ -886,7 +907,7 @@ export class MexcClient {
           if (!failureRecorded && !this.signal?.aborted) this.waitForRequestSlot.recordFailure?.({
             pressure: Number(httpStatus) === 429 || (Number(httpStatus) >= 500 && Number(httpStatus) <= 599),
             category: classifyMexcRequestFailure(error, {
-              stage: requestStage, httpStatus, timeoutSignal, scanSignal: this.signal
+              stage: requestStage, httpStatus, timeoutSignal, scanSignal: this.signal, pauseSignal: requestPauseSignal
             }),
             details: {
               route: requestRoute, path, symbol: path.includes("/kline/") ? decodeURIComponent(path.split("/").at(-1) || "") : null,
