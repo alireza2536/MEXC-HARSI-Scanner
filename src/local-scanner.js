@@ -574,18 +574,19 @@ export async function runLocalHarsiScan({ mexc, store, maxPrice, nowMs, eligible
 
   // Load compact continuation states once before workers start.
   const incrementalStates = Object.create(null);
-  if (typeof store.getIncrementalHarsiStatesBatch !== "function"
-      || typeof store.persistIncrementalHarsiStates !== "function") {
-    throw new Error("The local store does not support incremental HARSI state persistence.");
+  const supportsIncrementalState =
+    typeof store.getIncrementalHarsiStatesBatch === "function"
+    && typeof store.persistIncrementalHarsiStates === "function";
+  if (supportsIncrementalState) {
+    const stateReadStartedAt = scanTimer();
+    for (let offset = 0; offset < contracts.length; offset += 400) {
+      throwIfAborted();
+      const symbols = contracts.slice(offset, offset + 400).map((contract) => contract.symbol);
+      const states = await store.getIncrementalHarsiStatesBatch(symbols, timeframe);
+      Object.assign(incrementalStates, states);
+    }
+    addScanTiming(timingMetrics, "incrementalHarsiStateReadMs", scanTimer() - stateReadStartedAt, contracts.length);
   }
-  const stateReadStartedAt = scanTimer();
-  for (let offset = 0; offset < contracts.length; offset += 400) {
-    throwIfAborted();
-    const symbols = contracts.slice(offset, offset + 400).map((contract) => contract.symbol);
-    const states = await store.getIncrementalHarsiStatesBatch(symbols, timeframe);
-    Object.assign(incrementalStates, states);
-  }
-  addScanTiming(timingMetrics, "incrementalHarsiStateReadMs", scanTimer() - stateReadStartedAt, contracts.length);
 
   let nextIndex = 0;
   let historyCacheHits = 0;
@@ -668,10 +669,12 @@ export async function runLocalHarsiScan({ mexc, store, maxPrice, nowMs, eligible
         const persistenceStartedAt = scanTimer();
         try {
           await store.persistCurrentBatch(batch, timeframe, signal);
-          await store.persistIncrementalHarsiStates(
-            batch.map((item) => item.incrementalState),
-            signal
-          );
+          if (supportsIncrementalState) {
+            await store.persistIncrementalHarsiStates(
+              batch.map((item) => item.incrementalState),
+              signal
+            );
+          }
         } finally {
           addScanTiming(timingMetrics, "sqlitePersistenceMs", scanTimer() - persistenceStartedAt, batch.length);
         }
