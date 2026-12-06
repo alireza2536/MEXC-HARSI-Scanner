@@ -7,7 +7,7 @@ import {
   mergeCandleHistory,
   splitCandleRangeIntoChunks
 } from "./candle-history-cache.js";
-import { aggregateRollingFourHourCandles, calculateDailyVwap, calculateDailyVwapBatch } from "./vwap.js";
+import { calculateDailyVwap, calculateDailyVwapBatch } from "./vwap.js";
 
 export async function getSharedDailyVwap({ mexc, symbol, serverNowMs, nowSeconds, cache = new Map(), cachedCandles = null, timingMetrics = null }) {
   const utcDayStart = new Date(serverNowMs);
@@ -106,7 +106,7 @@ export async function getSharedDailyVwap({ mexc, symbol, serverNowMs, nowSeconds
   return cache.get(cacheKey);
 }
 
-const TIMEFRAME_SECONDS = Object.freeze({ Min5: 300, Min15: 900, Min60: 3600 });
+const TIMEFRAME_SECONDS = Object.freeze({ Min5: 300, Min15: 900, Min60: 3600, Min240: 14400 });
 const HISTORY_CANDLES = 4800;
 // RSI(210) needs 210 price changes, so 211 consecutive closed candles.
 const MIN_HARSI_HISTORY_CANDLES = HARSI_LENGTH + 1;
@@ -479,15 +479,9 @@ export async function getLocalHistoricalCandles(store, mexc, symbol, currentOpen
   const consecutiveHistory = getConsecutiveCandleTail(merged, expectedLastOpen, intervalMs);
   if (consecutiveHistory.length < MIN_HARSI_HISTORY_CANDLES) {
     addScanCount(timingMetrics, "historyIncompleteSymbols");
-    const latestEight = consecutiveHistory.slice(-8);
-    const rollingWindowInvalid = timeframe === "Min60" && (
-      !hasCompleteCandleWindow(latestEight, 8, expectedLastOpen, intervalMs)
-      || aggregateRollingFourHourCandles(latestEight).length !== 2
-    );
     throw new IncompleteCandleHistoryError(
       MIN_HARSI_HISTORY_CANDLES,
-      consecutiveHistory.length,
-      rollingWindowInvalid
+      consecutiveHistory.length
     );
   }
 
@@ -620,10 +614,6 @@ export async function runLocalHarsiScan({ mexc, store, maxPrice, nowMs, eligible
   // Keep only today's closed 15m candle references until every symbol has
   // completed its main fetch/scan phase; VWAP is calculated in one later pass.
   const dailyVwapCandlesBySymbol = timeframe === "Min15" ? new Map() : null;
-  // Retain only the newest eight closed hourly candles per successful symbol;
-  // rolling 4h aggregation and SQLite writes happen once after all workers finish.
-  const rollingFourHourCandlesBySymbol = timeframe === "Min60" ? new Map() : null;
-  const rollingFourHourInvalidSymbols = timeframe === "Min60" ? new Set() : null;
   let persistQueue = Promise.resolve();
   let persistenceError = null;
 
@@ -810,9 +800,6 @@ export async function runLocalHarsiScan({ mexc, store, maxPrice, nowMs, eligible
         }
         throwIfAborted();
 
-        if (timeframe === "Min60") {
-          rollingFourHourCandlesBySymbol.set(contract.symbol, history.candles.slice(-8));
-        }
         pending.push({
           contract, current, previous, currentHarsi, incrementalState,
           historicalCandles: history.newCandles || []
@@ -836,14 +823,6 @@ export async function runLocalHarsiScan({ mexc, store, maxPrice, nowMs, eligible
           recordError(contract.symbol, error, "storage");
           wakeWorkers();
           return;
-        }
-        if (timeframe === "Min60"
-            && (
-              (error?.code === "INCOMPLETE_CANDLE_HISTORY" && error.rollingWindowInvalid)
-              || error?.code === "INVALID_ROLLING_4H_WINDOW"
-            )) {
-          rollingFourHourInvalidSymbols.add(contract.symbol);
-          log("rolling_4h_marked_for_deferred_invalidation", { symbol: contract.symbol });
         }
         if (error?.code === "INCOMPLETE_CANDLE_HISTORY") {
           skippedContracts += 1;
@@ -909,56 +888,6 @@ export async function runLocalHarsiScan({ mexc, store, maxPrice, nowMs, eligible
 
   if (timeframe === "Min5") {
     publishProgress(null, "harsi_completed");
-  }
-
-  if (timeframe === "Min60") {
-    publishProgress(null, "calculating_4h");
-    const calculationStartedAt = scanTimer();
-    const rollingFourHourRows = [];
-    for (const [symbol, candles] of rollingFourHourCandlesBySymbol) {
-      throwIfAborted();
-      const aggregates = aggregateRollingFourHourCandles(candles);
-      if (aggregates.length === 2) rollingFourHourRows.push(...aggregates);
-      else rollingFourHourInvalidSymbols.add(symbol);
-    }
-    addScanTiming(timingMetrics, "rollingFourHourCalculationMs", scanTimer() - calculationStartedAt, rollingFourHourCandlesBySymbol.size);
-    throwIfAborted();
-
-    publishProgress(null, "saving_4h");
-    const symbolsToReplace = [...new Set([
-      ...rollingFourHourCandlesBySymbol.keys(),
-      ...rollingFourHourInvalidSymbols
-    ])];
-    if (symbolsToReplace.length > 0) {
-      if (typeof store.persistRollingFourHourBatch !== "function") {
-        throw new Error("The local store does not support deferred rolling 4-hour persistence.");
-      }
-      const persistenceStartedAt = scanTimer();
-      await store.persistRollingFourHourBatch(rollingFourHourRows, symbolsToReplace, signal);
-      addScanTiming(timingMetrics, "rollingFourHourPersistenceMs", scanTimer() - persistenceStartedAt, symbolsToReplace.length);
-    }
-    throwIfAborted();
-
-    const fourHourRowsBySymbol = new Map();
-    for (const row of rollingFourHourRows) {
-      const pair = fourHourRowsBySymbol.get(row.symbol) || [];
-      pair.push(row);
-      fourHourRowsBySymbol.set(row.symbol, pair);
-    }
-    for (const symbol of symbolsToReplace) {
-      const pair = fourHourRowsBySymbol.get(symbol) || [];
-      const hasPair = pair.length === 2;
-      const result = {
-        timeframe: "Min240",
-        symbol,
-        candleClose: hasPair ? pair[1].close_price : null,
-        previousCandleClose: hasPair ? pair[0].close_price : null,
-        candleOpenTime: hasPair ? pair[1].open_time : null
-      };
-      results.push(result);
-      pendingProgressResults.push({ ...result });
-    }
-    publishProgress(null, "four_hour_completed");
   }
 
   if (timeframe === "Min15") {
