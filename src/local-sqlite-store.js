@@ -250,7 +250,7 @@ export function createLocalSqliteStore(sqliteConnection) {
       );
       return histories[symbol] || [];
     },
-    async getHistoricalCandlesBatch(symbols, beforeOpenTime, limit = HISTORY_CANDLES, timeframe = "Min15") {
+    async getHistoricalCandlesBatch(symbols, beforeOpenTime, limit = 2000, timeframe = "Min15") {
       await initialize();
       const uniqueSymbols = [...new Set((symbols || []).filter((symbol) => typeof symbol === "string" && symbol))];
       if (uniqueSymbols.length === 0) return Object.create(null);
