@@ -141,6 +141,10 @@ const SCHEMA = [
   )`,
   `CREATE INDEX IF NOT EXISTS idx_mexc_test_ohlcv_5m_symbol_time
     ON mexc_test_ohlcv_5m(symbol, open_time)`,
+  `CREATE TABLE IF NOT EXISTS mexc_schema_migrations (
+    migration_id TEXT PRIMARY KEY,
+    applied_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+  )`,
   `CREATE TABLE IF NOT EXISTS mexc_timeframe_refresh_state (
     timeframe TEXT PRIMARY KEY,
     candle_open_time TEXT NOT NULL,
@@ -217,6 +221,26 @@ export function createLocalSqliteStore(sqliteConnection) {
       initializationPromise = (async () => {
         await sqliteConnection.query("PRAGMA foreign_keys = ON;");
         for (const statement of SCHEMA) await sqliteConnection.execute(statement);
+        // Older app builds populated the 4h table by rolling up 1h candles.
+        // Clear that incompatible dataset exactly once before direct MEXC Hour4
+        // history is loaded, while preserving all other timeframe data.
+        const directFourHourMigration = "direct_mexc_hour4_history_v1";
+        const migration = await sqliteConnection.query(
+          "SELECT migration_id FROM mexc_schema_migrations WHERE migration_id = ? LIMIT 1",
+          [directFourHourMigration]
+        );
+        if (!migration.values?.length) {
+          await sqliteConnection.executeSet([
+            { statement: "DELETE FROM mexc_harsi_results_4h", values: [] },
+            { statement: "DELETE FROM mexc_futures_ohlcv_4h", values: [] },
+            { statement: "DELETE FROM mexc_incremental_harsi_state WHERE timeframe = ?", values: ["Min240"] },
+            { statement: "DELETE FROM mexc_timeframe_refresh_state WHERE timeframe = ?", values: ["Min240"] },
+            {
+              statement: "INSERT INTO mexc_schema_migrations (migration_id) VALUES (?)",
+              values: [directFourHourMigration]
+            }
+          ], true);
+        }
         initialized = true;
       })().catch((error) => {
         initializationPromise = null;
