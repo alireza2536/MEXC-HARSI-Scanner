@@ -834,6 +834,7 @@ export async function runLocalHarsiScan({ mexc, store, maxPrice, nowMs, eligible
         const intervalMs = candleSeconds * 1000;
         const savedState = supportsIncrementalState ? (incrementalStates[contract.symbol] || null) : null;
 
+        const harsiStartedAt = scanTimer();
         if (!supportsIncrementalState) {
           initialHistory = await getLocalHistoricalCandles(
             store, mexc, contract.symbol, currentOpen, signal, timeframe, candleSeconds,
@@ -934,6 +935,7 @@ export async function runLocalHarsiScan({ mexc, store, maxPrice, nowMs, eligible
           }
         }
 
+        addScanTiming(timingMetrics, "harsiCalculationMs", scanTimer() - harsiStartedAt);
         if (!current || !previous || priceFilterCandles?.length !== 2) {
           throw new Error("The two latest closed candles required by the price filter are unavailable.");
         }
