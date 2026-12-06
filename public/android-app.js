@@ -623,25 +623,40 @@ async function startAndroidLocalAppOnce({ onStatus } = {}) {
       }
       publish();
 
-      // Daily VWAP is produced by the 15m scan and joined only to 15m,
-      // 1h, and direct 4h results. The 5m timeframe never reads VWAP.
-      for (const timeframe of ["Min15", "Min60", "Min240"]) {
-        const summary = summaries.find((item) => item.timeframe === timeframe);
-        if (!summary) continue;
+      // Read the committed display values from the compact HARSI checkpoint
+      // and the independent two-candle price-filter table. Daily VWAP is
+      // attached only to 15m, 1h, and 4h; 5m never reads VWAP.
+      for (const summary of summaries) {
+        const timeframe = summary.timeframe;
         try {
           const utcDate = new Date(serverNowMs).toISOString().slice(0, 10);
-          const savedRows = await store.getLatestHarsiResults(2000, timeframe, utcDate);
-          const dailyVwapBySymbol = new Map((savedRows || []).map((row) => [
-            String(row.symbol).toUpperCase(),
-            row.vwap_daily === null || row.vwap_daily === undefined ? null : Number(row.vwap_daily)
-          ]));
-          summary.results = summary.results.map((item) => ({
-            ...item,
-            vwapDaily: dailyVwapBySymbol.get(String(item.symbol).toUpperCase()) ?? null
-          }));
+          const symbols = summary.results.map((item) => item.symbol);
+          const savedRows = Object.create(null);
+          for (let offset = 0; offset < symbols.length; offset += 400) {
+            const batch = await store.getIncrementalHarsiResultsBatch(
+              symbols.slice(offset, offset + 400),
+              timeframe,
+              utcDate
+            );
+            Object.assign(savedRows, batch);
+          }
+          summary.results = summary.results.map((item) => {
+            const saved = savedRows[item.symbol];
+            if (!saved) return item;
+            return {
+              ...item,
+              haClose: saved.haClose,
+              candleClose: saved.candleClose ?? item.candleClose,
+              previousCandleClose: saved.previousCandleClose ?? item.previousCandleClose,
+              candleOpenTime: saved.candleOpenTime || item.candleOpenTime,
+              ...(timeframe === "Min5" ? {} : { vwapDaily: saved.vwapDaily })
+            };
+          });
         } catch (error) {
-          console.warn("[Harsi VWAP] bulk " + timeframe + " result lookup failed", error);
-          summary.results = summary.results.map((item) => ({ ...item, vwapDaily: null }));
+          console.warn("[HARSI state] bulk " + timeframe + " result lookup failed", error);
+          if (timeframe !== "Min5") {
+            summary.results = summary.results.map((item) => ({ ...item, vwapDaily: null }));
+          }
         }
       }
 
