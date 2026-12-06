@@ -399,8 +399,11 @@ async function startAndroidLocalAppOnce({ onStatus } = {}) {
       publish();
       const preparationStartedAt = Date.now();
       console.info("[Harsi startup] requesting eligible contracts");
-      const eligibleContracts = await sharedMexc.getEligibleUsdtContracts(config.maxPrice);
+      const allEligibleContracts = await sharedMexc.getEligibleUsdtContracts(config.maxPrice);
+      // Temporary 10-symbol validation build requested for installation testing.
+      const eligibleContracts = allEligibleContracts.slice(0, 10);
       console.info("[Harsi startup] eligible contracts received", {
+        exchangeCount: allEligibleContracts.length,
         count: eligibleContracts.length,
         elapsedMs: Date.now() - preparationStartedAt
       });
