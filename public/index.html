@@ -401,11 +401,36 @@
         if (categorizedFailures.length) requestParts.push("نوع خطا: " + categorizedFailures.join(" | "));
         const failureSamples = Array.isArray(requests.failureSamples) ? requests.failureSamples : [];
         if (failureSamples.length) {
-          requestParts.push("نمونه خطا: " + failureSamples.map((sample) => [
-            sample.category, sample.route, sample.path, sample.timeframe, sample.symbol,
-            sample.stage, sample.httpStatus ? "HTTP " + sample.httpStatus : "",
-            sample.durationMs != null ? msValue(sample.durationMs) : ""
-          ].filter(Boolean).join("/")).join("; "));
+          // Collapse identical failures into one report line and list affected symbols.
+          // Duration is intentionally excluded from the signature because it varies per request.
+          const groupedFailures = new Map();
+          for (const sample of failureSamples) {
+            const signatureParts = [
+              sample.category || "",
+              sample.route || "",
+              sample.path || "",
+              sample.timeframe || "",
+              sample.stage || "",
+              sample.httpStatus || ""
+            ];
+            const signature = JSON.stringify(signatureParts);
+            if (!groupedFailures.has(signature)) {
+              groupedFailures.set(signature, {
+                description: [
+                  sample.category, sample.route, sample.path, sample.timeframe,
+                  sample.stage, sample.httpStatus ? "HTTP " + sample.httpStatus : ""
+                ].filter(Boolean).join("/"),
+                symbols: new Set()
+              });
+            }
+            const symbol = String(sample.symbol || "").trim().toUpperCase();
+            if (symbol) groupedFailures.get(signature).symbols.add(symbol);
+          }
+          const groupedLines = [...groupedFailures.values()].map((failure) =>
+            failure.description +
+            (failure.symbols.size ? " | ارزها: " + [...failure.symbols].join(", ") : "")
+          );
+          if (groupedLines.length) requestParts.push("نمونه خطا: " + groupedLines.join("; "));
         }
         if (requests.responseTimeAverageMs != null) requestParts.push("میانگین پاسخ " + msValue(requests.responseTimeAverageMs));
         if (requests.responseTimeMaxMs != null) requestParts.push("بیشترین پاسخ " + msValue(requests.responseTimeMaxMs));
