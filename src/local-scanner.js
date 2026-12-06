@@ -668,6 +668,16 @@ export async function runLocalHarsiScan({ mexc, store, maxPrice, nowMs, eligible
               signal
             );
           }
+          if (typeof store.persistPriceFilterCandles === "function") {
+            await store.persistPriceFilterCandles(
+              batch.map((item) => ({
+                symbol: item.contract.symbol,
+                timeframe,
+                candles: item.priceFilterCandles
+              })),
+              signal
+            );
+          }
         } finally {
           addScanTiming(timingMetrics, "sqlitePersistenceMs", scanTimer() - persistenceStartedAt, batch.length);
         }
@@ -801,7 +811,6 @@ export async function runLocalHarsiScan({ mexc, store, maxPrice, nowMs, eligible
           timeframe,
           state: incrementalCalculation.state,
           lastCandleOpenTime: current.open_time,
-          filterCandles: history.candles.slice(-2),
           pendingHourlyCandle: null
         };
 
@@ -823,6 +832,7 @@ export async function runLocalHarsiScan({ mexc, store, maxPrice, nowMs, eligible
 
         pending.push({
           contract, current, previous, currentHarsi, incrementalState,
+          priceFilterCandles: history.candles.slice(-2),
           historicalCandles: history.newCandles || []
         });
         if (pending.length >= PERSISTENCE_BATCH_SIZE) {
