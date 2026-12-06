@@ -279,6 +279,43 @@ test("latest HARSI display is read from compact state and separate price-filter 
   assert.deepEqual(db.queries.at(-1).values, ["Min5", "BTC_USDT"]);
 });
 
+test("compact HARSI checkpoint supplies the displayed HARSI and price-filter values", async () => {
+  const db = fakeConnection();
+  const originalQuery = db.query.bind(db);
+  db.query = async (statement, values) => {
+    if (statement.includes("FROM mexc_incremental_harsi_state state")) {
+      db.queries.push({ statement, values });
+      return {
+        values: [{
+          symbol: "BTC_USDT",
+          last_candle_open_time: "2026-11-24T00:00:00.000Z",
+          state_json: JSON.stringify({
+            harsiState: { previousHaClose: 12.75 }
+          }),
+          close_price: 102.5,
+          previous_close_price: 101.25,
+          vwap_daily: 99.5
+        }]
+      };
+    }
+    return originalQuery(statement, values);
+  };
+  const store = createLocalSqliteStore(db);
+  await store.initialize();
+  const rows = await store.getIncrementalHarsiResultsBatch(
+    ["BTC_USDT"], "Min15", "2026-11-24"
+  );
+  assert.deepEqual(rows.BTC_USDT, {
+    symbol: "BTC_USDT",
+    timeframe: "Min15",
+    candleOpenTime: "2026-11-24T00:00:00.000Z",
+    haClose: 12.75,
+    candleClose: 102.5,
+    previousCandleClose: 101.25,
+    vwapDaily: 99.5
+  });
+});
+
 test("initialization drops legacy historical HARSI result tables", async (t) => {
   const { DatabaseSync } = await import("node:sqlite");
   const database = new DatabaseSync(":memory:");
