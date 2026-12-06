@@ -166,6 +166,23 @@ function valuesFor(row, columns) {
   return columns.map((column) => row[column] ?? null);
 }
 
+function validateStoredFilterCandles(filterCandles, lastCandleOpenTime) {
+  if (typeof lastCandleOpenTime !== "string"
+      || !Number.isFinite(Date.parse(lastCandleOpenTime))
+      || !Array.isArray(filterCandles) || filterCandles.length !== 2
+      || !filterCandles.every((candle) =>
+        candle && typeof candle.open_time === "string"
+        && Number.isFinite(Date.parse(candle.open_time))
+      )
+      || Date.parse(filterCandles[0].open_time)
+        >= Date.parse(filterCandles[1].open_time)
+      || Date.parse(filterCandles[1].open_time)
+        !== Date.parse(lastCandleOpenTime)) {
+    throw new TypeError("Invalid stored HARSI filter candles: exactly two ordered candles must end at the saved checkpoint.");
+  }
+  return filterCandles;
+}
+
 function upsertStatement(table, columns) {
   const placeholders = columns.map(() => "?").join(", ");
   const updates = columns
@@ -815,14 +832,19 @@ export function createLocalSqliteStore(sqliteConnection) {
       );
       const row = result.values?.[0];
       if (!row) return null;
+      const lastCandleOpenTime = row.last_candle_open_time || null;
+      const filterCandles = validateStoredFilterCandles(
+        JSON.parse(row.filter_candles_json || "[]"),
+        lastCandleOpenTime
+      );
       return {
         symbol: row.symbol,
         timeframe: row.timeframe,
         state: JSON.parse(row.state_json),
         processedCandles: Number(row.processed_candles) || 0,
         calculationVersion: row.calculation_version,
-        lastCandleOpenTime: row.last_candle_open_time || null,
-        filterCandles: JSON.parse(row.filter_candles_json || "[]"),
+        lastCandleOpenTime,
+        filterCandles,
         pendingHourlyCandle: row.pending_1h_candle_json
           ? JSON.parse(row.pending_1h_candle_json)
           : null
@@ -847,14 +869,19 @@ export function createLocalSqliteStore(sqliteConnection) {
       );
       const states = Object.create(null);
       for (const row of result.values || []) {
+        const lastCandleOpenTime = row.last_candle_open_time || null;
+        const filterCandles = validateStoredFilterCandles(
+          JSON.parse(row.filter_candles_json || "[]"),
+          lastCandleOpenTime
+        );
         states[row.symbol] = {
           symbol: row.symbol,
           timeframe: row.timeframe,
           state: JSON.parse(row.state_json),
           processedCandles: Number(row.processed_candles) || 0,
           calculationVersion: row.calculation_version,
-          lastCandleOpenTime: row.last_candle_open_time || null,
-          filterCandles: JSON.parse(row.filter_candles_json || "[]"),
+          lastCandleOpenTime,
+          filterCandles,
           pendingHourlyCandle: row.pending_1h_candle_json
             ? JSON.parse(row.pending_1h_candle_json)
             : null
