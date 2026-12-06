@@ -86,7 +86,18 @@ const SCHEMA = [
     updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
     PRIMARY KEY (symbol, open_time)
   )`,
-  `DROP INDEX IF EXISTS idx_local_ohlcv_4h_symbol_time`,
+  `CREATE TABLE IF NOT EXISTS mexc_harsi_results_4h (
+    symbol TEXT NOT NULL, open_time TEXT NOT NULL, close_time TEXT NOT NULL,
+    rsi_open REAL, rsi_high REAL, rsi_low REAL, rsi_close REAL,
+    ha_open REAL, ha_high REAL, ha_low REAL, ha_close REAL,
+    scan_match INTEGER, calculation_version TEXT,
+    updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (symbol, open_time),
+    FOREIGN KEY (symbol, open_time)
+      REFERENCES mexc_futures_ohlcv_4h(symbol, open_time) ON DELETE CASCADE
+  )`,
+  `CREATE INDEX IF NOT EXISTS idx_local_harsi_4h_time
+    ON mexc_harsi_results_4h(close_time DESC)`,
   `CREATE TABLE IF NOT EXISTS mexc_daily_vwap (
     symbol TEXT NOT NULL,
     utc_date TEXT NOT NULL,
@@ -150,6 +161,7 @@ function tablesFor(timeframe = "Min15") {
   if (timeframe === "Min5") return { candles: "mexc_futures_ohlcv_5m", harsi: "mexc_harsi_results_5m" };
   if (timeframe === "Min15") return { candles: "mexc_futures_ohlcv_15m", harsi: "mexc_harsi_results_15m" };
   if (timeframe === "Min60") return { candles: "mexc_futures_ohlcv_1h", harsi: "mexc_harsi_results_1h" };
+  if (timeframe === "Min240") return { candles: "mexc_futures_ohlcv_4h", harsi: "mexc_harsi_results_4h" };
   throw new Error(`Unsupported timeframe: ${timeframe}`);
 }
 
@@ -241,7 +253,7 @@ export function createLocalSqliteStore(sqliteConnection) {
   }
 
   function candleRetentionStatement(table, timeframe) {
-    if (timeframe === "Min5" || timeframe === "Min15" || timeframe === "Min60") {
+    if (timeframe === "Min5" || timeframe === "Min15" || timeframe === "Min60" || timeframe === "Min240") {
       // Materialize one retention boundary per symbol. This avoids recalculating
       // the 2323rd-newest timestamp for every old candle in either scan.
       return `WITH retention_cutoffs AS MATERIALIZED (
@@ -520,194 +532,6 @@ export function createLocalSqliteStore(sqliteConnection) {
         return operations.length;
       }, signal);
     },
-    // Replace all affected rolling 4h rows in one deferred batch after the
-    // complete Min60 worker phase, within the caller-owned scan transaction.
-    async persistRollingFourHourBatch(rows, symbolsToReplace, signal) {
-      throwIfAborted(signal);
-      if (!Array.isArray(rows) || !Array.isArray(symbolsToReplace)) {
-        throw new TypeError("Rolling 4-hour rows and replacement symbols must be arrays.");
-      }
-      await initialize();
-      return serializeWrite(async () => {
-        throwIfAborted(signal);
-        if (!scanTransactionActive) throw new Error("Rolling 4-hour persistence requires an active scan transaction.");
-        const operations = [];
-        const uniqueSymbols = [...new Set(symbolsToReplace.filter((symbol) =>
-          typeof symbol === "string" && symbol.length > 0
-        ))];
-        for (let offset = 0; offset < uniqueSymbols.length; offset += 400) {
-          throwIfAborted(signal);
-          const symbols = uniqueSymbols.slice(offset, offset + 400);
-          operations.push({
-            statement: `DELETE FROM mexc_futures_ohlcv_4h
-              WHERE symbol IN (${symbols.map(() => "?").join(", ")})`,
-            values: symbols
-          });
-        }
-        const insertStatement = `INSERT INTO mexc_futures_ohlcv_4h
-          (symbol, open_time, close_time, open_price, high_price, low_price,
-           close_price, volume, amount)
-          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`;
-        for (const row of rows) {
-          throwIfAborted(signal);
-          if (!row || typeof row.symbol !== "string" || !row.symbol
-              || !Number.isFinite(Date.parse(row.open_time))
-              || !Number.isFinite(Date.parse(row.close_time))
-              || !CANDLE_COLUMNS.every((column) => column in row)) {
-            throw new TypeError("Invalid rolling 4-hour candle row.");
-          }
-          operations.push({
-            statement: insertStatement,
-            values: [row.symbol, row.open_time, row.close_time, row.open_price,
-              row.high_price, row.low_price, row.close_price, row.volume, row.amount]
-          });
-        }
-        await executeScanOperations(operations, signal);
-        return rows.length;
-      }, signal);
-    },
-    // Persist all daily VWAP values together after the complete Min15 symbol
-    // fetch phase, still inside the caller-owned scan-wide transaction.
-    async persistDailyVwapBatch(rows, signal) {
-      throwIfAborted(signal);
-      if (!Array.isArray(rows)) throw new TypeError("Daily VWAP rows must be an array.");
-      if (rows.length === 0) return 0;
-      await initialize();
-      return serializeWrite(async () => {
-        throwIfAborted(signal);
-        if (!scanTransactionActive) throw new Error("Daily VWAP persistence requires an active scan transaction.");
-        const statement = `INSERT INTO mexc_daily_vwap
-          (symbol, utc_date, vwap_daily, daily_candle_count)
-          VALUES (?, ?, ?, ?)
-          ON CONFLICT(symbol, utc_date) DO UPDATE SET
-            vwap_daily = excluded.vwap_daily,
-            daily_candle_count = excluded.daily_candle_count,
-            updated_at = CURRENT_TIMESTAMP`;
-        const operations = rows.map((row) => {
-          if (typeof row.symbol !== "string" || !row.symbol
-              || typeof row.utc_date !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(row.utc_date)
-              || !Number.isInteger(row.daily_candle_count) || row.daily_candle_count < 0
-              || (row.vwap_daily !== null && !Number.isFinite(row.vwap_daily))) {
-            throw new TypeError("Invalid daily VWAP row.");
-          }
-          return {
-            statement,
-            values: [row.symbol, row.utc_date, row.vwap_daily, row.daily_candle_count]
-          };
-        });
-        await executeScanOperations(operations, signal);
-        return operations.length;
-      }, signal);
-    },
-    async commitScan(
-      { timeframes = [], refreshEntries = [], serverNowIso = new Date().toISOString() } = {},
-      signal,
-      { onStage = null, onBeforeCommit = null } = {}
-    ) {
-      throwIfAborted(signal);
-      await initialize();
-      if (!scanTransactionActive) throw new Error("No active scan transaction to commit.");
-      const touchedTimeframes = new Set(timeframes);
-      const harsiCleanupOperations = [];
-      const candleCleanupOperations = [];
-      const dailyVwapCleanupOperations = [];
-      const refreshOperations = [];
-
-      for (const timeframe of touchedTimeframes) {
-        const tables = tablesFor(timeframe);
-        const cutoff = new Date(Date.parse(serverNowIso) - RESULT_RETENTION_DAYS * 86400000).toISOString();
-        harsiCleanupOperations.push({
-          statement: `DELETE FROM ${tables.harsi} WHERE close_time < ?`,
-          values: [cutoff]
-        });
-        candleCleanupOperations.push({
-          statement: candleRetentionStatement(tables.candles, timeframe),
-          values: []
-        });
-        // Shared daily VWAP is cleaned once below, not once per scanner timeframe.
-      }
-
-      for (const { timeframe, candleCloseTime } of refreshEntries) {
-        if (!touchedTimeframes.has(timeframe)) {
-          throw new Error(`Refresh timestamp supplied without scan data for ${timeframe}.`);
-        }
-        refreshOperations.push({
-          statement: `INSERT INTO mexc_timeframe_refresh_state (timeframe, candle_open_time, updated_at)
-            VALUES (?, ?, ?)
-            ON CONFLICT(timeframe) DO UPDATE SET
-              candle_open_time = excluded.candle_open_time,
-              updated_at = excluded.updated_at`,
-          values: [timeframe, candleCloseTime, candleCloseTime]
-        });
-      }
-
-      const vwapCutoffDate = new Date(Date.parse(serverNowIso) - RESULT_RETENTION_DAYS * 86400000)
-        .toISOString().slice(0, 10);
-      dailyVwapCleanupOperations.push({
-        statement: "DELETE FROM mexc_daily_vwap WHERE utc_date < ?",
-        values: [vwapCutoffDate]
-      });
-      const totalOperationCount = harsiCleanupOperations.length
-        + candleCleanupOperations.length + dailyVwapCleanupOperations.length + refreshOperations.length;
-      const finalizationStartedAt = Date.now();
-      const timingMetrics = {};
-      try {
-        await serializeWrite(async () => {
-          const runFinalizationStage = async (name, metricKey, operations) => {
-            throwIfAborted(signal);
-            onStage?.(name);
-            const stageStartedAt = Date.now();
-            try {
-              await executeTimedStage(name, () => executeScanOperations(operations, signal));
-            } finally {
-              timingMetrics[metricKey] = Date.now() - stageStartedAt;
-            }
-          };
-          await runFinalizationStage("پاک‌سازی نتایج HARSI", "harsiCleanupMs", harsiCleanupOperations);
-          await runFinalizationStage("پاک‌سازی تاریخچه کندل‌ها", "candleCleanupMs", candleCleanupOperations);
-          await runFinalizationStage("پاک‌سازی تاریخچه VWAP روزانه", "dailyVwapCleanupMs", dailyVwapCleanupOperations);
-          await runFinalizationStage("ذخیره زمان‌های به‌روزرسانی", "refreshStateWriteMs", refreshOperations);
-          throwIfAborted(signal);
-          // This is the single point after which rollback is no longer safe:
-          // all cancellable cleanup has completed and COMMIT is about to begin.
-          onBeforeCommit?.();
-          throwIfAborted(signal);
-          const commitStartedAt = Date.now();
-          try {
-            await executeTimedStage("COMMIT تراکنش", () => sqliteConnection.commitTransaction());
-          } finally {
-            timingMetrics.sqliteCommitMs = Date.now() - commitStartedAt;
-          }
-          timingMetrics.scanTransactionOpenMs = Date.now()
-            - (scanTransactionStartedAt ?? finalizationStartedAt);
-          scanTransactionActive = false;
-          scanTransactionStartedAt = null;
-        }, signal);
-      } finally {
-        timingMetrics.totalFinalizationMs = Date.now() - finalizationStartedAt;
-      }
-      return {
-        operationCount: totalOperationCount,
-        timeframes: [...touchedTimeframes],
-        timingMetrics: { ...timingMetrics }
-      };
-    },
-    async invalidateRollingFourHour(symbol, signal) {
-      throwIfAborted(signal);
-      if (typeof symbol !== "string" || !symbol.trim()) {
-        throw new TypeError("A symbol is required to invalidate rolling 4-hour candles.");
-      }
-      await initialize();
-      await serializeWrite(async () => {
-        throwIfAborted(signal);
-        if (!scanTransactionActive) throw new Error("Rolling 4-hour invalidation requires an active scan transaction.");
-        await sqliteConnection.executeSet([{
-          statement: "DELETE FROM mexc_futures_ohlcv_4h WHERE symbol = ?",
-          values: [symbol]
-        }], false);
-      }, signal);
-      return symbol;
-    },
     async getDailyVwap(symbol, utcDate) {
       await initialize();
       if (typeof symbol !== "string" || !symbol.trim()
@@ -724,23 +548,13 @@ export function createLocalSqliteStore(sqliteConnection) {
       return result.values?.[0] || { vwap_daily: null, daily_candle_count: 0 };
     },
     async getLatestFourHourResults(limit = 2000) {
-      await initialize();
-      const result = await sqliteConnection.query(
-        `WITH ranked AS (
-          SELECT symbol, open_time, close_time, close_price,
-                 ROW_NUMBER() OVER (PARTITION BY symbol ORDER BY open_time DESC) AS position
-          FROM mexc_futures_ohlcv_4h
-        )
-        SELECT current.symbol, current.close_time, current.close_price,
-               previous.close_price AS previous_close_price
-        FROM ranked current
-        INNER JOIN ranked previous
-          ON previous.symbol = current.symbol AND previous.position = 2
-        WHERE current.position = 1
-        ORDER BY current.close_time DESC, current.symbol ASC LIMIT ?`,
-        [limit]
-      );
-      return result.values || [];
+      const rows = await this.getLatestHarsiResults(limit, "Min240");
+      return rows.map((row) => ({
+        symbol: row.symbol,
+        close_time: row.close_time,
+        close_price: row.close_price,
+        previous_close_price: row.previous_close_price
+      }));
     },
     async getTimeframeRefreshTimes() {
       await initialize();
@@ -753,7 +567,7 @@ export function createLocalSqliteStore(sqliteConnection) {
     async setTimeframeRefreshTimes(entries, signal) {
       throwIfAborted(signal);
       if (!Array.isArray(entries) || entries.some(({ timeframe, candleCloseTime }) =>
-        !["Min5", "Min15", "Min60"].includes(timeframe)
+        !["Min5", "Min15", "Min60", "Min240"].includes(timeframe)
         || typeof candleCloseTime !== "string"
         || !Number.isFinite(Date.parse(candleCloseTime))
       )) {
@@ -797,7 +611,7 @@ export function createLocalSqliteStore(sqliteConnection) {
     async getLatestHarsiResults(limit = 1000, timeframe = "Min15", utcDate = new Date().toISOString().slice(0, 10)) {
       await initialize();
       const tables = tablesFor(timeframe);
-      const includesDailyVwap = timeframe === "Min15" || timeframe === "Min5";
+      const includesDailyVwap = timeframe === "Min15" || timeframe === "Min60" || timeframe === "Min240";
       const vwapSelect = includesDailyVwap ? "vwap.vwap_daily" : "NULL AS vwap_daily";
       const vwapJoin = includesDailyVwap
         ? "LEFT JOIN mexc_daily_vwap vwap ON vwap.symbol = latest.symbol AND vwap.utc_date = ?"
