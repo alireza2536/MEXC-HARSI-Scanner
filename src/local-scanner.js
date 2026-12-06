@@ -7,7 +7,7 @@ import {
   mergeCandleHistory,
   splitCandleRangeIntoChunks
 } from "./candle-history-cache.js";
-import { aggregateRollingFourHourCandles, calculateDailyVwap } from "./vwap.js";
+import { aggregateRollingFourHourCandles, calculateDailyVwapBatch } from "./vwap.js";
 
 export async function getSharedDailyVwap({ mexc, symbol, serverNowMs, nowSeconds, cache = new Map(), cachedCandles = null, timingMetrics = null }) {
   const utcDayStart = new Date(serverNowMs);
@@ -601,6 +601,9 @@ export async function runLocalHarsiScan({ mexc, store, maxPrice, nowMs, eligible
   }
   const pending = [];
   const results = [];
+  // Keep only today's closed 15m candle references until every symbol has
+  // completed its main fetch/scan phase; VWAP is calculated in one later pass.
+  const dailyVwapCandlesBySymbol = timeframe === "Min15" ? new Map() : null;
   let persistQueue = Promise.resolve();
   let persistenceError = null;
 
@@ -670,9 +673,7 @@ export async function runLocalHarsiScan({ mexc, store, maxPrice, nowMs, eligible
             candleClose: item.current.close_price,
             previousCandleClose: item.previous.close_price,
             haClose: item.currentHarsi.ha_close,
-            ...(timeframe === "Min15"
-              ? { vwapDaily: item.currentVwap?.vwap_daily ?? null }
-              : {}),
+            ...(timeframe === "Min15" ? { vwapDaily: null } : {}),
             candleOpenTime: item.current.open_time
           });
           pendingProgressResults.push(results[results.length - 1]);
@@ -734,7 +735,6 @@ export async function runLocalHarsiScan({ mexc, store, maxPrice, nowMs, eligible
         let current;
         let previous;
         let currentHarsi;
-        let currentVwap = null;
 
         // All supported HARSI scans use only fully closed candles.
         // history.candles ends at the last closed candle; never fetch or
@@ -755,23 +755,22 @@ export async function runLocalHarsiScan({ mexc, store, maxPrice, nowMs, eligible
 
         validCurrentCandles += 1;
         if (timeframe === "Min15") {
-          // Min15 is the sole producer of daily VWAP, using closed 15m candles.
-          currentVwap = await getSharedDailyVwap({
-            mexc, symbol: contract.symbol,
-            serverNowMs, nowSeconds, cache: dailyVwapCache,
-            cachedCandles: history.candles,
-            timingMetrics
-          });
-        } else {
-          // Min5 and Min60 do not read daily VWAP during scanning.
-          // Min5 result rows receive the saved daily value in one bulk query
-          // after the scan commits, so the UI filter remains available.
-          currentVwap = null;
+          // The 2323-candle history is consecutive and ends at the last
+          // closed 15m candle. Retain only today's rows, not the full history.
+          const utcDayStart = new Date(serverNowMs);
+          utcDayStart.setUTCHours(0, 0, 0, 0);
+          const dayStartMs = utcDayStart.getTime();
+          let firstDailyIndex = history.candles.length;
+          while (firstDailyIndex > 0
+              && Date.parse(history.candles[firstDailyIndex - 1].open_time) >= dayStartMs) {
+            firstDailyIndex -= 1;
+          }
+          dailyVwapCandlesBySymbol.set(contract.symbol, history.candles.slice(firstDailyIndex));
         }
         throwIfAborted();
 
         pending.push({
-          contract, current, previous, currentHarsi, currentVwap,
+          contract, current, previous, currentHarsi,
           historicalCandles: history.newCandles || [],
           rollingCandles: timeframe === "Min60" ? history.candles.slice(-8) : undefined
         });
@@ -861,9 +860,8 @@ export async function runLocalHarsiScan({ mexc, store, maxPrice, nowMs, eligible
   }
   throwIfAborted();
 
-  // All contracts have been visited. From here the remaining work is only
-  // flushing the last persistence batch and waiting for queued SQLite writes.
-  // Tell the UI this is finalization, not an active/cancellable symbol scan.
+  // All symbol fetches and HARSI work are complete. Flush their pending rows
+  // before entering the single deferred daily-VWAP calculation/persistence phase.
   publishProgress(null, "finalizing");
 
   throwIfAborted();
@@ -874,7 +872,38 @@ export async function runLocalHarsiScan({ mexc, store, maxPrice, nowMs, eligible
   await persistQueue;
   if (persistenceError) throw persistenceError;
   throwIfAborted();
-  publishProgress(null);
+
+  if (timeframe === "Min15") {
+    publishProgress(null, "calculating_vwap");
+    const calculationStartedAt = scanTimer();
+    const dailyVwapRows = calculateDailyVwapBatch(
+      [...dailyVwapCandlesBySymbol].map(([symbol, candles]) => ({ symbol, candles })),
+      serverNowMs
+    );
+    addScanTiming(timingMetrics, "dailyVwapCalculationMs", scanTimer() - calculationStartedAt, dailyVwapRows.length);
+    throwIfAborted();
+
+    publishProgress(null, "saving_vwap");
+    if (dailyVwapRows.length > 0) {
+      if (typeof store.persistDailyVwapBatch !== "function") {
+        throw new Error("The local store does not support batch daily VWAP persistence.");
+      }
+      const vwapPersistenceStartedAt = scanTimer();
+      await store.persistDailyVwapBatch(dailyVwapRows, signal);
+      addScanTiming(timingMetrics, "dailyVwapPersistenceMs", scanTimer() - vwapPersistenceStartedAt, dailyVwapRows.length);
+    }
+    throwIfAborted();
+
+    const vwapBySymbol = new Map(dailyVwapRows.map((row) => [row.symbol, row.vwap_daily]));
+    for (const result of results) {
+      if (result.timeframe !== "Min15") continue;
+      result.vwapDaily = vwapBySymbol.get(result.symbol) ?? null;
+      pendingProgressResults.push({ ...result });
+    }
+    publishProgress(null, "vwap_completed");
+  } else {
+    publishProgress(null);
+  }
 
   // Retention cleanup and refresh timestamps are finalized together by the
   // Android lifecycle before committing the scan-wide SQLite transaction.
