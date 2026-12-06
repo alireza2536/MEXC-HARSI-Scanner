@@ -264,6 +264,8 @@ async function startAndroidLocalAppOnce({ onStatus, getMin5TestSymbols } = {}) {
   async function refreshMin5Test() {
     let metadata = readMin5TestBaselineMetadata();
     if (!metadata) {
+      await loadSavedRows();
+      publish();
       const baseline = await ensureMin5TestBaseline();
       if (!baseline.exists) {
         throw new Error(baseline.reason || "فایل پایه آماده نیست؛ ابتدا یک اسکن عادی ۵ دقیقه انجام دهید.");
@@ -1070,13 +1072,6 @@ async function startAndroidLocalAppOnce({ onStatus, getMin5TestSymbols } = {}) {
         elapsedMs: Date.now() - startupStartedAt
       });
       await runScan(selected, options);
-      if (!options.symbolSubset) {
-        await loadSavedRows();
-        publish();
-        await ensureMin5TestBaseline().catch((error) => {
-          console.warn("[HARSI Min5 test] baseline export deferred after scan", error);
-        });
-      }
       return getStatus();
     } catch (error) {
       if (cancelRequested || error?.name === "AbortError") {
