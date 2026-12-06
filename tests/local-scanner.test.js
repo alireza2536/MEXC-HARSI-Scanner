@@ -591,8 +591,8 @@ test("historical backfill retries a missing candle and completes the window", as
   const history = Array.from({ length: 4800 }, (_, index) => {
     const openSeconds = currentOpen - (4800 - index) * intervalSeconds;
     return candle(symbol, openSeconds, index);
-  }).filter((item, index) => index !== 1161);
-  const missing = candle(symbol, currentOpen - (4800 - 1161) * intervalSeconds, 1161);
+  }).filter((item, index) => index !== 3800);
+  const missing = candle(symbol, currentOpen - (4800 - 3800) * intervalSeconds, 3800);
   let attempts = 0;
   const store = {
     async getHistoricalCandles() { return history; },
@@ -611,7 +611,7 @@ test("historical backfill retries a missing candle and completes the window", as
     store, mexc, symbol, currentOpen, undefined, "Min15", intervalSeconds, null, timingMetrics
   );
   assert.equal(attempts, 2);
-  assert.equal(result.candles.length, 4800);
+  assert.equal(result.candles.length, 2000);
   assert.equal(result.candles[1000].open_time, missing.open_time);
   assert.ok(result.newCandles.some((item) => item.open_time === missing.open_time));
   assert.equal(timingMetrics.historyExpectedCandles, 2000);
