@@ -4,6 +4,10 @@ const HISTORY_CANDLES = 4800;
 const RESULT_RETENTION_DAYS = 7;
 
 const SCHEMA = [
+  "DROP TABLE IF EXISTS mexc_harsi_results_15m",
+  "DROP TABLE IF EXISTS mexc_harsi_results_5m",
+  "DROP TABLE IF EXISTS mexc_harsi_results_1h",
+  "DROP TABLE IF EXISTS mexc_harsi_results_4h",
   `CREATE TABLE IF NOT EXISTS mexc_futures_ohlcv_15m (
     symbol TEXT NOT NULL,
     open_time TEXT NOT NULL,
@@ -18,27 +22,7 @@ const SCHEMA = [
     PRIMARY KEY (symbol, open_time)
   )`,
   `DROP INDEX IF EXISTS idx_local_ohlcv_symbol_time`,
-  `CREATE TABLE IF NOT EXISTS mexc_harsi_results_15m (
-    symbol TEXT NOT NULL,
-    open_time TEXT NOT NULL,
-    close_time TEXT NOT NULL,
-    rsi_open REAL,
-    rsi_high REAL,
-    rsi_low REAL,
-    rsi_close REAL,
-    ha_open REAL,
-    ha_high REAL,
-    ha_low REAL,
-    ha_close REAL,
-    scan_match INTEGER,
-    calculation_version TEXT,
-    updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
-    PRIMARY KEY (symbol, open_time),
-    FOREIGN KEY (symbol, open_time)
-      REFERENCES mexc_futures_ohlcv_15m(symbol, open_time) ON DELETE CASCADE
-  )`,
-  `CREATE INDEX IF NOT EXISTS idx_local_harsi_time
-    ON mexc_harsi_results_15m(close_time DESC)`,
+
   `CREATE TABLE IF NOT EXISTS mexc_futures_ohlcv_5m (
     symbol TEXT NOT NULL, open_time TEXT NOT NULL, close_time TEXT NOT NULL,
     open_price REAL NOT NULL, high_price REAL NOT NULL, low_price REAL NOT NULL,
@@ -47,18 +31,7 @@ const SCHEMA = [
     PRIMARY KEY (symbol, open_time)
   )`,
   `DROP INDEX IF EXISTS idx_local_ohlcv_5m_symbol_time`,
-  `CREATE TABLE IF NOT EXISTS mexc_harsi_results_5m (
-    symbol TEXT NOT NULL, open_time TEXT NOT NULL, close_time TEXT NOT NULL,
-    rsi_open REAL, rsi_high REAL, rsi_low REAL, rsi_close REAL,
-    ha_open REAL, ha_high REAL, ha_low REAL, ha_close REAL,
-    scan_match INTEGER, calculation_version TEXT,
-    updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
-    PRIMARY KEY (symbol, open_time),
-    FOREIGN KEY (symbol, open_time)
-      REFERENCES mexc_futures_ohlcv_5m(symbol, open_time) ON DELETE CASCADE
-  )`,
-  `CREATE INDEX IF NOT EXISTS idx_local_harsi_5m_time
-    ON mexc_harsi_results_5m(close_time DESC)`,
+
   `CREATE TABLE IF NOT EXISTS mexc_futures_ohlcv_1h (
     symbol TEXT NOT NULL, open_time TEXT NOT NULL, close_time TEXT NOT NULL,
     open_price REAL NOT NULL, high_price REAL NOT NULL, low_price REAL NOT NULL,
@@ -67,18 +40,7 @@ const SCHEMA = [
     PRIMARY KEY (symbol, open_time)
   )`,
   `DROP INDEX IF EXISTS idx_local_ohlcv_1h_symbol_time`,
-  `CREATE TABLE IF NOT EXISTS mexc_harsi_results_1h (
-    symbol TEXT NOT NULL, open_time TEXT NOT NULL, close_time TEXT NOT NULL,
-    rsi_open REAL, rsi_high REAL, rsi_low REAL, rsi_close REAL,
-    ha_open REAL, ha_high REAL, ha_low REAL, ha_close REAL,
-    scan_match INTEGER, calculation_version TEXT,
-    updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
-    PRIMARY KEY (symbol, open_time),
-    FOREIGN KEY (symbol, open_time)
-      REFERENCES mexc_futures_ohlcv_1h(symbol, open_time) ON DELETE CASCADE
-  )`,
-  `CREATE INDEX IF NOT EXISTS idx_local_harsi_1h_time
-    ON mexc_harsi_results_1h(close_time DESC)`,
+
   `CREATE TABLE IF NOT EXISTS mexc_futures_ohlcv_4h (
     symbol TEXT NOT NULL, open_time TEXT NOT NULL, close_time TEXT NOT NULL,
     open_price REAL NOT NULL, high_price REAL NOT NULL, low_price REAL NOT NULL,
@@ -87,18 +49,7 @@ const SCHEMA = [
     PRIMARY KEY (symbol, open_time)
   )`,
   `DROP INDEX IF EXISTS idx_local_ohlcv_4h_symbol_time`,
-  `CREATE TABLE IF NOT EXISTS mexc_harsi_results_4h (
-    symbol TEXT NOT NULL, open_time TEXT NOT NULL, close_time TEXT NOT NULL,
-    rsi_open REAL, rsi_high REAL, rsi_low REAL, rsi_close REAL,
-    ha_open REAL, ha_high REAL, ha_low REAL, ha_close REAL,
-    scan_match INTEGER, calculation_version TEXT,
-    updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
-    PRIMARY KEY (symbol, open_time),
-    FOREIGN KEY (symbol, open_time)
-      REFERENCES mexc_futures_ohlcv_4h(symbol, open_time) ON DELETE CASCADE
-  )`,
-  `CREATE INDEX IF NOT EXISTS idx_local_harsi_4h_time
-    ON mexc_harsi_results_4h(close_time DESC)`,
+
   `CREATE TABLE IF NOT EXISTS mexc_daily_vwap (
     symbol TEXT NOT NULL,
     utc_date TEXT NOT NULL,
@@ -158,17 +109,11 @@ const CANDLE_COLUMNS = [
   "symbol", "open_time", "close_time", "open_price", "high_price",
   "low_price", "close_price", "volume", "amount"
 ];
-const HARSI_COLUMNS = [
-  "symbol", "open_time", "close_time", "rsi_open", "rsi_high", "rsi_low",
-  "rsi_close", "ha_open", "ha_high", "ha_low", "ha_close",
-  "scan_match", "calculation_version"
-];
-
 function tablesFor(timeframe = "Min15") {
-  if (timeframe === "Min5") return { candles: "mexc_futures_ohlcv_5m", harsi: "mexc_harsi_results_5m" };
-  if (timeframe === "Min15") return { candles: "mexc_futures_ohlcv_15m", harsi: "mexc_harsi_results_15m" };
-  if (timeframe === "Min60") return { candles: "mexc_futures_ohlcv_1h", harsi: "mexc_harsi_results_1h" };
-  if (timeframe === "Min240") return { candles: "mexc_futures_ohlcv_4h", harsi: "mexc_harsi_results_4h" };
+  if (timeframe === "Min5") return { candles: "mexc_futures_ohlcv_5m" };
+  if (timeframe === "Min15") return { candles: "mexc_futures_ohlcv_15m" };
+  if (timeframe === "Min60") return { candles: "mexc_futures_ohlcv_1h" };
+  if (timeframe === "Min240") return { candles: "mexc_futures_ohlcv_4h" };
   throw new Error(`Unsupported timeframe: ${timeframe}`);
 }
 
@@ -223,84 +168,6 @@ export function createLocalSqliteStore(sqliteConnection) {
       initializationPromise = (async () => {
         await sqliteConnection.query("PRAGMA foreign_keys = ON;");
         for (const statement of SCHEMA) await sqliteConnection.execute(statement);
-        // Older app builds populated the 4h table by rolling up 1h candles.
-        // Clear that incompatible dataset exactly once before direct MEXC Hour4
-        // history is loaded, while preserving all other timeframe data.
-        const directFourHourMigration = "direct_mexc_hour4_history_v1";
-        const migration = await sqliteConnection.query(
-          "SELECT migration_id FROM mexc_schema_migrations WHERE migration_id = ? LIMIT 1",
-          [directFourHourMigration]
-        );
-        if (!migration.values?.length) {
-          await sqliteConnection.execute("BEGIN");
-          try {
-            await sqliteConnection.execute("DELETE FROM mexc_harsi_results_4h");
-            await sqliteConnection.execute("DELETE FROM mexc_futures_ohlcv_4h");
-            await sqliteConnection.run(
-              "DELETE FROM mexc_price_filter_candles WHERE timeframe = ?",
-              ["Min240"]
-            );
-            await sqliteConnection.run(
-              "DELETE FROM mexc_incremental_harsi_state WHERE timeframe = ?",
-              ["Min240"]
-            );
-            await sqliteConnection.run(
-              "DELETE FROM mexc_timeframe_refresh_state WHERE timeframe = ?",
-              ["Min240"]
-            );
-            await sqliteConnection.run(
-              "INSERT INTO mexc_schema_migrations (migration_id) VALUES (?)",
-              [directFourHourMigration]
-            );
-            await sqliteConnection.execute("COMMIT");
-          } catch (error) {
-            await sqliteConnection.execute("ROLLBACK");
-            throw error;
-          }
-        }
-        // One-time migration: move the old two-candle JSON payload out of the
-        // HARSI state table into its own price-filter dataset. The legacy column
-        // is left untouched on upgraded databases and is never read or written.
-        const filterMigration = "price_filter_candles_separated_v1";
-        const filterMigrationResult = await sqliteConnection.query(
-          "SELECT migration_id FROM mexc_schema_migrations WHERE migration_id = ? LIMIT 1",
-          [filterMigration]
-        );
-        if (!filterMigrationResult.values?.length) {
-          const columns = await sqliteConnection.query(
-            "PRAGMA table_info(mexc_incremental_harsi_state)"
-          );
-          if ((columns.values || []).some((column) => column.name === "filter_candles_json")) {
-            const legacyRows = await sqliteConnection.query(
-              "SELECT symbol, timeframe, filter_candles_json FROM mexc_incremental_harsi_state"
-            );
-            const migrationOperations = [];
-            for (const row of legacyRows.values || []) {
-              let candles = [];
-              try { candles = JSON.parse(row.filter_candles_json || "[]"); } catch {}
-              if (!Array.isArray(candles)) continue;
-              for (const candle of candles.slice(-2)) {
-                if (!candle || typeof candle.open_time !== "string"
-                    || !Number.isFinite(Date.parse(candle.open_time))) continue;
-                const closePrice = Number(candle.close_price);
-                if (!Number.isFinite(closePrice)) continue;
-                migrationOperations.push({
-                  statement: `INSERT OR REPLACE INTO mexc_price_filter_candles
-                    (symbol, timeframe, open_time, close_price, candle_json)
-                    VALUES (?, ?, ?, ?, ?)`,
-                  values: [row.symbol, row.timeframe, candle.open_time, closePrice, JSON.stringify(candle)]
-                });
-              }
-            }
-            for (let offset = 0; offset < migrationOperations.length; offset += 500) {
-              await sqliteConnection.executeSet(migrationOperations.slice(offset, offset + 500), true);
-            }
-          }
-          await sqliteConnection.run(
-            "INSERT INTO mexc_schema_migrations (migration_id) VALUES (?)",
-            [filterMigration]
-          );
-        }
         initialized = true;
       })().catch((error) => {
         initializationPromise = null;
@@ -536,17 +403,6 @@ export function createLocalSqliteStore(sqliteConnection) {
         signal
       ), signal);
     },
-    async upsertHarsi(rows, timeframe = "Min15", signal) {
-      throwIfAborted(signal);
-      await initialize();
-      await serializeWrite(() => upsertMany(
-        upsertStatement(tablesFor(timeframe).harsi, HARSI_COLUMNS),
-        rows,
-        HARSI_COLUMNS,
-        500,
-        signal
-      ), signal);
-    },
     // Persist each completed 50-contract batch inside the scan-wide open transaction.
     async persistCurrentBatch(items, timeframe = "Min15", signal) {
       throwIfAborted(signal);
@@ -557,7 +413,6 @@ export function createLocalSqliteStore(sqliteConnection) {
         let operations = [];
         const tables = tablesFor(timeframe);
         const candleStatement = upsertStatement(tables.candles, CANDLE_COLUMNS);
-        const harsiStatement = upsertStatement(tables.harsi, HARSI_COLUMNS);
 
         // Keep only one bounded SQLite executeSet chunk in memory at a time.
         async function flushOperations() {
@@ -580,41 +435,12 @@ export function createLocalSqliteStore(sqliteConnection) {
             if (operations.length >= 500) await flushOperations();
           }
           queueOperation({ statement: candleStatement, values: valuesFor(item.current, CANDLE_COLUMNS) });
-          queueOperation({ statement: harsiStatement, values: valuesFor(item.currentHarsi, HARSI_COLUMNS) });
           if (operations.length >= 500) await flushOperations();
 
         }
 
         await flushOperations();
         return items.length;
-      }, signal);
-    },
-    // Write the deferred 5-minute HARSI results after the scanner has read
-    // each symbol's completed candle history back from SQLite.
-    async persistHarsiBatch(rows, timeframe = "Min5", signal) {
-      throwIfAborted(signal);
-      if (timeframe !== "Min5") {
-        throw new Error("Deferred HARSI persistence is currently supported only for Min5.");
-      }
-      if (!Array.isArray(rows)) throw new TypeError("HARSI rows must be an array.");
-      if (rows.length === 0) return 0;
-      await initialize();
-      return serializeWrite(async () => {
-        throwIfAborted(signal);
-        if (!scanTransactionActive) throw new Error("Deferred HARSI persistence requires an active scan transaction.");
-        const tables = tablesFor(timeframe);
-        const statement = upsertStatement(tables.harsi, HARSI_COLUMNS);
-        const operations = rows.map((row) => {
-          if (!row || typeof row.symbol !== "string" || !row.symbol
-              || !Number.isFinite(Date.parse(row.open_time))
-              || !Number.isFinite(Date.parse(row.close_time))
-              || !HARSI_COLUMNS.every((column) => column in row)) {
-            throw new TypeError("Invalid deferred HARSI row.");
-          }
-          return { statement, values: valuesFor(row, HARSI_COLUMNS) };
-        });
-        await executeScanOperations(operations, signal);
-        return operations.length;
       }, signal);
     },
     async persistDailyVwapBatch(rows, signal) {
@@ -657,18 +483,12 @@ export function createLocalSqliteStore(sqliteConnection) {
       await initialize();
       if (!scanTransactionActive) throw new Error("No active scan transaction to commit.");
       const touchedTimeframes = new Set(timeframes);
-      const harsiCleanupOperations = [];
       const candleCleanupOperations = [];
       const dailyVwapCleanupOperations = [];
       const refreshOperations = [];
 
       for (const timeframe of touchedTimeframes) {
         const tables = tablesFor(timeframe);
-        const cutoff = new Date(Date.parse(serverNowIso) - RESULT_RETENTION_DAYS * 86400000).toISOString();
-        harsiCleanupOperations.push({
-          statement: `DELETE FROM ${tables.harsi} WHERE close_time < ?`,
-          values: [cutoff]
-        });
         candleCleanupOperations.push({
           statement: candleRetentionStatement(tables.candles, timeframe),
           values: []
@@ -696,8 +516,8 @@ export function createLocalSqliteStore(sqliteConnection) {
         statement: "DELETE FROM mexc_daily_vwap WHERE utc_date < ?",
         values: [vwapCutoffDate]
       });
-      const totalOperationCount = harsiCleanupOperations.length
-        + candleCleanupOperations.length + dailyVwapCleanupOperations.length + refreshOperations.length;
+      const totalOperationCount = candleCleanupOperations.length
+        + dailyVwapCleanupOperations.length + refreshOperations.length;
       const finalizationStartedAt = Date.now();
       const timingMetrics = {};
       try {
@@ -712,7 +532,6 @@ export function createLocalSqliteStore(sqliteConnection) {
               timingMetrics[metricKey] = Date.now() - stageStartedAt;
             }
           };
-          await runFinalizationStage("پاک‌سازی نتایج HARSI", "harsiCleanupMs", harsiCleanupOperations);
           await runFinalizationStage("پاک‌سازی تاریخچه کندل‌ها", "candleCleanupMs", candleCleanupOperations);
           await runFinalizationStage("پاک‌سازی تاریخچه VWAP روزانه", "dailyVwapCleanupMs", dailyVwapCleanupOperations);
           await runFinalizationStage("ذخیره زمان‌های به‌روزرسانی", "refreshStateWriteMs", refreshOperations);
@@ -755,15 +574,6 @@ export function createLocalSqliteStore(sqliteConnection) {
         [symbol, utcDate]
       );
       return result.values?.[0] || { vwap_daily: null, daily_candle_count: 0 };
-    },
-    async getLatestFourHourResults(limit = 2000) {
-      const rows = await this.getLatestHarsiResults(limit, "Min240");
-      return rows.map((row) => ({
-        symbol: row.symbol,
-        close_time: row.close_time,
-        close_price: row.close_price,
-        previous_close_price: row.previous_close_price
-      }));
     },
     async getTimeframeRefreshTimes() {
       await initialize();
@@ -811,57 +621,6 @@ export function createLocalSqliteStore(sqliteConnection) {
         candleRetentionStatement(tables.candles)
       ));
     },
-    // Retention cleanup is deferred until commitScan so an aborted scan never mutates the database.
-    async pruneExpiredHarsi(now = new Date(), timeframe = "Min15", signal) {
-      throwIfAborted(signal);
-      await initialize();
-      return new Date(now.getTime() - RESULT_RETENTION_DAYS * 86400000).toISOString();
-    },
-    async getLatestHarsiResults(limit = 1000, timeframe = "Min15", utcDate = new Date().toISOString().slice(0, 10)) {
-      await initialize();
-      const tables = tablesFor(timeframe);
-      const includesDailyVwap = timeframe === "Min15" || timeframe === "Min60" || timeframe === "Min240";
-      const vwapSelect = includesDailyVwap ? "vwap.vwap_daily" : "NULL AS vwap_daily";
-      const vwapJoin = includesDailyVwap
-        ? "LEFT JOIN mexc_daily_vwap vwap ON vwap.symbol = latest.symbol AND vwap.utc_date = ?"
-        : "";
-      const queryValues = includesDailyVwap
-        ? [timeframe, timeframe, utcDate, limit]
-        : [timeframe, timeframe, limit];
-      const result = await sqliteConnection.query(
-        `SELECT latest.symbol, latest.open_time, latest.close_time, latest.ha_close,
-                latest.ha_open, latest.ha_high, latest.ha_low, latest.rsi_close,
-                latest.scan_match, latest.calculation_version,
-                current_filter.close_price,
-                (
-                  SELECT previous_filter.close_price
-                  FROM mexc_price_filter_candles previous_filter
-                  WHERE previous_filter.symbol = latest.symbol
-                    AND previous_filter.timeframe = ?
-                    AND previous_filter.open_time < latest.open_time
-                  ORDER BY previous_filter.open_time DESC
-                  LIMIT 1
-                ) AS previous_close_price,
-                ${vwapSelect}
-         FROM ${tables.harsi} latest
-         INNER JOIN (
-           SELECT symbol, MAX(open_time) AS latest_open_time
-           FROM ${tables.harsi}
-           GROUP BY symbol
-         ) latest_key
-           ON latest_key.symbol = latest.symbol
-          AND latest_key.latest_open_time = latest.open_time
-         LEFT JOIN mexc_price_filter_candles current_filter
-           ON current_filter.symbol = latest.symbol
-          AND current_filter.timeframe = ?
-          AND current_filter.open_time = latest.open_time
-         ${vwapJoin}
-         ORDER BY latest.close_time DESC, latest.symbol ASC LIMIT ?`,
-        queryValues
-      );
-      return result.values || [];
-    },
-
     async getIncrementalHarsiState(symbol, timeframe) {
       await initialize();
       if (typeof symbol !== "string" || !symbol.trim()
