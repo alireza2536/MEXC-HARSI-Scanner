@@ -81,18 +81,29 @@ function legacyArrayHarsi(candles) {
       ha_low: Math.min(lowValueRsi, haOpenValue, haCloseValue),
       ha_close: haCloseValue,
       scan_match: null,
-      calculation_version: "jayrogers-pine-v5-cumulative-available-history-min-2-candles"
+      calculation_version: "jayrogers-pine-v5-cumulative-available-history-single-candle-open-seeded"
     });
   }
   return rows;
 }
+
+test("HARSI produces an output row from a single available candle", () => {
+  const candle = makeCandles(1)[0];
+  const rows = calculateHarsi([candle]);
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0].open_time, candle.open_time);
+  for (const key of ["rsi_open","rsi_high","rsi_low","rsi_close","ha_open","ha_high","ha_low","ha_close"]) {
+    assert.ok(Number.isFinite(rows[0][key]), key);
+  }
+  assert.equal(rows[0].calculation_version, "jayrogers-pine-v5-cumulative-available-history-single-candle-open-seeded");
+});
 
 test("HARSI begins producing values from the second candle", () => {
   const rows = calculateHarsi(makeCandles(288));
   assert.equal(rows.length, 287);
   assert.equal(rows[0].symbol, "TEST_USDT");
   assert.equal(rows[0].scan_match, null);
-  assert.equal(rows[0].calculation_version, "jayrogers-pine-v5-cumulative-available-history-min-2-candles");
+  assert.equal(rows[0].calculation_version, "jayrogers-pine-v5-cumulative-available-history-single-candle-open-seeded");
 });
 
 test("RSI open follows the previous close RSI after the two-candle minimum", () => {
@@ -239,7 +250,7 @@ test("persistable HARSI state: 4800-candle history plus updates exactly matches 
   const fullRows = calculateHarsi(candles);
   const initial = calculateHarsiWithState(candles.slice(0, 4800));
   assert.equal(initial.state.processedCandles, 4800);
-  assert.equal(initial.state.calculationVersion, "jayrogers-pine-v5-cumulative-available-history-min-2-candles");
+  assert.equal(initial.state.calculationVersion, "jayrogers-pine-v5-cumulative-available-history-single-candle-open-seeded");
   const updated = calculateHarsiWithState(candles.slice(4800), initial.state);
   assert.equal(updated.state.processedCandles, 4877);
   assert.deepEqual([...initial.rows, ...updated.rows], fullRows);
