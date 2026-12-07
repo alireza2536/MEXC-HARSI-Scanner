@@ -4,13 +4,19 @@ import { createLocalSqliteStore, LOCAL_STORE_LIMITS } from "../src/local-sqlite-
 
 function fakeConnection() {
   return {
-    executed: [], queries: [], sets: [], events: [], queryRows: [],
+    executed: [], queries: [], sets: [], events: [], queryRows: [], migrationIds: [],
     async execute(statement) { this.executed.push(statement); },
     async query(statement, values) {
       this.queries.push({ statement, values });
+      if (statement.includes("FROM mexc_schema_migrations")) {
+        return { values: this.migrationIds.filter((id) => id === values?.[0]).map((migration_id) => ({ migration_id })) };
+      }
       return { values: this.queryRows };
     },
-    async run(statement, values) { return { changes: { changes: 1 } }; },
+    async run(statement, values) {
+      if (statement.includes("INSERT INTO mexc_schema_migrations")) this.migrationIds.push(values[0]);
+      return { changes: { changes: 1 } };
+    },
     async executeSet(set, transaction) {
       this.sets.push({ set, transaction });
       return { changes: { changes: set.length } };
@@ -38,26 +44,34 @@ test("timeframe history caps are maximums and do not imply database candle reten
   assert.equal(LOCAL_STORE_LIMITS.historyCandles, 2000);
 });
 
-test("schema creates mexc_harsi_ram and removes legacy raw-candle and checkpoint tables", async () => {
+test("schema creates the three data tables and performs legacy cleanup only once", async () => {
   const db = fakeConnection();
   const store = createLocalSqliteStore(db);
   await store.initialize();
   const sql = db.executed.join("\n");
   assert.match(sql, /CREATE TABLE IF NOT EXISTS mexc_harsi_ram/);
-  assert.match(sql, /timeframe IN \('Min5','Min15','Min60','Min240'\)/);
+  assert.match(sql, /CREATE TABLE IF NOT EXISTS mexc_daily_vwap/);
+  assert.match(sql, /CREATE TABLE IF NOT EXISTS mexc_price_filter_candles/);
+  assert.match(sql, /CREATE TABLE IF NOT EXISTS mexc_timeframe_refresh_state/);
+  assert.match(sql, /timeframe IN \\('Min5','Min15','Min60','Min240'\\)/);
+  assert.ok(db.executed.includes("DROP TABLE IF EXISTS mexc_daily_vwap_state"));
   for (const oldTable of [
+    "mexc_harsi_results_15m", "mexc_harsi_results_5m",
+    "mexc_harsi_results_1h", "mexc_harsi_results_4h",
     "mexc_futures_ohlcv_5m", "mexc_futures_ohlcv_15m",
     "mexc_futures_ohlcv_1h", "mexc_futures_ohlcv_4h",
-    "mexc_incremental_harsi_state"
+    "mexc_incremental_harsi_state", "mexc_test_ohlcv_5m"
   ]) {
-    assert.match(sql, new RegExp("DROP TABLE IF EXISTS " + oldTable));
-    assert.doesNotMatch(sql, new RegExp("CREATE TABLE IF NOT EXISTS " + oldTable));
+    assert.ok(db.executed.includes("DROP TABLE IF EXISTS " + oldTable), oldTable);
   }
-  assert.match(sql, /CREATE TABLE IF NOT EXISTS mexc_daily_vwap/);
-  assert.match(sql, /DROP TABLE IF EXISTS mexc_daily_vwap_state/);
+  assert.equal(db.migrationIds.length, 1);
+  assert.equal(db.executed.filter((statement) => statement.startsWith("DROP TABLE IF EXISTS")).length, 11);
+
+  const secondStore = createLocalSqliteStore(db);
+  await secondStore.initialize();
+  assert.equal(db.executed.filter((statement) => statement.startsWith("DROP TABLE IF EXISTS")).length, 11,
+    "legacy cleanup must not run again on a later app initialization");
   assert.doesNotMatch(sql, /CREATE TABLE IF NOT EXISTS mexc_daily_vwap_state/);
-  assert.match(sql, /CREATE TABLE IF NOT EXISTS mexc_price_filter_candles/);
-  assert.match(sql, /timeframe IN \('Min5','Min15','Min60','Min240'\)/);
 });
 
 test("legacy price-filter table without close_time is recreated once with the current schema", async () => {
