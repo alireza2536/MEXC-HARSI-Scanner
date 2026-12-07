@@ -175,7 +175,7 @@ test("HARSI sorts out-of-order input without mutating the caller's array", () =>
   const result = calculateHarsi(shuffled);
   assert.deepEqual(
     result.map((row) => row.open_time),
-    originalOrder.slice().reverse().slice(1)
+    originalOrder.slice().reverse().slice(RSI_LENGTH)
   );
   assert.deepEqual(shuffled.map((candle) => candle.open_time), originalOrder);
 });
