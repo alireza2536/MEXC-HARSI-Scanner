@@ -52,18 +52,57 @@ async function startAndroidLocalAppOnce({ onStatus } = {}) {
   const sqlite = new SQLiteConnection(CapacitorSQLite);
   let db = null;
   let store = null;
+  let startupReady = false;
+  const startupReadiness = {
+    sqlite: "starting",
+    network: "checking",
+    mexcClock: "syncing"
+  };
+  const startupReadinessErrors = {
+    sqlite: null,
+    network: null,
+    mexcClock: null
+  };
+  let timeframeRefreshTimes = {};
+
+  function updateStartupNetworkReadiness(status) {
+    if (status?.validated === true) {
+      startupReadiness.network = "online";
+      startupReadinessErrors.network = null;
+    } else if (status?.connected === true) {
+      startupReadiness.network = "weak";
+      startupReadinessErrors.network = "اتصال شبکه برقرار است اما دسترسی معتبر اینترنت تأیید نشده است.";
+    } else if (status?.connected === false) {
+      startupReadiness.network = "offline";
+      startupReadinessErrors.network = "اتصال اینترنت دستگاه برقرار نیست.";
+    } else {
+      startupReadiness.network = "unknown";
+      startupReadinessErrors.network = "وضعیت اتصال اینترنت قابل تشخیص نیست.";
+    }
+    if (startupReady) publish();
+  }
 
   // Begin the device-network check alongside SQLite startup. Neither startup
   // task waits for the other; the first MEXC clock request reuses this result.
   const initialNetworkStatusPromise = Promise.resolve()
     .then(() => BackgroundScan.getNetworkStatus())
+    .then((status) => {
+      updateStartupNetworkReadiness(status);
+      return status;
+    })
     .catch((error) => {
       console.warn("Unable to read Android connectivity during startup.", error);
+      startupReadiness.network = "unknown";
+      startupReadinessErrors.network = error?.message || String(error);
+      if (startupReady) publish();
       return null;
     });
   async function getStartupNetworkStatus() {
     const initialStatus = await initialNetworkStatusPromise;
-    return initialStatus ?? BackgroundScan.getNetworkStatus();
+    if (initialStatus) return initialStatus;
+    const fallbackStatus = await BackgroundScan.getNetworkStatus();
+    updateStartupNetworkReadiness(fallbackStatus);
+    return fallbackStatus;
   }
 
   async function openStore() {
@@ -103,7 +142,16 @@ async function startAndroidLocalAppOnce({ onStatus } = {}) {
     await store.initialize();
   }
 
-  await openStore();
+  try {
+    await openStore();
+    timeframeRefreshTimes = await store.getTimeframeRefreshTimes();
+    startupReadiness.sqlite = "ready";
+    startupReadinessErrors.sqlite = null;
+  } catch (error) {
+    startupReadiness.sqlite = "error";
+    startupReadinessErrors.sqlite = error?.message || String(error);
+    console.error("SQLite is not ready during Android startup.", error);
+  }
   let running = false;
   let controller = null;
 
@@ -120,11 +168,8 @@ async function startAndroidLocalAppOnce({ onStatus } = {}) {
   let finalizationWatchdog = null;
   let cancelRequested = false;
   let commitStarted = false;
-  // Only the persisted successful-refresh state is authoritative at startup.
-  // Candle history must never be used to infer or recreate a refresh timestamp.
-  let timeframeRefreshTimes = await store.getTimeframeRefreshTimes();
-
-  let startupReady = false;
+  // Only persisted successful-refresh state is authoritative at startup.
+  // If SQLite failed, scanning remains blocked and no refresh time is inferred.
   let startupClockRetryTimer = null;
   let startupClockAttempts = 0;
   const maxStartupClockAttempts = 5;
@@ -140,17 +185,31 @@ async function startAndroidLocalAppOnce({ onStatus } = {}) {
     networkProbeIntervalMs: 3_000,
     onNetworkStatus: (networkStatus) => {
       if (networkStatus === "offline") {
+        startupReadiness.network = "offline";
+        startupReadinessErrors.network = "اینترنت دستگاه قطع است.";
         lastError = "اینترنت دستگاه قطع است؛ برای دریافت ساعت سرور تا ۶۰ ثانیه منتظر اتصال مجدد می‌مانیم.";
         currentProgress = {
           stage: "network_wait",
           networkMessage: lastError
         };
       } else if (networkStatus === "online") {
+        startupReadiness.network = "online";
+        startupReadinessErrors.network = null;
         lastError = null;
         if (currentProgress?.stage === "network_wait" || currentProgress?.stage === "clock_sync_retry") currentProgress = null;
+      } else if (networkStatus === "weak") {
+        startupReadiness.network = "weak";
+        startupReadinessErrors.network = "اتصال شبکه برقرار است اما اینترنت معتبر در دسترس نیست.";
+        lastError = "اتصال اینترنت هنوز معتبر نیست.";
+        currentProgress = {
+          stage: "network_wait",
+          networkMessage: lastError
+        };
       } else if (networkStatus === "timeout") {
         // A failed connectivity-recovery window is not a terminal startup
         // failure. syncStartupClock owns the bounded retry policy.
+        startupReadiness.network = "unknown";
+        startupReadinessErrors.network = "مهلت بررسی اتصال شبکه به پایان رسید.";
         lastError = null;
         currentProgress = {
           stage: "clock_sync_retry",
@@ -166,6 +225,8 @@ async function startAndroidLocalAppOnce({ onStatus } = {}) {
       const serverTime = await startupClockClient.getServerTimeMs();
       serverNowMs = serverTime;
       serverTimeObservedAtMs = Date.now();
+      startupReadiness.mexcClock = "ready";
+      startupReadinessErrors.mexcClock = null;
       startupClockAttempts = 0;
       if (startupClockRetryTimer !== null) {
         clearTimeout(startupClockRetryTimer);
@@ -181,6 +242,8 @@ async function startAndroidLocalAppOnce({ onStatus } = {}) {
         activeJob = "paused";
         lastError = null;
       } else if (startupClockAttempts < maxStartupClockAttempts) {
+        startupReadiness.mexcClock = "syncing";
+        startupReadinessErrors.mexcClock = error?.message || String(error);
         // Retry a temporary MEXC/API or connectivity failure a bounded number
         // of times. Device connectivity metadata is advisory only: a missing
         // or unvalidated status must not suppress a retry of the exchange ping.
@@ -199,6 +262,8 @@ async function startAndroidLocalAppOnce({ onStatus } = {}) {
           void syncStartupClock();
         }, startupClockRetryDelayMs);
       } else {
+        startupReadiness.mexcClock = "error";
+        startupReadinessErrors.mexcClock = error?.message || "دریافت ساعت سرور MEXC پس از چند تلاش ناموفق بود.";
         activeJob = "failed";
         lastError = error?.message || "دریافت ساعت سرور MEXC پس از چند تلاش ناموفق بود؛ اتصال اینترنت را بررسی و برای تلاش دوباره برنامه را راه‌اندازی کنید.";
         currentProgress = null;
@@ -224,7 +289,9 @@ async function startAndroidLocalAppOnce({ onStatus } = {}) {
       progress: currentProgress,
       timeframeRefreshTimes: { ...timeframeRefreshTimes },
       serverNowMs,
-      serverTimeObservedAtMs
+      serverTimeObservedAtMs,
+      readiness: { ...startupReadiness },
+      readinessErrors: { ...startupReadinessErrors }
     };
   }
 
@@ -816,7 +883,13 @@ async function startAndroidLocalAppOnce({ onStatus } = {}) {
     publish();
     try {
       if (!selected.length) throw new Error("حداقل یک تایم‌فریم را انتخاب کنید.");
-      if (!Number.isFinite(serverNowMs) || serverNowMs <= 0) {
+      if (startupReadiness.sqlite !== "ready" || !store) {
+        throw new Error(
+          "پایگاه داده SQLite هنوز آماده نیست؛ اسکن تا آماده‌شدن پایگاه داده شروع نمی‌شود. " +
+          (startupReadinessErrors.sqlite || "")
+        );
+      }
+      if (startupReadiness.mexcClock !== "ready" || !Number.isFinite(serverNowMs) || serverNowMs <= 0) {
         throw new Error("ساعت سرور MEXC هنوز دریافت نشده است؛ تا دریافت ساعت معتبر، اسکن شروع نمی‌شود.");
       }
 
