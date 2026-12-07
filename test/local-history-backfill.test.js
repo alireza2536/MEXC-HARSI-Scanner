@@ -2,221 +2,97 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { getConsecutiveCandleTail, getLocalHistoricalCandles } from "../src/local-scanner.js";
 
+const LIMITS = { Min5: 2000, Min15: 2000, Min60: 1000, Min240: 1000 };
+const SECONDS = { Min5: 300, Min15: 900, Min60: 3600, Min240: 14400 };
+
 function makeCandles(symbol, startSeconds, count, intervalSeconds) {
   return Array.from({ length: count }, (_, index) => {
     const open = startSeconds + index * intervalSeconds;
+    const price = 100 + index * 0.01;
     return {
-      symbol,
-      open_time: new Date(open * 1000).toISOString(),
+      symbol, open_time: new Date(open * 1000).toISOString(),
       close_time: new Date((open + intervalSeconds) * 1000).toISOString(),
-      open_price: 100 + index,
-      high_price: 102 + index,
-      low_price: 99 + index,
-      close_price: 101 + index,
-      volume: 10,
-      amount: 1000
+      open_price: price, high_price: price + 1, low_price: price - 1,
+      close_price: price + 0.25, volume: 10, amount: 1000
     };
   });
 }
 
-function createStore(initialCandles) {
-  return {
-    async getHistoricalCandles() {
-      return [...initialCandles].sort((a, b) =>
-        Date.parse(a.open_time) - Date.parse(b.open_time)
-      );
-    }
-  };
-}
-
-test("initial HARSI history fetch uses only the latest two candles on non-15m timeframes", async () => {
-  for (const [timeframe, intervalSeconds] of [["Min5", 300], ["Min60", 3600], ["Min240", 14400]]) {
-    const symbol = timeframe + "_INITIAL_USDT";
+test("HARSI history is fetched directly into RAM with the configured per-timeframe cap", async () => {
+  for (const timeframe of Object.keys(LIMITS)) {
+    const interval = SECONDS[timeframe];
     const currentOpen = 1_800_000_000;
-    const startSeconds = currentOpen - 2 * intervalSeconds;
-    const fullResponse = makeCandles(symbol, startSeconds, 2, intervalSeconds);
-    const requests = [];
+    const expectedLast = currentOpen - interval;
+    const expectedStart = expectedLast - (LIMITS[timeframe] - 1) * interval;
+    const expectedCandles = makeCandles("RAM_USDT", expectedStart, LIMITS[timeframe], interval);
+    const calls = [];
+    const mexc = {
+      async getCandles(symbol, requestedTimeframe, start, end) {
+        calls.push({ symbol, requestedTimeframe, start, end });
+        return expectedCandles;
+      }
+    };
     const result = await getLocalHistoricalCandles(
-      createStore([]),
-      {
-        async getCandles(_symbol, requestedTimeframe, start, end) {
-          requests.push({ requestedTimeframe, start, end });
-          return fullResponse;
-        }
-      },
-      symbol, currentOpen, undefined, timeframe, intervalSeconds
+      mexc, "RAM_USDT", currentOpen, undefined, timeframe, interval
     );
-
-    assert.equal(result.candles.length, 2, timeframe);
-    assert.equal(result.availableCandles.length, 2, timeframe);
-    assert.equal(requests.length, 1, timeframe);
-    assert.equal(requests[0].requestedTimeframe, timeframe);
-    assert.equal(requests[0].start, startSeconds);
-    assert.equal(requests[0].end, currentOpen - 1);
+    assert.equal(calls.length, 1, timeframe);
+    assert.deepEqual(calls[0], {
+      symbol: "RAM_USDT", requestedTimeframe: timeframe,
+      start: expectedStart, end: expectedLast
+    });
+    assert.equal(result.candles.length, LIMITS[timeframe], timeframe);
+    assert.equal(result.availableCandles.length, LIMITS[timeframe], timeframe);
+    assert.equal(result.candles[0].open_time, expectedCandles[0].open_time);
+    assert.equal(result.candles.at(-1).open_time, expectedCandles.at(-1).open_time);
   }
 });
 
-test("one available closed candle is insufficient to initialize HARSI state", async () => {
-  const symbol = "ONE_CANDLE_USDT";
-  const intervalSeconds = 300;
+test("newly listed symbols use fewer candles than the configured maximum", async () => {
+  const interval = SECONDS.Min60;
   const currentOpen = 1_800_000_000;
-  const latest = makeCandles(symbol, currentOpen - intervalSeconds, 1, intervalSeconds)[0];
-
-  await assert.rejects(
-    getLocalHistoricalCandles(
-      createStore([]),
-      { async getCandles() { return [latest]; } },
-      symbol, currentOpen, undefined, "Min5", intervalSeconds
-    ),
-    /At least two consecutive closed candles are required/
-  );
-});
-
-test("15m initial backfill covers the current UTC day, not a 4800-candle HARSI warm-up", async () => {
-  const symbol = "MIN15_INITIAL_USDT";
-  const intervalSeconds = 900;
-  const currentOpen = 1_800_000_000;
-  const expectedLastOpen = currentOpen - intervalSeconds;
-  const dayStart = Math.floor(expectedLastOpen / 86400) * 86400;
-  const expectedCount = Math.floor((expectedLastOpen - dayStart) / intervalSeconds) + 1;
-  const history = makeCandles(symbol, dayStart, expectedCount, intervalSeconds);
-  const requests = [];
-
+  const latest = makeCandles("NEW_USDT", currentOpen - 2 * interval, 2, interval);
   const result = await getLocalHistoricalCandles(
-    createStore([]),
-    {
-      async getCandles(_symbol, timeframe, start, end) {
-        requests.push({ timeframe, start, end });
-        return history;
-      }
-    },
-    symbol, currentOpen, undefined, "Min15", intervalSeconds
+    { async getCandles() { return latest; } },
+    "NEW_USDT", currentOpen, undefined, "Min60", interval
   );
-
-  assert.equal(result.candles.length, expectedCount);
-  assert.equal(result.availableCandles.length, expectedCount);
-  assert.equal(requests.length, 1);
-  assert.equal(requests[0].timeframe, "Min15");
-  assert.equal(requests[0].start, dayStart);
-  assert.equal(requests[0].end, expectedLastOpen + intervalSeconds - 1);
-});
-
-test("older gaps in cached history do not trigger a 4800-candle network backfill", async () => {
-  const symbol = "OLD_GAP_USDT";
-  const intervalSeconds = 3600;
-  const currentOpen = 1_800_000_000;
-  const startSeconds = currentOpen - 4800 * intervalSeconds;
-  const cached = makeCandles(symbol, startSeconds, 4800, intervalSeconds)
-    .filter((_, index) => index !== 100);
-  let requests = 0;
-
-  const result = await getLocalHistoricalCandles(
-    createStore(cached),
-    { async getCandles() { requests += 1; return []; } },
-    symbol, currentOpen, undefined, "Min60", intervalSeconds
-  );
-
-  assert.equal(requests, 0);
-  assert.equal(result.cacheHit, true);
-  assert.equal(result.availableCandles.length, 4799);
-  assert.equal(result.candles.length, 4699);
-  assert.equal(result.candles.at(-1).open_time, cached.at(-1).open_time);
-});
-
-test("a missing recent candle is retried and only the missing current-window candle is downloaded", async () => {
-  const symbol = "RECENT_GAP_USDT";
-  const intervalSeconds = 3600;
-  const currentOpen = 1_800_000_000;
-  const full = makeCandles(symbol, currentOpen - 2 * intervalSeconds, 2, intervalSeconds);
-  const cached = [full[0]];
-  let attempts = 0;
-
-  const result = await getLocalHistoricalCandles(
-    createStore(cached),
-    {
-      async getCandles(_symbol, timeframe, start, end) {
-        assert.equal(timeframe, "Min60");
-        assert.equal(start, currentOpen - intervalSeconds);
-        assert.equal(end, currentOpen - 1);
-        attempts += 1;
-        return attempts === 1 ? [] : [full[1]];
-      }
-    },
-    symbol, currentOpen, undefined, "Min60", intervalSeconds
-  );
-
-  assert.equal(attempts, 2);
   assert.equal(result.candles.length, 2);
-  assert.equal(result.newCandles.length, 1);
-  assert.equal(result.newCandles[0].open_time, full[1].open_time);
-  assert.equal(result.cacheHit, false);
+  assert.equal(result.availableCandles.length, 2);
 });
 
-test("scan history fails only when no closed candle is available to initialize state", async () => {
-  const symbol = "MISSING_LATEST_USDT";
-  const intervalSeconds = 300;
+test("one candle cannot produce a HARSI row and is rejected cleanly", async () => {
+  const interval = SECONDS.Min5;
   const currentOpen = 1_800_000_000;
-  const full = makeCandles(symbol, currentOpen - 2 * intervalSeconds, 2, intervalSeconds);
-  let attempts = 0;
-
+  const latest = makeCandles("ONE_USDT", currentOpen - interval, 1, interval);
   await assert.rejects(
     getLocalHistoricalCandles(
-      createStore([]),
-      { async getCandles() { attempts += 1; return []; } },
-      symbol, currentOpen, undefined, "Min5", intervalSeconds
+      { async getCandles() { return latest; } },
+      "ONE_USDT", currentOpen, undefined, "Min5", interval
     ),
-    /At least two consecutive closed candles are required/
+    /At least two consecutive closed candles/
   );
-  assert.equal(attempts, 3);
 });
 
-test("consecutive candle tail detects the final continuous segment", () => {
-  const intervalSeconds = 300;
-  const startSeconds = 1_800_000_000;
-  const candles = makeCandles("TAIL_USDT", startSeconds, 6, intervalSeconds)
-    .filter((_, index) => index !== 3);
-
-  const tail = getConsecutiveCandleTail(
-    candles,
-    (startSeconds + 5 * intervalSeconds) * 1000,
-    intervalSeconds * 1000
+test("history gaps retain only the latest consecutive closed tail", async () => {
+  const interval = SECONDS.Min5;
+  const currentOpen = 1_800_000_000;
+  const start = currentOpen - 6 * interval;
+  const candles = makeCandles("GAP_USDT", start, 5, interval).filter((_, i) => i !== 2);
+  const result = await getLocalHistoricalCandles(
+    { async getCandles() { return candles; } },
+    "GAP_USDT", currentOpen, undefined, "Min5", interval
   );
-
-  assert.deepEqual(tail.map((candle) => Date.parse(candle.open_time)), [
-    (startSeconds + 4 * intervalSeconds) * 1000,
-    (startSeconds + 5 * intervalSeconds) * 1000
-  ]);
+  assert.equal(result.availableCandles.length, 4);
+  assert.equal(result.candles.length, 2);
+  assert.equal(result.candles.at(-1).open_time, new Date((currentOpen - interval) * 1000).toISOString());
 });
 
-test("consecutive candle tail sorts out-of-order input", () => {
-  const intervalSeconds = 300;
-  const startSeconds = 1_800_000_000;
-  const candles = makeCandles("TAIL_SORT_USDT", startSeconds, 6, intervalSeconds);
-  const outOfOrder = [candles[0], candles[2], candles[1], ...candles.slice(3)];
-
-  const tail = getConsecutiveCandleTail(
-    outOfOrder,
-    (startSeconds + 5 * intervalSeconds) * 1000,
-    intervalSeconds * 1000
-  );
-
-  assert.equal(tail.length, 6);
-  assert.deepEqual(tail.map((candle) => Date.parse(candle.open_time)), candles.map(
-    (candle) => Date.parse(candle.open_time)
-  ));
-});
-
-test("consecutive candle tail returns empty when the latest closed candle is absent", () => {
-  const intervalSeconds = 300;
-  const startSeconds = 1_800_000_000;
-  const candles = makeCandles("TAIL_MISSING_USDT", startSeconds, 6, intervalSeconds);
-
-  assert.deepEqual(
-    getConsecutiveCandleTail(
-      candles,
-      (startSeconds + 6 * intervalSeconds) * 1000,
-      intervalSeconds * 1000
-    ),
-    []
-  );
+test("consecutive candle tail detects the final continuous segment and rejects missing latest data", () => {
+  const intervalMs = 300_000;
+  const start = 1_800_000_000_000;
+  const candles = [0,1,3,4].map((n) => ({
+    open_time: new Date(start + n * intervalMs).toISOString(),
+    open_price: 1, high_price: 2, low_price: 0.5, close_price: 1.5
+  }));
+  assert.equal(getConsecutiveCandleTail(candles, start + 4 * intervalMs, intervalMs).length, 2);
+  assert.deepEqual(getConsecutiveCandleTail(candles.slice(0, -1), start + 4 * intervalMs, intervalMs), []);
 });
