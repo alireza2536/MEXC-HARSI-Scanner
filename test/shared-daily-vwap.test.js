@@ -18,11 +18,13 @@ test("Min15 calculates shared daily VWAP from fully closed 15m candles", async (
   const nowSeconds = Math.floor(now / 1000);
   const dayStart = Math.floor(Date.parse("2026-11-26T00:00:00.000Z") / 1000);
   const lastClosedOpen = Math.floor(Date.parse("2026-11-26T12:15:00.000Z") / 1000);
-  const rows = [
-    candle("2026-11-26T00:00:00Z", 10, 8, 9, 2),
-    candle("2026-11-26T12:15:00Z", 20, 16, 18, 4),
-    candle("2026-11-26T12:30:00Z", 1000, 1000, 1000, 1000)
-  ];
+  const rows = Array.from({ length: 50 }, (_, index) =>
+    candle(new Date(Date.parse("2026-11-26T00:00:00Z") + index * 900000).toISOString(),
+      10, 10, 10, 0)
+  );
+  rows[0] = candle("2026-11-26T00:00:00Z", 10, 8, 9, 2);
+  rows[49] = candle("2026-11-26T12:15:00Z", 20, 16, 18, 4);
+  rows.push(candle("2026-11-26T12:30:00Z", 1000, 1000, 1000, 1000));
   let calls = 0;
   const mexc = {
     async getCandles(symbol, timeframe, start, end) {
@@ -39,7 +41,7 @@ test("Min15 calculates shared daily VWAP from fully closed 15m candles", async (
   const fifteen = await getSharedDailyVwap({ ...args, timeframe: "Min15" });
   assert.equal(calls, 1);
   assert.equal(fifteen.utc_date, "2026-11-26");
-  assert.equal(fifteen.daily_candle_count, 2);
+  assert.equal(fifteen.daily_candle_count, 50);
   assert.ok(Math.abs(fifteen.vwap_daily - 15) < 1e-12);
 });
 test("before the first closed 15m candle of a UTC day returns an empty VWAP without an API call", async () => {
@@ -67,7 +69,10 @@ test("a failed shared VWAP request clears its cache entry so a later call can re
     async getCandles() {
       calls += 1;
       if (calls === 1) throw new Error("temporary API failure");
-      return [candle("2026-11-26T12:15:00Z", 20, 16, 18, 4)];
+      return Array.from({ length: 50 }, (_, index) =>
+        candle(new Date(Date.parse("2026-11-26T00:00:00Z") + index * 900000).toISOString(),
+          20, 16, 18, 4)
+      );
     }
   };
   const args = {
@@ -85,7 +90,7 @@ test("a failed shared VWAP request clears its cache entry so a later call can re
   const retry = await getSharedDailyVwap(args);
   assert.equal(calls, 2);
   assert.equal(retry.utc_date, "2026-11-26");
-  assert.equal(retry.daily_candle_count, 1);
+  assert.equal(retry.daily_candle_count, 50);
   assert.ok(Math.abs(retry.vwap_daily - 18) < 1e-12);
 });
 
