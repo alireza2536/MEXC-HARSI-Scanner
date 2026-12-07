@@ -172,7 +172,7 @@ function classifyScanError(error) {
   if (/HTTP\s*(?:429|510)|rate.?limit|too many requests|频率/i.test(message)) return "mexc_limit";
   if (/timed?\s*out|timeout|ETIMEDOUT/i.test(message)) return "timeout";
   if (/network|fetch failed|failed to fetch|ECONN|ENOTFOUND|socket|internet/i.test(message)) return "network";
-  if (/INCOMPLETE_CANDLE_HISTORY|INVALID_ROLLING_4H_WINDOW|did not return|not ready|OHLC|invalid response/i.test(code + " " + message)) return "invalid_data";
+  if (/INVALID_ROLLING_4H_WINDOW|did not return|not ready|OHLC|invalid response/i.test(code + " " + message)) return "invalid_data";
   if (/database|sqlite|SQLITE|storage|persist/i.test(message)) return "storage";
   if (/MEXC (?:HTTP|API)|request failed/i.test(message)) return "mexc_api";
   return "other";
@@ -561,8 +561,8 @@ export async function runLocalHarsiScan({ mexc, store, maxPrice, nowMs, eligible
   log("local_scan_started", {
     timeframe,
     eligibleContracts: contracts.length,
-    historicalCandles: HISTORY_CANDLES,
-    minimumHarsiHistoryCandles: MIN_HARSI_HISTORY_CANDLES,
+    cachedHistoryLimit: HISTORY_CANDLES,
+    minimumHarsiHistoryCandles: null,
     currentCandleOpen: currentOpen
   });
 
@@ -861,14 +861,8 @@ export async function runLocalHarsiScan({ mexc, store, maxPrice, nowMs, eligible
           wakeWorkers();
           return;
         }
-        if (error?.code === "INCOMPLETE_CANDLE_HISTORY") {
-          skippedContracts += 1;
-          recordError(contract.symbol, error);
-          log("local_contract_skipped_insufficient_history", { symbol: contract.symbol, timeframe, available: Number(/received (\\d+)/i.exec(error.message)?.[1]) || 0 });
-        } else {
-          failedContracts += 1;
-          recordError(contract.symbol, error);
-        }
+        failedContracts += 1;
+        recordError(contract.symbol, error);
         log("local_contract_failed", { symbol: contract.symbol, error: error.message });
       }
       if (workerController && typeof getRequestMetrics === "function") {
