@@ -52,7 +52,9 @@ test("scanner calculates complete available history in RAM and persists only the
   assert.equal(writes.length,1);
   assert.equal(writes[0].rows.length,18);
   assert.equal(writes[0].rows.at(-1).open_time,closed.at(-1).open_time);
-  assert.equal(priceWrites.length,0,"5m does not participate in the VWAP price-cross filter");
+  assert.equal(priceWrites.length,1,"5m persists its two latest candles for the price-cross filter");
+  assert.equal(priceWrites[0].timeframe,"Min5");
+  assert.equal(priceWrites[0].candles.length,2);
   assert.equal(summary.results[0].haClose,writes[0].rows.at(-1).ha_close);
 });
 
