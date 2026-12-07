@@ -4,21 +4,22 @@ const DATABASE_NAME = "harsi_local";
 const DATABASE_VERSION = 1;
 const RESULT_RETENTION_DAYS = 7;
 
+const LEGACY_CLEANUP_MIGRATION_ID = "2026-12-07-remove-obsolete-harsi-and-vwap-tables";
+const LEGACY_TABLES_TO_REMOVE = [
+  "mexc_daily_vwap_state",
+  "mexc_harsi_results_15m",
+  "mexc_harsi_results_5m",
+  "mexc_harsi_results_1h",
+  "mexc_harsi_results_4h",
+  "mexc_futures_ohlcv_5m",
+  "mexc_futures_ohlcv_15m",
+  "mexc_futures_ohlcv_1h",
+  "mexc_futures_ohlcv_4h",
+  "mexc_incremental_harsi_state",
+  "mexc_test_ohlcv_5m"
+];
+
 const SCHEMA = [
-  "DROP TABLE IF EXISTS mexc_harsi_results_15m",
-  "DROP TABLE IF EXISTS mexc_harsi_results_5m",
-  "DROP TABLE IF EXISTS mexc_harsi_results_1h",
-  "DROP TABLE IF EXISTS mexc_harsi_results_4h",
-  "DROP TABLE IF EXISTS mexc_futures_ohlcv_5m",
-  "DROP TABLE IF EXISTS mexc_futures_ohlcv_15m",
-  "DROP TABLE IF EXISTS mexc_futures_ohlcv_1h",
-  "DROP TABLE IF EXISTS mexc_futures_ohlcv_4h",
-  "DROP TABLE IF EXISTS mexc_incremental_harsi_state",
-
-
-
-
-
   `CREATE TABLE IF NOT EXISTS mexc_daily_vwap (
     symbol TEXT NOT NULL,
     utc_date TEXT NOT NULL,
@@ -55,12 +56,6 @@ const SCHEMA = [
   )`,
   `CREATE INDEX IF NOT EXISTS idx_price_filter_candles_latest
     ON mexc_price_filter_candles(timeframe, symbol, open_time DESC)`,
-  "DROP TABLE IF EXISTS mexc_daily_vwap_state",
-  `DROP TABLE IF EXISTS mexc_test_ohlcv_5m`,
-  `CREATE TABLE IF NOT EXISTS mexc_schema_migrations (
-    migration_id TEXT PRIMARY KEY,
-    applied_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
-  )`,
   `CREATE TABLE IF NOT EXISTS mexc_timeframe_refresh_state (
     timeframe TEXT PRIMARY KEY,
     candle_open_time TEXT NOT NULL,
@@ -104,6 +99,24 @@ export function createLocalSqliteStore(sqliteConnection) {
     if (!initializationPromise) {
       initializationPromise = (async () => {
         await sqliteConnection.query("PRAGMA foreign_keys = ON;");
+        await sqliteConnection.execute(`CREATE TABLE IF NOT EXISTS mexc_schema_migrations (
+          migration_id TEXT PRIMARY KEY,
+          applied_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+        )`);
+        const cleanupMigration = await sqliteConnection.query(
+          "SELECT migration_id FROM mexc_schema_migrations WHERE migration_id = ?",
+          [LEGACY_CLEANUP_MIGRATION_ID]
+        );
+        if (!(cleanupMigration.values || []).some((row) => row.migration_id === LEGACY_CLEANUP_MIGRATION_ID)) {
+          for (const tableName of LEGACY_TABLES_TO_REMOVE) {
+            // Table names are fixed constants, never user input.
+            await sqliteConnection.execute(`DROP TABLE IF EXISTS ${tableName}`);
+          }
+          await sqliteConnection.run(
+            "INSERT INTO mexc_schema_migrations (migration_id) VALUES (?)",
+            [LEGACY_CLEANUP_MIGRATION_ID]
+          );
+        }
         // Recreate only an incompatible legacy price-filter table. Do not drop a
         // valid table on every app launch: later scans must reuse its saved candles.
         const priceFilterInfo = await sqliteConnection.query(
@@ -318,21 +331,6 @@ export function createLocalSqliteStore(sqliteConnection) {
         timingMetrics: { ...timingMetrics }
       };
     },
-    async getDailyVwap(symbol, utcDate) {
-      await initialize();
-      if (typeof symbol !== "string" || !symbol.trim()
-          || typeof utcDate !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(utcDate)) {
-        throw new TypeError("A symbol and UTC date are required to read daily VWAP.");
-      }
-      const result = await sqliteConnection.query(
-        `SELECT vwap_daily, daily_candle_count
-         FROM mexc_daily_vwap
-         WHERE symbol = ? AND utc_date = ?
-         LIMIT 1`,
-        [symbol, utcDate]
-      );
-      return result.values?.[0] || { vwap_daily: null, daily_candle_count: 0 };
-    },
     async getTimeframeRefreshTimes() {
       await initialize();
       const result = await sqliteConnection.query(
@@ -340,37 +338,6 @@ export function createLocalSqliteStore(sqliteConnection) {
          FROM mexc_timeframe_refresh_state`
       );
       return Object.fromEntries((result.values || []).map((row) => [row.timeframe, row.refreshed_at]));
-    },
-    async setTimeframeRefreshTimes(entries, signal) {
-      throwIfAborted(signal);
-      if (!Array.isArray(entries) || entries.some(({ timeframe, candleCloseTime }) =>
-        !["Min5", "Min15", "Min60", "Min240"].includes(timeframe)
-        || typeof candleCloseTime !== "string"
-        || !Number.isFinite(Date.parse(candleCloseTime))
-      )) {
-        throw new TypeError("Valid timeframe refresh entries are required.");
-      }
-      if (!entries.length) return;
-      await initialize();
-      throwIfAborted(signal);
-      const operations = entries.map(({ timeframe, candleCloseTime }) => ({
-        statement: `INSERT INTO mexc_timeframe_refresh_state (timeframe, candle_open_time, updated_at)
-          VALUES (?, ?, ?)
-          ON CONFLICT(timeframe) DO UPDATE SET
-            candle_open_time = excluded.candle_open_time,
-            updated_at = excluded.updated_at`,
-        values: [timeframe, candleCloseTime, candleCloseTime]
-      }));
-      await serializeWrite(() => sqliteConnection.executeSet(operations, true), signal);
-    },
-    async setTimeframeRefreshTime(timeframe, candleCloseTime, signal) {
-      if (!["Min5", "Min15", "Min60", "Min240"].includes(timeframe)) {
-        throw new TypeError("Unsupported timeframe refresh state.");
-      }
-      if (typeof candleCloseTime !== "string" || !Number.isFinite(Date.parse(candleCloseTime))) {
-        throw new TypeError("A valid candle close time is required.");
-      }
-      return this.setTimeframeRefreshTimes([{ timeframe, candleCloseTime }], signal);
     },
     async persistHarsiRamBatch(items, signal) {
       throwIfAborted(signal);
