@@ -1,5 +1,6 @@
 import http from "node:http";
 import { validateKlineRange } from "./mexc-kline-validation.mjs";
+import { createSharedMexcUpstreamLimiter, getRetryAfterMs } from "./mexc-upstream-limiter.mjs";
 
 const PORT = Number(process.env.PORT || 10000);
 const UPSTREAM = "https://api.mexc.com";
@@ -8,6 +9,8 @@ const MAX_BODY_BYTES = 12 * 1024 * 1024;
 const MAX_IN_FLIGHT = 40;
 const RATE_PER_SECOND = 12;
 const RATE_BURST = 30;
+const UPSTREAM_SPACING_MS = Math.max(1, Number(process.env.MEXC_UPSTREAM_SPACING_MS) || 200);
+const DEFAULT_UPSTREAM_COOLDOWN_MS = Math.max(1_000, Number(process.env.MEXC_UPSTREAM_COOLDOWN_MS) || 30_000);
 const CACHE_TTL_MS = {
   "/api/v1/contract/ping": 2_000,
   "/api/v1/contract/detail": 30_000,
@@ -15,6 +18,10 @@ const CACHE_TTL_MS = {
 };
 const cache = new Map();
 const clients = new Map();
+const upstreamLimiter = createSharedMexcUpstreamLimiter({
+  spacingMs: UPSTREAM_SPACING_MS,
+  defaultCooldownMs: DEFAULT_UPSTREAM_COOLDOWN_MS
+});
 let inFlight = 0;
 
 const allowedOrigins = new Set([
@@ -136,11 +143,22 @@ async function proxyRequest(path, url, response) {
   for (const [name, value] of url.searchParams) upstreamUrl.searchParams.set(name, value);
   inFlight += 1;
   try {
+    await upstreamLimiter.waitForSlot();
     const upstream = await fetch(upstreamUrl, {
       method: "GET",
       headers: { accept: "application/json" },
       signal: AbortSignal.timeout(UPSTREAM_TIMEOUT_MS)
     });
+    if (upstream.status === 429) {
+      const retryAfterMs = getRetryAfterMs(upstream.headers.get("retry-after"));
+      const cooldownMs = retryAfterMs ?? DEFAULT_UPSTREAM_COOLDOWN_MS;
+      upstreamLimiter.deferFor(cooldownMs);
+      console.warn(JSON.stringify({
+        event: "mexc_upstream_rate_limited",
+        cooldownMs,
+        inFlightRequests: inFlight
+      }));
+    }
     const body = await upstream.text();
     if (Buffer.byteLength(body, "utf8") > MAX_BODY_BYTES) {
       return sendJson(response, 502, { success: false, code: "UPSTREAM_RESPONSE_TOO_LARGE", message: "MEXC response exceeded the allowed size." });
