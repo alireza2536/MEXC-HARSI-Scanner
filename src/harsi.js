@@ -2,7 +2,11 @@ const OPEN_SMOOTHING = 1;
 // JayRogers' HARSI candle RSI defaults to length 14. RSI averages use
 // Wilder's RMA: an SMA seed over the first 14 changes, then alpha = 1 / 14.
 export const HARSI_RSI_LENGTH = 14;
-export const HARSI_CALCULATION_VERSION = "jayrogers-harsi-wilder-rsi-14-v1";
+export const HARSI_MIN5_RSI_LENGTH = 210;
+export function getHarsiCalculationVersion(rsiLength = HARSI_RSI_LENGTH) {
+  return `jayrogers-harsi-wilder-rsi-${rsiLength}-v1`;
+}
+export const HARSI_CALCULATION_VERSION = getHarsiCalculationVersion();
 
 function createRsiState() {
   return {
@@ -15,7 +19,7 @@ function createRsiState() {
   };
 }
 
-function updateRsiState(state, value) {
+function updateRsiState(state, value, rsiLength = HARSI_RSI_LENGTH) {
   if (state.previousValue === null) {
     state.previousValue = value;
     return null;
@@ -29,15 +33,15 @@ function updateRsiState(state, value) {
 
   // Wilder RSI is unavailable until a complete period is available.
   // Seed the RMA with the arithmetic mean of the first N changes.
-  if (state.changeCount <= HARSI_RSI_LENGTH) {
+  if (state.changeCount <= rsiLength) {
     state.initialGainTotal += gain;
     state.initialLossTotal += loss;
-    if (state.changeCount < HARSI_RSI_LENGTH) return null;
-    state.previousAverageGain = state.initialGainTotal / HARSI_RSI_LENGTH;
-    state.previousAverageLoss = state.initialLossTotal / HARSI_RSI_LENGTH;
+    if (state.changeCount < rsiLength) return null;
+    state.previousAverageGain = state.initialGainTotal / rsiLength;
+    state.previousAverageLoss = state.initialLossTotal / rsiLength;
   } else {
     // Wilder smoothing (RMA), not a cumulative/simple moving average.
-    const period = HARSI_RSI_LENGTH;
+    const period = rsiLength;
     state.previousAverageGain = (
       state.previousAverageGain * (period - 1) + gain
     ) / period;
@@ -66,7 +70,7 @@ function toFiniteNumber(value, field, symbol) {
  * Calculates HARSI from all available history. Wilder RSI becomes available
  * only after 14 price changes (15 candles); shorter histories return no rows.
  */
-function calculateHarsiInternal(candles, targetOpenTime = null, onlyTarget = false, assumeChronological = false, initialState = null, indexOffset = 0, returnState = false) {
+function calculateHarsiInternal(candles, targetOpenTime = null, onlyTarget = false, assumeChronological = false, initialState = null, indexOffset = 0, returnState = false, rsiLength = HARSI_RSI_LENGTH) {
   if (!Array.isArray(candles)) throw new TypeError("Candles must be an array.");
 
   // The scanner may skip this check only after getConsecutiveCandleTail
@@ -106,15 +110,15 @@ function calculateHarsiInternal(candles, targetOpenTime = null, onlyTarget = fal
     const candle = ordered[index];
     const closeRsiRaw = updateRsiState(
       closeState,
-      toFiniteNumber(candle.close_price, "close_price", candle.symbol)
+      toFiniteNumber(candle.close_price, "close_price", candle.symbol), rsiLength
     );
     const highRsiRaw = updateRsiState(
       highState,
-      toFiniteNumber(candle.high_price, "high_price", candle.symbol)
+      toFiniteNumber(candle.high_price, "high_price", candle.symbol), rsiLength
     );
     const lowRsiRaw = updateRsiState(
       lowState,
-      toFiniteNumber(candle.low_price, "low_price", candle.symbol)
+      toFiniteNumber(candle.low_price, "low_price", candle.symbol), rsiLength
     );
 
     if (closeRsiRaw === null || highRsiRaw === null || lowRsiRaw === null) {
@@ -161,7 +165,7 @@ function calculateHarsiInternal(candles, targetOpenTime = null, onlyTarget = fal
       ha_low: lowValue,
       ha_close: closeValue,
       scan_match: null,
-      calculation_version: HARSI_CALCULATION_VERSION
+      calculation_version: getHarsiCalculationVersion(rsiLength)
     };
     if (onlyTarget) {
       if (row.open_time === targetOpenTime) return row;
@@ -187,8 +191,8 @@ function calculateHarsiInternal(candles, targetOpenTime = null, onlyTarget = fal
   return output;
 }
 
-export function calculateHarsi(candles) {
-  return calculateHarsiInternal(candles);
+export function calculateHarsi(candles, rsiLength = HARSI_RSI_LENGTH) {
+  return calculateHarsiInternal(candles, null, false, false, null, 0, false, rsiLength);
 }
 
 /**
@@ -196,11 +200,11 @@ export function calculateHarsi(candles) {
  * the requested candle row. Historical RSI and Heikin Ashi state are still
  * processed in order so the returned values remain identical.
  */
-export function calculateHarsiForCandle(candles, targetOpenTime) {
+export function calculateHarsiForCandle(candles, targetOpenTime, rsiLength = HARSI_RSI_LENGTH) {
   if (typeof targetOpenTime !== "string" || targetOpenTime.length === 0) {
     throw new TypeError("A target candle open_time is required.");
   }
-  return calculateHarsiInternal(candles, targetOpenTime, true);
+  return calculateHarsiInternal(candles, targetOpenTime, true, false, null, 0, false, rsiLength);
 }
 
 
@@ -208,11 +212,11 @@ export function calculateHarsiForCandle(candles, targetOpenTime) {
  * Scanner-only fast path. The caller must pass history already validated by
  * getConsecutiveCandleTail; arbitrary input should use calculateHarsiForCandle.
  */
-export function calculateHarsiForOrderedCandle(candles, targetOpenTime) {
+export function calculateHarsiForOrderedCandle(candles, targetOpenTime, rsiLength = HARSI_RSI_LENGTH) {
   if (typeof targetOpenTime !== "string" || targetOpenTime.length === 0) {
     throw new TypeError("A target candle open_time is required.");
   }
-  return calculateHarsiInternal(candles, targetOpenTime, true, true);
+  return calculateHarsiInternal(candles, targetOpenTime, true, true, null, 0, false, rsiLength);
 }
 
 /**
@@ -220,13 +224,13 @@ export function calculateHarsiForOrderedCandle(candles, targetOpenTime) {
  * state across the history/update boundary. This is equivalent to processing
  * the complete chronological candle series in one pass.
  */
-export function calculateHarsiIncremental(historyCandles, updateCandles) {
+export function calculateHarsiIncremental(historyCandles, updateCandles, rsiLength = HARSI_RSI_LENGTH) {
   if (!Array.isArray(historyCandles) || !Array.isArray(updateCandles)) {
     throw new TypeError("History and update candles must be arrays.");
   }
-  const history = calculateHarsiInternal(historyCandles, null, false, false, null, 0, true);
+  const history = calculateHarsiInternal(historyCandles, null, false, false, null, 0, true, rsiLength);
   const updates = calculateHarsiInternal(
-    updateCandles, null, false, true, history.state, historyCandles.length, false
+    updateCandles, null, false, true, history.state, historyCandles.length, false, rsiLength
   );
   return { historyRows: history.rows, updateRows: updates };
 }
@@ -239,12 +243,12 @@ export function calculateHarsiIncremental(historyCandles, updateCandles) {
  * The state includes processedCandles so short histories can continue their
  * RSI warm-up correctly across later update batches.
  */
-export function calculateHarsiWithState(candles, previousState = null) {
+export function calculateHarsiWithState(candles, previousState = null, rsiLength = HARSI_RSI_LENGTH) {
   if (!Array.isArray(candles)) {
     throw new TypeError("Candles must be an array.");
   }
   if (previousState !== null && (
-    previousState.calculationVersion !== HARSI_CALCULATION_VERSION
+    previousState.calculationVersion !== getHarsiCalculationVersion(rsiLength)
     || !Number.isSafeInteger(previousState.processedCandles)
     || previousState.processedCandles < 0
   )) {
@@ -267,7 +271,7 @@ export function calculateHarsiWithState(candles, previousState = null) {
         : {
           harsiState: null,
           processedCandles: 0,
-          calculationVersion: HARSI_CALCULATION_VERSION
+          calculationVersion: getHarsiCalculationVersion(rsiLength)
         }
     };
   }
@@ -279,14 +283,15 @@ export function calculateHarsiWithState(candles, previousState = null) {
     true,
     initialState,
     processedCandles,
-    true
+    true,
+    rsiLength
   );
   return {
     rows: result.rows,
     state: {
       harsiState: result.state,
       processedCandles: processedCandles + candles.length,
-      calculationVersion: HARSI_CALCULATION_VERSION
+      calculationVersion: getHarsiCalculationVersion(rsiLength)
     }
   };
 }
