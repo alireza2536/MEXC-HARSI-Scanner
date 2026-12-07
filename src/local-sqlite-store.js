@@ -1,3 +1,5 @@
+import { getHistoryCandleLimit, HISTORY_CANDLES_BY_TIMEFRAME } from "./candle-history-cache.js";
+
 const DATABASE_NAME = "harsi_local";
 const DATABASE_VERSION = 1;
 const RESULT_RETENTION_DAYS = 7;
@@ -237,7 +239,7 @@ export function createLocalSqliteStore(sqliteConnection) {
           FROM ${table} AS keep
           WHERE keep.symbol = old.symbol
           ORDER BY keep.open_time DESC
-          LIMIT 1 OFFSET ${HISTORY_CANDLES - 1}
+          LIMIT 1 OFFSET ${getHistoryCandleLimit(timeframe) - 1}
         )
       )`;
   }
