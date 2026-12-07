@@ -63,9 +63,9 @@ test("scanner calculates complete available history in RAM and persists up to th
   assert.equal(writes.length,1);
   assert.equal(writes[0].rows.length,18);
   assert.equal(writes[0].rows.at(-1).open_time,closed.at(-1).open_time);
-  assert.equal(writes[0].rows.at(-1).calculation_version, "jayrogers-harsi-wilder-rsi-210-v1");
+  assert.equal(writes[0].rows.at(-1).calculation_version, "jayrogers-harsi-wilder-rsi-210-v2");
   assert.equal(stateWrites.length, 1);
-  assert.equal(stateWrites[0].state.calculationVersion, "jayrogers-harsi-wilder-rsi-210-v1");
+  assert.equal(stateWrites[0].state.calculationVersion, "jayrogers-harsi-wilder-rsi-210-v2");
   assert.equal(stateWrites[0].state.processedCandles, 4000);
   assert.equal(stateWrites[0].lastOpenTime, closed.at(-1).open_time);
   assert.equal(priceWrites.length,1,"5m persists its two latest candles for the price-cross filter");

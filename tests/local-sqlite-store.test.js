@@ -127,7 +127,7 @@ test("compatible price-filter table is preserved on subsequent app initializatio
 test("Min5 calculation state is persisted transactionally and can be restored", async () => {
   const db=fakeConnection();
   const state={
-    calculationVersion:"jayrogers-harsi-wilder-rsi-210-v1",
+    calculationVersion:"jayrogers-harsi-wilder-rsi-210-v2",
     processedCandles:4000,
     harsiState:{
       closeState:{previousValue:100,previousAverageGain:1,previousAverageLoss:1,changeCount:2322,initialGainTotal:0,initialLossTotal:0},

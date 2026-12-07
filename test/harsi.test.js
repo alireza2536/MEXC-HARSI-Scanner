@@ -302,7 +302,7 @@ test("Min5 HARSI uses Wilder RSI 210 without changing the default RSI 14", () =>
   const expected = legacyArrayHarsi(candles, HARSI_MIN5_RSI_LENGTH);
   assert.equal(rows.length, 2323 - 210);
   assert.equal(rows[0].open_time, candles[210].open_time);
-  assert.equal(rows.at(-1).calculation_version, "jayrogers-harsi-wilder-rsi-210-v1");
+  assert.equal(rows.at(-1).calculation_version, "jayrogers-harsi-wilder-rsi-210-v2");
   assert.deepEqual(rows, expected);
   assert.equal(calculateHarsi(candles).length, 2323 - 14);
 });
