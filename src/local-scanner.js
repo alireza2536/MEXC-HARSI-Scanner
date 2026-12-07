@@ -394,11 +394,13 @@ export async function runLocalHarsiScan({ mexc, store, maxPrice, nowMs, eligible
             rows: item.harsiRamRows
           }));
           if (harsiItems.length) await store.persistHarsiRamBatch(harsiItems, signal);
-          await store.persistPriceFilterCandles(batch.map((item) => ({
-            symbol: item.contract.symbol,
-            timeframe,
-            candles: [item.previous, item.current].filter(Boolean)
-          })), signal);
+          if (timeframe !== "Min5") {
+            await store.persistPriceFilterCandles(batch.map((item) => ({
+              symbol: item.contract.symbol,
+              timeframe,
+              candles: [item.previous, item.current].filter(Boolean)
+            })), signal);
+          }
         } finally {
           addScanTiming(timingMetrics, "sqlitePersistenceMs", scanTimer() - persistenceStartedAt, batch.length);
         }
