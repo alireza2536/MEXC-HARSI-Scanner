@@ -112,6 +112,22 @@ export function createLocalSqliteStore(sqliteConnection) {
     if (!initializationPromise) {
       initializationPromise = (async () => {
         await sqliteConnection.query("PRAGMA foreign_keys = ON;");
+        // Recreate only an incompatible legacy price-filter table. Do not drop a
+        // valid table on every app launch: later scans must reuse its saved candles.
+        const priceFilterInfo = await sqliteConnection.query(
+          "PRAGMA table_info(mexc_price_filter_candles)"
+        );
+        const existingPriceFilterColumns = new Set(
+          (priceFilterInfo.values || []).map((column) => column.name)
+        );
+        const requiredPriceFilterColumns = [
+          "symbol", "timeframe", "open_time", "close_time",
+          "open_price", "high_price", "low_price", "close_price", "updated_at"
+        ];
+        if (existingPriceFilterColumns.size > 0
+            && requiredPriceFilterColumns.some((column) => !existingPriceFilterColumns.has(column))) {
+          await sqliteConnection.execute("DROP TABLE IF EXISTS mexc_price_filter_candles");
+        }
         for (const statement of SCHEMA) await sqliteConnection.execute(statement);
         initialized = true;
       })().catch((error) => {
