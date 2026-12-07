@@ -126,6 +126,9 @@ async function startAndroidLocalAppOnce({ onStatus } = {}) {
 
   let startupReady = false;
   let startupClockRetryTimer = null;
+  let startupClockAttempts = 0;
+  const maxStartupClockAttempts = 5;
+  const startupClockRetryDelayMs = 3_000;
 
   // Seed the exchange-clock anchor independently of scan results. The scanner
   // intentionally starts with an empty result snapshot on every app launch.
@@ -144,58 +147,61 @@ async function startAndroidLocalAppOnce({ onStatus } = {}) {
         };
       } else if (networkStatus === "online") {
         lastError = null;
-        if (currentProgress?.stage === "network_wait") currentProgress = null;
+        if (currentProgress?.stage === "network_wait" || currentProgress?.stage === "clock_sync_retry") currentProgress = null;
       } else if (networkStatus === "timeout") {
-        activeJob = "failed";
-        lastError = "اینترنت دستگاه تا ۶۰ ثانیه وصل نشد؛ ساعت سرور دریافت نشد و اسکن قابل شروع نیست.";
-        currentProgress = null;
+        // A failed connectivity-recovery window is not a terminal startup
+        // failure. syncStartupClock owns the bounded retry policy.
+        lastError = null;
+        currentProgress = {
+          stage: "clock_sync_retry",
+          networkMessage: "در انتظار تلاش مجدد برای دریافت ساعت سرور MEXC"
+        };
       }
       if (startupReady) publish();
     }
   });
   async function syncStartupClock() {
+    startupClockAttempts += 1;
     try {
       const serverTime = await startupClockClient.getServerTimeMs();
       serverNowMs = serverTime;
       serverTimeObservedAtMs = Date.now();
+      startupClockAttempts = 0;
       if (startupClockRetryTimer !== null) {
         clearTimeout(startupClockRetryTimer);
         startupClockRetryTimer = null;
       }
       lastError = null;
-      if (currentProgress?.stage === "network_wait") currentProgress = null;
+      if (currentProgress?.stage === "network_wait" || currentProgress?.stage === "clock_sync_retry") currentProgress = null;
       if (activeJob === "failed") activeJob = "idle";
       if (startupReady) publish();
     } catch (error) {
-      // Do not retry forever: transport failures already receive one bounded
-      // 60-second connectivity-recovery window inside MexcClient.
       console.warn("Unable to sync MEXC server time during startup.", error);
       if (error?.name === "AbortError") {
         activeJob = "paused";
         lastError = null;
+      } else if (startupClockAttempts < maxStartupClockAttempts) {
+        // Retry a temporary MEXC/API or connectivity failure a bounded number
+        // of times. Device connectivity metadata is advisory only: a missing
+        // or unvalidated status must not suppress a retry of the exchange ping.
+        activeJob = "idle";
+        lastError = null;
+        currentProgress = {
+          stage: "clock_sync_retry",
+          attempt: startupClockAttempts,
+          maxAttempts: maxStartupClockAttempts,
+          retryInMs: startupClockRetryDelayMs,
+          networkMessage: "دریافت ساعت سرور MEXC ناموفق بود؛ تلاش مجدد انجام می‌شود."
+        };
+        if (startupClockRetryTimer !== null) clearTimeout(startupClockRetryTimer);
+        startupClockRetryTimer = setTimeout(() => {
+          startupClockRetryTimer = null;
+          void syncStartupClock();
+        }, startupClockRetryDelayMs);
       } else {
-        let deviceNetworkStatus = null;
-        try {
-          deviceNetworkStatus = await getStartupNetworkStatus();
-        } catch (networkStatusError) {
-          console.warn("Unable to read Android connectivity during startup clock retry.", networkStatusError);
-        }
-        if (deviceNetworkStatus?.connected === true && deviceNetworkStatus?.validated === true) {
-          // Device internet is available; an MEXC endpoint timeout must not
-          // lock the app. Keep waiting for the exchange clock and retry in 3s.
-          activeJob = "idle";
-          lastError = null;
-          currentProgress = null;
-          if (startupClockRetryTimer !== null) clearTimeout(startupClockRetryTimer);
-          startupClockRetryTimer = setTimeout(() => {
-            startupClockRetryTimer = null;
-            void syncStartupClock();
-          }, 3_000);
-        } else {
-          activeJob = "failed";
-          lastError = error?.message || "دریافت ساعت سرور MEXC ناموفق بود؛ اتصال اینترنت را بررسی و برنامه را دوباره راه‌اندازی کنید.";
-          currentProgress = null;
-        }
+        activeJob = "failed";
+        lastError = error?.message || "دریافت ساعت سرور MEXC پس از چند تلاش ناموفق بود؛ اتصال اینترنت را بررسی و برای تلاش دوباره برنامه را راه‌اندازی کنید.";
+        currentProgress = null;
       }
       if (startupReady) publish();
     }
