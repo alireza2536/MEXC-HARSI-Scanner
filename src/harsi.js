@@ -63,8 +63,8 @@ function toFiniteNumber(value, field, symbol) {
 }
 
 /**
- * Calculates HARSI from all available history. With one candle, its open is
- * the RSI baseline; with multiple candles, normal previous-close changes apply.
+ * Calculates HARSI from all available history. Wilder RSI becomes available
+ * only after 14 price changes (15 candles); shorter histories return no rows.
  */
 function calculateHarsiInternal(candles, targetOpenTime = null, onlyTarget = false, assumeChronological = false, initialState = null, indexOffset = 0, returnState = false) {
   if (!Array.isArray(candles)) throw new TypeError("Candles must be an array.");
