@@ -11,7 +11,6 @@ import {
   mergeCandleHistory,
   splitCandleRangeIntoChunks
 } from "./candle-history-cache.js";
-import { calculateDailyVwap, calculateDailyVwapBatch } from "./vwap.js";
 
 function dailyVwapSums(candles) {
   let priceVolumeSum = 0;
@@ -80,7 +79,6 @@ export async function getSharedDailyVwap({
         };
       }
 
-      const expectedCount = Math.floor((lastClosedOpenMs - dayStartMs) / 900000) + 1;
       let state = savedState;
       if (state === undefined && store && typeof store.getDailyVwapState === "function") {
         state = await store.getDailyVwapState(symbol, utcDate);
