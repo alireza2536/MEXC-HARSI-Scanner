@@ -184,6 +184,24 @@ test("a gap in incremental VWAP candles triggers a full-day rebuild", async () =
   assert.equal(result.vwap_daily, 15);
 });
 
+test("an incomplete first-day history leaves VWAP unavailable without failing the scan", async () => {
+  const now = Date.parse("2026-11-26T00:30:00.000Z");
+  const result = await getSharedDailyVwap({
+    mexc: {
+      async getCandles() {
+        return [candle("2026-11-26T00:15:00Z", 20, 16, 18, 4)];
+      }
+    },
+    symbol: "NEW_SYMBOL_USDT",
+    serverNowMs: now,
+    nowSeconds: Math.floor(now / 1000),
+    cache: new Map()
+  });
+  assert.equal(result.vwap_daily, null);
+  assert.equal(result.daily_candle_count, 1);
+  assert.equal(result.last_closed_candle_open_time, null);
+});
+
 test("Cross Up requires previous close at/below VWAP and current close above", () => {
   assert.equal(isCrossUp(99, 101, 100), true);
   assert.equal(isCrossUp(100, 100.01, 100), true);
