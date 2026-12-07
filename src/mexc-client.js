@@ -790,6 +790,25 @@ export class MexcClient {
         httpStatus = response.status;
         if (!response.ok) {
           attemptOutcome = `http_error_${response.status}`;
+          // Capture a bounded response-body sample for diagnosing HTTP errors.
+          // Clone the response so the normal error/retry handling can proceed.
+          let responseBodySample = "";
+          try {
+            responseBodySample = String(await response.clone().text()).slice(0, 500);
+          } catch (bodyError) {
+            responseBodySample = `<body-read-failed: ${String(bodyError?.message || bodyError).slice(0, 120)}>`;
+          }
+          console.warn(JSON.stringify({
+            event: "mexc_http_error_body_diagnostic",
+            route: requestRoute,
+            path,
+            symbol: path.includes("/kline/") ? decodeURIComponent(path.split("/").at(-1) || "") : null,
+            timeframe: params.interval || null,
+            httpStatus: response.status,
+            durationMs: requestElapsedMs,
+            responseBody: responseBodySample,
+            routeProbe
+          }));
           if (routeMode === "direct" && response.status >= 500 && response.status <= 599) {
             this.waitForRequestSlot.markDirectRouteUnhealthy?.(routeGroup);
           }
@@ -802,7 +821,13 @@ export class MexcClient {
               details: {
                 route: requestRoute, path, symbol: path.includes("/kline/") ? decodeURIComponent(path.split("/").at(-1) || "") : null,
                 timeframe: params.interval || null, attempt: attempt + 1, stage: "http_response",
-                httpStatus: response.status, durationMs: requestElapsedMs
+                httpStatus: response.status, durationMs: requestElapsedMs,
+                responseBody: responseBodySample,
+                queryParams: {
+                  interval: params.interval || null,
+                  start: params.start ?? null,
+                  end: params.end ?? null
+                }
               }
             });
             failureRecorded = true;
