@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { getConsecutiveCandleTail, getLocalHistoricalCandles } from "../src/local-scanner.js";
+import { splitCandleRangeIntoChunks } from "../src/candle-history-cache.js";
 
 const LIMITS = { Min5: 2323, Min15: 2000, Min60: 1000, Min240: 1000 };
 const SECONDS = { Min5: 300, Min15: 900, Min60: 3600, Min240: 14400 };
@@ -29,17 +30,19 @@ test("HARSI history is fetched directly into RAM with the configured per-timefra
     const mexc = {
       async getCandles(symbol, requestedTimeframe, start, end) {
         calls.push({ symbol, requestedTimeframe, start, end });
-        return expectedCandles;
+        return expectedCandles.filter((candle) => {
+          const open = Date.parse(candle.open_time);
+          return open >= start * 1000 && open <= end * 1000;
+        });
       }
     };
     const result = await getLocalHistoricalCandles(
       mexc, "RAM_USDT", currentOpen, undefined, timeframe, interval
     );
-    assert.equal(calls.length, 1, timeframe);
-    assert.deepEqual(calls[0], {
-      symbol: "RAM_USDT", requestedTimeframe: timeframe,
-      start: expectedStart, end: expectedLast
-    });
+    const expectedChunks = splitCandleRangeIntoChunks(expectedStart * 1000, expectedLast * 1000, interval * 1000);
+    assert.equal(calls.length, expectedChunks.length, timeframe);
+    assert.deepEqual(calls.map((call) => [call.start, call.end]), expectedChunks.map((chunk) => [chunk.startOpenTime / 1000, chunk.endOpenTime / 1000]));
+    assert.ok(calls.every((call) => call.symbol === "RAM_USDT" && call.requestedTimeframe === timeframe));
     assert.equal(result.candles.length, LIMITS[timeframe], timeframe);
     assert.equal(result.availableCandles.length, LIMITS[timeframe], timeframe);
     assert.equal(result.candles[0].open_time, expectedCandles[0].open_time);
