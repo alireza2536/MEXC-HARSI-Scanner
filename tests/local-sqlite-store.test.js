@@ -1003,6 +1003,31 @@ test("compact incremental HARSI state stores calculation state and only two filt
   assert.deepEqual(db.events, ["begin", "rollback"]);
 });
 
+test("daily VWAP state batch reader uses bounded symbol groups", async () => {
+  const db = fakeConnection();
+  const store = createLocalSqliteStore(db);
+  await store.initialize();
+  db.query = async (statement, values) => {
+    db.queries.push({ statement, values });
+    if (statement.includes("FROM mexc_daily_vwap_state")) {
+      return { values: [{
+        symbol: "BTC_USDT", utc_date: "2026-12-05",
+        price_volume_sum: 1200, volume_sum: 12,
+        vwap_daily: 100, daily_candle_count: 2,
+        last_closed_candle_open_time: "2026-12-05T00:15:00.000Z"
+      }] };
+    }
+    return { values: [] };
+  };
+  const states = await store.getDailyVwapStatesBatch(
+    ["BTC_USDT", "ETH_USDT"], "2026-12-05"
+  );
+  assert.equal(states.BTC_USDT.vwap_daily, 100);
+  assert.equal(states.ETH_USDT, undefined);
+  assert.match(db.queries.at(-1).statement, /symbol IN \(\?, \?\)/);
+  assert.deepEqual(db.queries.at(-1).values, ["2026-12-05", "BTC_USDT", "ETH_USDT"]);
+});
+
 test("price-filter reader restores the two closed candles per symbol in chronological order", async () => {
   const db = fakeConnection();
   const store = createLocalSqliteStore(db);
