@@ -7,7 +7,7 @@
     "node": ">=22"
   },
   "scripts": {
-    "build": "node --check src/config.js && node --check src/candle-history-cache.js && node --check src/mexc-client.js && node --check src/adaptive-worker-controller.js && node --check src/harsi.js && node --check src/live-candle-window.js && node --check src/timeframe-aggregation.js && node --check src/local-sqlite-store.js && node --check src/incremental-sqlite-store.js && node --check src/vwap.js && node --check src/local-scanner.js && node --check public/android-app.js && node --check scripts/prepare-android-background.js && node --check vite.config.js && vite build --config vite.config.js",
+    "build": "node --check src/config.js && node --check src/candle-history-cache.js && node --check src/mexc-client.js && node --check src/adaptive-worker-controller.js && node --check src/harsi.js && node --check src/live-candle-window.js && node --check src/timeframe-aggregation.js && node --check src/local-sqlite-store.js && node --check src/vwap.js && node --check src/local-scanner.js && node --check public/android-app.js && node --check scripts/prepare-android-background.js && node --check vite.config.js && vite build --config vite.config.js",
     "test": "node --test --test-reporter=spec --test-timeout=30000",
     "android:add": "cap add android",
     "android:sync": "cap sync android"
