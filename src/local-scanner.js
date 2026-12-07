@@ -1,7 +1,6 @@
 import {
   calculateHarsiWithState,
-  HARSI_CALCULATION_VERSION,
-  HARSI_LENGTH
+  HARSI_CALCULATION_VERSION
 } from "./harsi.js";
 import { getLiveCandleWindow } from "./live-candle-window.js";
 import {
@@ -111,18 +110,10 @@ export async function getSharedDailyVwap({ mexc, symbol, serverNowMs, nowSeconds
 }
 
 const TIMEFRAME_SECONDS = Object.freeze({ Min5: 300, Min15: 900, Min60: 3600, Min240: 14400 });
+// Retain up to 4800 locally available candles for history-dependent features.
+// This is a cache limit, not a minimum HARSI warm-up requirement.
 const HISTORY_CANDLES = 4800;
-// RSI(210) needs 210 price changes, so 211 consecutive closed candles.
-const MIN_HARSI_HISTORY_CANDLES = HARSI_LENGTH + 1;
 const PERSISTENCE_BATCH_SIZE = 50;
-
-class IncompleteCandleHistoryError extends Error {
-  constructor(expected, received) {
-    super(`History is incomplete or non-consecutive: expected at least ${expected} consecutive closed candles for HARSI, received ${received} valid candles`);
-    this.name = "IncompleteCandleHistoryError";
-    this.code = "INCOMPLETE_CANDLE_HISTORY";
-  }
-}
 
 export function getConsecutiveCandleTail(candles, expectedLastOpenTime, intervalMs) {
   if (!Array.isArray(candles) || candles.length === 0) return [];
@@ -178,7 +169,6 @@ function log(event, details = {}) {
 function classifyScanError(error) {
   const message = String(error?.message || error || "Unknown error");
   const code = String(error?.code || "");
-  if (code === "INCOMPLETE_CANDLE_HISTORY") return "insufficient_history";
   if (/HTTP\s*(?:429|510)|rate.?limit|too many requests|频率/i.test(message)) return "mexc_limit";
   if (/timed?\s*out|timeout|ETIMEDOUT/i.test(message)) return "timeout";
   if (/network|fetch failed|failed to fetch|ECONN|ENOTFOUND|socket|internet/i.test(message)) return "network";
@@ -293,8 +283,20 @@ export function createHistoricalCandleBatchLoader(store, beforeOpenTime, limit =
 export async function getLocalHistoricalCandles(store, mexc, symbol, currentOpen, signal, timeframe, candleSeconds, historicalLoader = null, timingMetrics = null) {
   if (signal?.aborted) throw new DOMException("Scan was stopped.", "AbortError");
   const intervalMs = candleSeconds * 1000;
-  const expectedStartOpen = (currentOpen - HISTORY_CANDLES * candleSeconds) * 1000;
   const expectedLastOpen = (currentOpen - candleSeconds) * 1000;
+  // Only backfill the data window needed by the current scan: the current UTC
+  // day for 15m VWAP, and the latest two closed candles for price comparisons.
+  // Existing older cached candles remain available to seed a missing HARSI state.
+  let requiredStartOpen;
+  let requiredHistoryCandles;
+  if (timeframe === "Min15") {
+    const utcDayStartMs = Math.floor(expectedLastOpen / 86400000) * 86400000;
+    requiredStartOpen = utcDayStartMs;
+    requiredHistoryCandles = Math.floor((expectedLastOpen - utcDayStartMs) / intervalMs) + 1;
+  } else {
+    requiredHistoryCandles = 2;
+    requiredStartOpen = expectedLastOpen - (requiredHistoryCandles - 1) * intervalMs;
+  }
   const cachedRaw = historicalLoader
     ? await historicalLoader(symbol)
     : await store.getHistoricalCandles(
@@ -311,24 +313,29 @@ export async function getLocalHistoricalCandles(store, mexc, symbol, currentOpen
     && Date.parse(candle.open_time) <= expectedLastOpen
   );
 
-  if (hasCompleteCandleWindow(cached, HISTORY_CANDLES, expectedLastOpen, intervalMs)) {
-    addScanCount(timingMetrics, "historyExpectedCandles", HISTORY_CANDLES);
-    addScanCount(timingMetrics, "historyCachedCandles", HISTORY_CANDLES);
+  if (hasCompleteCandleWindow(cached, requiredHistoryCandles, expectedLastOpen, intervalMs)) {
+    addScanCount(timingMetrics, "historyExpectedCandles", requiredHistoryCandles);
+    addScanCount(timingMetrics, "historyCachedCandles", requiredHistoryCandles);
     addScanCount(timingMetrics, "historyCompleteCacheSymbols");
-    return { candles: cached, cacheHit: true };
+    return {
+      candles: getConsecutiveCandleTail(cached, expectedLastOpen, intervalMs),
+      availableCandles: cached,
+      cacheHit: true
+    };
   }
 
-  // Backfill only absent open times; never redownload candles already in SQLite.
+  // Backfill only absent candles in the required current window; never
+  // download a 4800-candle HARSI warm-up merely to initialize continuation state.
   const missingRanges = getMissingCandleRanges(
     cached,
-    expectedStartOpen,
-    HISTORY_CANDLES,
+    requiredStartOpen,
+    requiredHistoryCandles,
     intervalMs
   );
   const missingCandleCount = missingRanges.reduce((sum, range) =>
     sum + Math.floor((range.endOpenTime - range.startOpenTime) / intervalMs) + 1, 0);
-  const cachedExpectedCount = HISTORY_CANDLES - missingCandleCount;
-  addScanCount(timingMetrics, "historyExpectedCandles", HISTORY_CANDLES);
+  const cachedExpectedCount = requiredHistoryCandles - missingCandleCount;
+  addScanCount(timingMetrics, "historyExpectedCandles", requiredHistoryCandles);
   addScanCount(timingMetrics, "historyCachedCandles", cachedExpectedCount);
   addScanCount(timingMetrics, "historyMissingCandles", missingCandleCount);
   addScanCount(timingMetrics, "historyMissingRanges", missingRanges.length);
@@ -465,7 +472,7 @@ export async function getLocalHistoricalCandles(store, mexc, symbol, currentOpen
 
   const merged = mergeCandleHistory(cached, downloaded, HISTORY_CANDLES);
   const remainingMissingRanges = getMissingCandleRanges(
-    merged, expectedStartOpen, HISTORY_CANDLES, intervalMs
+    merged, requiredStartOpen, requiredHistoryCandles, intervalMs
   );
   const remainingMissingCandleCount = remainingMissingRanges.reduce((sum, range) =>
     sum + Math.floor((range.endOpenTime - range.startOpenTime) / intervalMs) + 1, 0);
@@ -483,23 +490,21 @@ export async function getLocalHistoricalCandles(store, mexc, symbol, currentOpen
         (timingMetrics.historySymbolsWithRemainingMissingCandles || 0) + 1;
     }
   }
-  // A full 4800-candle warmup is used to closely match TradingView; HARSI RSI(210) requires
-  // 211 consecutive closed candles (210 price changes). Use the latest uninterrupted run.
+  // HARSI can start from any available consecutive history length. Its compact
+  // RSI/HA state is persisted and the remaining RSI warm-up continues on later scans.
   const consecutiveHistory = getConsecutiveCandleTail(merged, expectedLastOpen, intervalMs);
-  if (consecutiveHistory.length < MIN_HARSI_HISTORY_CANDLES) {
-    addScanCount(timingMetrics, "historyIncompleteSymbols");
-    throw new IncompleteCandleHistoryError(
-      MIN_HARSI_HISTORY_CANDLES,
-      consecutiveHistory.length
-    );
-  }
 
   if (signal?.aborted) throw new DOMException("Scan was stopped.", "AbortError");
 
   // Newly downloaded history is returned with its symbol's pending batch and
   // written inside the scan-wide SQLite transaction. It remains uncommitted
   // until the full scan succeeds, so cancellation or failure rolls it back.
-  return { candles: consecutiveHistory, newCandles, cacheHit: !historyRequestMade };
+  return {
+    candles: consecutiveHistory,
+    availableCandles: merged,
+    newCandles,
+    cacheHit: !historyRequestMade
+  };
 }
 
 /**
@@ -788,10 +793,9 @@ export async function runLocalHarsiScan({ mexc, store, maxPrice, nowMs, eligible
             // moved outside the rolling OHLCV window; process only newer bars.
             candlesToProcess = newerCandles;
           } else {
-            // No new closed candle: if this scan is invoked despite the
-            // timeframe freshness gate, rebuild from the closed cache rather
-            // than applying the same history twice to the saved state.
-            continuationState = null;
+            // No new closed candle: preserve the saved checkpoint unchanged.
+            // Never replay the cached history to rebuild an already-saved state.
+            candlesToProcess = [];
           }
         }
 
@@ -802,15 +806,12 @@ export async function runLocalHarsiScan({ mexc, store, maxPrice, nowMs, eligible
             candlesToProcess,
             continuationState
           );
-          if (incrementalCalculation.rows.length === 0) {
-            incrementalCalculation = calculateHarsiWithState(history.candles, null);
-          }
         } finally {
           addScanTiming(timingMetrics, "harsiCalculationMs", scanTimer() - harsiStartedAt);
         }
-        currentHarsi = incrementalCalculation.rows.at(-1);
-        if (!currentHarsi || !incrementalCalculation.state?.harsiState) {
-          throw new Error("HARSI value or continuation state is not ready for the last closed candle.");
+        currentHarsi = incrementalCalculation.rows.at(-1) || null;
+        if (!incrementalCalculation.state?.harsiState) {
+          throw new Error("HARSI continuation state could not be created from the available closed candles.");
         }
         const incrementalState = {
           symbol: contract.symbol,
@@ -822,17 +823,16 @@ export async function runLocalHarsiScan({ mexc, store, maxPrice, nowMs, eligible
 
         validCurrentCandles += 1;
         if (timeframe === "Min15") {
-          // The 4800-candle history is consecutive and ends at the last
-          // closed 15m candle. Retain only today's rows, not the full history.
           const utcDayStart = new Date(serverNowMs);
           utcDayStart.setUTCHours(0, 0, 0, 0);
           const dayStartMs = utcDayStart.getTime();
-          let firstDailyIndex = history.candles.length;
+          const availableVwapCandles = history.availableCandles || history.candles;
+          let firstDailyIndex = availableVwapCandles.length;
           while (firstDailyIndex > 0
-              && Date.parse(history.candles[firstDailyIndex - 1].open_time) >= dayStartMs) {
+              && Date.parse(availableVwapCandles[firstDailyIndex - 1].open_time) >= dayStartMs) {
             firstDailyIndex -= 1;
           }
-          dailyVwapCandlesBySymbol.set(contract.symbol, history.candles.slice(firstDailyIndex));
+          dailyVwapCandlesBySymbol.set(contract.symbol, availableVwapCandles.slice(firstDailyIndex));
         }
         throwIfAborted();
 
