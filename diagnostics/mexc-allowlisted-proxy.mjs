@@ -9,7 +9,7 @@ const MAX_BODY_BYTES = 12 * 1024 * 1024;
 const MAX_IN_FLIGHT = 40;
 const RATE_PER_SECOND = 12;
 const RATE_BURST = 30;
-const UPSTREAM_SPACING_MS = Math.max(1, Number(process.env.MEXC_UPSTREAM_SPACING_MS) || 200);
+const UPSTREAM_SPACING_MS = Math.max(1, Number(process.env.MEXC_UPSTREAM_SPACING_MS) || 110);
 const DEFAULT_UPSTREAM_COOLDOWN_MS = Math.max(1_000, Number(process.env.MEXC_UPSTREAM_COOLDOWN_MS) || 30_000);
 const CACHE_TTL_MS = {
   "/api/v1/contract/ping": 2_000,
