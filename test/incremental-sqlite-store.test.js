@@ -31,7 +31,7 @@ function compactState(processedCandles = 4800) {
       previousHaClose: 2
     },
     processedCandles,
-    calculationVersion: "jayrogers-pine-v4-length-210-smoothing-1"
+    calculationVersion: "jayrogers-pine-v4-length-210-smoothing-1-partial-output"
   };
 }
 
