@@ -433,7 +433,7 @@ export function createLocalSqliteStore(sqliteConnection) {
       const uniqueSymbols = [...new Set((symbols || []).filter((value) => typeof value === "string" && value.trim()))];
       if (!uniqueSymbols.length) return Object.create(null);
       if (!["Min5", "Min15", "Min60", "Min240"].includes(timeframe)
-          || typeof utcDate !== "string" || !/^\\d{4}-\\d{2}-\\d{2}$/.test(utcDate)) throw new TypeError("A supported timeframe and UTC date are required.");
+          || typeof utcDate !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(utcDate)) throw new TypeError("A supported timeframe and UTC date are required.");
       const placeholders = uniqueSymbols.map(() => "?").join(", ");
       const vwapSelect = timeframe === "Min5" ? "NULL AS vwap_daily" : "v.vwap_daily";
       const vwapJoin = timeframe === "Min5" ? "" : "LEFT JOIN mexc_daily_vwap v ON v.symbol=h.symbol AND v.utc_date=?";
