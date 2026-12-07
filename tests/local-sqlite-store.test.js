@@ -57,7 +57,7 @@ test("schema creates mexc_harsi_ram and removes legacy raw-candle and checkpoint
   assert.match(sql, /DROP TABLE IF EXISTS mexc_daily_vwap_state/);
   assert.doesNotMatch(sql, /CREATE TABLE IF NOT EXISTS mexc_daily_vwap_state/);
   assert.match(sql, /CREATE TABLE IF NOT EXISTS mexc_price_filter_candles/);
-  assert.match(sql, /timeframe IN \\('Min5','Min15','Min60','Min240'\\)/);
+  assert.match(sql, /timeframe IN \('Min5','Min15','Min60','Min240'\)/);
 });
 
 test("legacy price-filter table without close_time is recreated once with the current schema", async () => {
