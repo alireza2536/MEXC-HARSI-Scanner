@@ -1,4 +1,4 @@
-import { getHistoryCandleLimit, HISTORY_CANDLES_BY_TIMEFRAME } from "./candle-history-cache.js";
+import { HISTORY_CANDLES_BY_TIMEFRAME } from "./candle-history-cache.js";
 
 const DATABASE_NAME = "harsi_local";
 const DATABASE_VERSION = 1;
@@ -63,32 +63,6 @@ const SCHEMA = [
     updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
   )`
 ];
-
-const CANDLE_COLUMNS = [
-  "symbol", "open_time", "close_time", "open_price", "high_price",
-  "low_price", "close_price", "volume", "amount"
-];
-function tablesFor(timeframe = "Min15") {
-  if (timeframe === "Min5") return { candles: "mexc_futures_ohlcv_5m" };
-  if (timeframe === "Min15") return { candles: "mexc_futures_ohlcv_15m" };
-  if (timeframe === "Min60") return { candles: "mexc_futures_ohlcv_1h" };
-  if (timeframe === "Min240") return { candles: "mexc_futures_ohlcv_4h" };
-  throw new Error(`Unsupported timeframe: ${timeframe}`);
-}
-
-function valuesFor(row, columns) {
-  return columns.map((column) => row[column] ?? null);
-}
-
-function upsertStatement(table, columns) {
-  const placeholders = columns.map(() => "?").join(", ");
-  const updates = columns
-    .filter((column) => column !== "symbol" && column !== "open_time")
-    .map((column) => column + " = excluded." + column)
-    .concat("updated_at = CURRENT_TIMESTAMP");
-  return `INSERT INTO ${table} (${columns.join(", ")}) VALUES (${placeholders})
-    ON CONFLICT(symbol, open_time) DO UPDATE SET ${updates.join(", ")}`;
-}
 
 export function createLocalSqliteStore(sqliteConnection) {
   if (!sqliteConnection || typeof sqliteConnection.execute !== "function"
@@ -230,182 +204,6 @@ export function createLocalSqliteStore(sqliteConnection) {
         }
       });
     },
-    async getHistoricalCandles(symbol, beforeOpenTime, limit = null, timeframe = "Min15") {
-      const histories = await this.getHistoricalCandlesBatch(
-        [symbol], beforeOpenTime, limit, timeframe
-      );
-      return histories[symbol] || [];
-    },
-    async getHistoricalCandlesBatch(symbols, beforeOpenTime, limit = null, timeframe = "Min15") {
-      await initialize();
-      const uniqueSymbols = [...new Set((symbols || []).filter((symbol) => typeof symbol === "string" && symbol))];
-      if (uniqueSymbols.length === 0) return Object.create(null);
-      const tables = tablesFor(timeframe);
-      const timeframeLimit = getHistoryCandleLimit(timeframe);
-      const requestedLimit = Number.isFinite(Number(limit)) && Number(limit) > 0
-        ? Math.floor(Number(limit))
-        : timeframeLimit;
-      const safeLimit = Math.max(1, Math.min(timeframeLimit, requestedLimit));
-      let result;
-      let compactHistories = null;
-      if (timeframe === "Min5") {
-        // Compact JSON rows reduce repeated object keys and native-to-JS
-        // marshalling across the Capacitor bridge for the 1.2M-row HARSI read.
-        // Each inner query remains a bounded primary-key range scan.
-        const compactQueries = uniqueSymbols.map(() =>
-          `SELECT ? AS symbol,
-             (SELECT json_group_array(json_array(
-                open_time, close_time, open_price, high_price, low_price,
-                close_price, volume, amount
-              ))
-              FROM (
-                SELECT open_time, close_time, open_price, high_price, low_price,
-                       close_price, volume, amount
-                FROM (
-                  SELECT open_time, close_time, open_price, high_price, low_price,
-                         close_price, volume, amount
-                  FROM ${tables.candles}
-                  WHERE symbol = ? AND open_time < ?
-                  ORDER BY open_time DESC
-                  LIMIT ?
-                ) AS newest
-                ORDER BY open_time ASC
-              )) AS candles_json`
-        );
-        try {
-          result = await sqliteConnection.query(
-            compactQueries.join("\nUNION ALL\n"),
-            uniqueSymbols.flatMap((symbol) => [symbol, symbol, beforeOpenTime, safeLimit])
-          );
-          compactHistories = Object.create(null);
-          for (const row of result.values || []) {
-            const candles = JSON.parse(row.candles_json || "[]");
-            compactHistories[row.symbol] = candles.map((values) => ({
-              symbol: row.symbol,
-              open_time: values[0],
-              close_time: values[1],
-              open_price: values[2],
-              high_price: values[3],
-              low_price: values[4],
-              close_price: values[5],
-              volume: values[6],
-              amount: values[7]
-            }));
-          }
-        } catch (error) {
-          const message = String(error?.message || error).toLowerCase();
-          if (!message.includes("json")) throw error;
-          // Compatibility fallback for older SQLite builds without JSON1.
-          compactHistories = null;
-          result = null;
-        }
-      }
-      if (!compactHistories) {
-        if (timeframe === "Min5" || timeframe === "Min60") {
-          // Bounded primary-key range scans; one UNION ALL query per 50 symbols.
-          const perSymbolQueries = uniqueSymbols.map(() =>
-            `SELECT * FROM (
-               SELECT ${CANDLE_COLUMNS.join(", ")}
-               FROM ${tables.candles}
-               WHERE symbol = ? AND open_time < ?
-               ORDER BY open_time DESC
-               LIMIT ?
-             )`
-          );
-          result = await sqliteConnection.query(
-            `SELECT ${CANDLE_COLUMNS.join(", ")}
-             FROM (${perSymbolQueries.join("\nUNION ALL\n")}) AS recent_history`,
-            uniqueSymbols.flatMap((symbol) => [symbol, beforeOpenTime, safeLimit])
-          );
-        } else {
-          const placeholders = uniqueSymbols.map(() => "?").join(", ");
-          result = await sqliteConnection.query(
-            `WITH ranked_history AS (
-               SELECT ${CANDLE_COLUMNS.join(", ")},
-                      ROW_NUMBER() OVER (
-                        PARTITION BY symbol ORDER BY open_time DESC
-                      ) AS history_rank
-               FROM ${tables.candles}
-               WHERE symbol IN (${placeholders}) AND open_time < ?
-             )
-             SELECT ${CANDLE_COLUMNS.join(", ")}
-             FROM ranked_history
-             WHERE history_rank <= ?
-             ORDER BY symbol ASC, open_time DESC`,
-            [...uniqueSymbols, beforeOpenTime, safeLimit]
-          );
-        }
-      }
-      const histories = Object.create(null);
-      for (const symbol of uniqueSymbols) {
-        histories[symbol] = compactHistories?.[symbol] || [];
-      }
-      if (!compactHistories) {
-        for (const candle of result.values || []) {
-          histories[candle.symbol]?.push(candle);
-        }
-      }
-      for (const symbol of uniqueSymbols) {
-        if (timeframe === "Min5" && compactHistories) continue;
-        if (timeframe === "Min5" || timeframe === "Min60") {
-          histories[symbol].sort((a, b) => a.open_time.localeCompare(b.open_time));
-        } else {
-          histories[symbol].reverse();
-        }
-      }
-      return histories;
-    },
-    async upsertCandles(rows, timeframe = "Min15", signal) {
-      throwIfAborted(signal);
-      await initialize();
-      await serializeWrite(() => upsertMany(
-        upsertStatement(tablesFor(timeframe).candles, CANDLE_COLUMNS),
-        rows,
-        CANDLE_COLUMNS,
-        500,
-        signal
-      ), signal);
-    },
-    // Persist each completed 50-contract batch inside the scan-wide open transaction.
-    async persistCurrentBatch(items, timeframe = "Min15", signal) {
-      throwIfAborted(signal);
-      await initialize();
-      return serializeWrite(async () => {
-        throwIfAborted(signal);
-        if (!scanTransactionActive) throw new Error("No active scan transaction.");
-        let operations = [];
-        const tables = tablesFor(timeframe);
-        const candleStatement = upsertStatement(tables.candles, CANDLE_COLUMNS);
-
-        // Keep only one bounded SQLite executeSet chunk in memory at a time.
-        async function flushOperations() {
-          if (!operations.length) return;
-          const batch = operations;
-          operations = [];
-          await executeScanOperations(batch, signal);
-        }
-        // Queue synchronously; only cross the async boundary when a native
-        // SQLite chunk is full. This avoids one Promise/await per SQL row.
-        function queueOperation(operation) {
-          throwIfAborted(signal);
-          operations.push(operation);
-        }
-
-        for (const item of items) {
-          throwIfAborted(signal);
-          for (const candle of item.historicalCandles || []) {
-            queueOperation({ statement: candleStatement, values: valuesFor(candle, CANDLE_COLUMNS) });
-            if (operations.length >= 500) await flushOperations();
-          }
-          queueOperation({ statement: candleStatement, values: valuesFor(item.current, CANDLE_COLUMNS) });
-          if (operations.length >= 500) await flushOperations();
-
-        }
-
-        await flushOperations();
-        return items.length;
-      }, signal);
-    },
     async persistDailyVwapBatch(rows, signal) {
       throwIfAborted(signal);
       if (!Array.isArray(rows)) throw new TypeError("Daily VWAP rows must be an array.");
@@ -446,18 +244,8 @@ export function createLocalSqliteStore(sqliteConnection) {
       await initialize();
       if (!scanTransactionActive) throw new Error("No active scan transaction to commit.");
       const touchedTimeframes = new Set(timeframes);
-      const candleCleanupOperations = [];
       const dailyVwapCleanupOperations = [];
       const refreshOperations = [];
-
-      for (const timeframe of touchedTimeframes) {
-        const tables = tablesFor(timeframe);
-        candleCleanupOperations.push({
-          statement: candleRetentionStatement(tables.candles, timeframe),
-          values: []
-        });
-        // Shared daily VWAP is cleaned once below, not once per scanner timeframe.
-      }
 
       for (const { timeframe, candleCloseTime } of refreshEntries) {
         if (!touchedTimeframes.has(timeframe)) {
@@ -479,8 +267,7 @@ export function createLocalSqliteStore(sqliteConnection) {
         statement: "DELETE FROM mexc_daily_vwap WHERE utc_date < ?",
         values: [vwapCutoffDate]
       });
-      const totalOperationCount = candleCleanupOperations.length
-        + dailyVwapCleanupOperations.length + refreshOperations.length;
+      const totalOperationCount = dailyVwapCleanupOperations.length + refreshOperations.length;
       const finalizationStartedAt = Date.now();
       const timingMetrics = {};
       try {
@@ -495,7 +282,6 @@ export function createLocalSqliteStore(sqliteConnection) {
               timingMetrics[metricKey] = Date.now() - stageStartedAt;
             }
           };
-          await runFinalizationStage("پاک‌سازی تاریخچه کندل‌ها", "candleCleanupMs", candleCleanupOperations);
           await runFinalizationStage("پاک‌سازی تاریخچه VWAP روزانه", "dailyVwapCleanupMs", dailyVwapCleanupOperations);
           await runFinalizationStage("ذخیره زمان‌های به‌روزرسانی", "refreshStateWriteMs", refreshOperations);
           throwIfAborted(signal);
@@ -577,13 +363,6 @@ export function createLocalSqliteStore(sqliteConnection) {
       }
       return this.setTimeframeRefreshTimes([{ timeframe, candleCloseTime }], signal);
     },
-    async pruneCandleHistory(timeframe = "Min15") {
-      await initialize();
-      const tables = tablesFor(timeframe);
-      await serializeWrite(() => sqliteConnection.execute(
-        candleRetentionStatement(tables.candles)
-      ));
-    },
     async persistHarsiRamBatch(items, signal) {
       throwIfAborted(signal);
       if (!Array.isArray(items)) throw new TypeError("HARSI RAM batches must be an array.");
@@ -643,230 +422,6 @@ export function createLocalSqliteStore(sqliteConnection) {
         vwapDaily: row.vwap_daily == null ? null : Number(row.vwap_daily)
       };
       return rows;
-    },
-    async getIncrementalHarsiState(symbol, timeframe) {
-      await initialize();
-      if (typeof symbol !== "string" || !symbol.trim()
-          || !["Min5", "Min15", "Min60", "Min120", "Min240"].includes(timeframe)) {
-        throw new TypeError("A valid symbol and incremental HARSI timeframe are required.");
-      }
-      const result = await sqliteConnection.query(
-        `SELECT symbol, timeframe, state_json, processed_candles, calculation_version,
-                last_candle_open_time, pending_1h_candle_json
-         FROM mexc_incremental_harsi_state
-         WHERE symbol = ? AND timeframe = ? LIMIT 1`,
-        [symbol, timeframe]
-      );
-      const row = result.values?.[0];
-      if (!row) return null;
-      const lastCandleOpenTime = row.last_candle_open_time || null;
-      return {
-        symbol: row.symbol,
-        timeframe: row.timeframe,
-        state: JSON.parse(row.state_json),
-        processedCandles: Number(row.processed_candles) || 0,
-        calculationVersion: row.calculation_version,
-        lastCandleOpenTime,
-        pendingHourlyCandle: row.pending_1h_candle_json
-          ? JSON.parse(row.pending_1h_candle_json)
-          : null
-      };
-    },
-    async getIncrementalHarsiStatesBatch(symbols, timeframe) {
-      await initialize();
-      const uniqueSymbols = [...new Set((symbols || []).filter((value) =>
-        typeof value === "string" && value.trim()
-      ))];
-      if (!uniqueSymbols.length) return Object.create(null);
-      if (!["Min5", "Min15", "Min60", "Min120", "Min240"].includes(timeframe)) {
-        throw new TypeError("Unsupported incremental HARSI timeframe.");
-      }
-      const placeholders = uniqueSymbols.map(() => "?").join(", ");
-      const result = await sqliteConnection.query(
-        `SELECT symbol, timeframe, state_json, processed_candles, calculation_version,
-                last_candle_open_time, pending_1h_candle_json
-         FROM mexc_incremental_harsi_state
-         WHERE timeframe = ? AND symbol IN (${placeholders})`,
-        [timeframe, ...uniqueSymbols]
-      );
-      const states = Object.create(null);
-      for (const row of result.values || []) {
-        const lastCandleOpenTime = row.last_candle_open_time || null;
-        let state = null;
-        let pendingHourlyCandle = null;
-        try {
-          state = JSON.parse(row.state_json || "null");
-        } catch {
-          // A malformed checkpoint is returned as invalid so the scanner can
-          // rebuild it from the available consecutive OHLCV history.
-        }
-        try {
-          pendingHourlyCandle = row.pending_1h_candle_json
-            ? JSON.parse(row.pending_1h_candle_json)
-            : null;
-        } catch {
-          // Pending legacy data is not used by the current HARSI calculation.
-        }
-        states[row.symbol] = {
-          symbol: row.symbol,
-          timeframe: row.timeframe,
-          state,
-          processedCandles: Number(row.processed_candles) || 0,
-          calculationVersion: row.calculation_version,
-          lastCandleOpenTime,
-          pendingHourlyCandle
-        };
-      }
-      return states;
-    },
-    async getIncrementalHarsiResultsBatch(symbols, timeframe, utcDate = new Date().toISOString().slice(0, 10)) {
-      await initialize();
-      const uniqueSymbols = [...new Set((symbols || []).filter((value) =>
-        typeof value === "string" && value.trim()
-      ))];
-      if (!uniqueSymbols.length) return Object.create(null);
-      if (!["Min5", "Min15", "Min60", "Min240"].includes(timeframe)
-          || typeof utcDate !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(utcDate)) {
-        throw new TypeError("A supported timeframe and UTC date are required to read incremental HARSI results.");
-      }
-      const placeholders = uniqueSymbols.map(() => "?").join(", ");
-      const result = await sqliteConnection.query(
-        `SELECT state.symbol, state.last_candle_open_time,
-                state.state_json,
-                current_filter.close_price AS close_price,
-                (
-                  SELECT previous_filter.close_price
-                  FROM mexc_price_filter_candles previous_filter
-                  WHERE previous_filter.symbol = state.symbol
-                    AND previous_filter.timeframe = state.timeframe
-                    AND previous_filter.open_time < state.last_candle_open_time
-                  ORDER BY previous_filter.open_time DESC
-                  LIMIT 1
-                ) AS previous_close_price,
-                vwap.vwap_daily AS vwap_daily
-         FROM mexc_incremental_harsi_state state
-         LEFT JOIN mexc_price_filter_candles current_filter
-           ON current_filter.symbol = state.symbol
-          AND current_filter.timeframe = state.timeframe
-          AND current_filter.open_time = state.last_candle_open_time
-         LEFT JOIN mexc_daily_vwap vwap ON vwap.symbol = state.symbol AND vwap.utc_date = ?
-         WHERE state.timeframe = ? AND state.symbol IN (${placeholders})`,
-        [utcDate, timeframe, ...uniqueSymbols]
-      );
-      const rows = Object.create(null);
-      for (const row of result.values || []) {
-        let savedState;
-        try {
-          savedState = JSON.parse(row.state_json || "{}");
-        } catch {
-          continue;
-        }
-        const rawHaClose = savedState?.harsiState?.previousHaClose;
-        const haClose = rawHaClose === null || rawHaClose === undefined
-          ? null : Number(rawHaClose);
-        rows[row.symbol] = {
-          symbol: row.symbol,
-          timeframe,
-          candleOpenTime: row.last_candle_open_time || null,
-          haClose: Number.isFinite(haClose) ? haClose : null,
-          candleClose: row.close_price === null || row.close_price === undefined
-            ? null : Number(row.close_price),
-          previousCandleClose: row.previous_close_price === null || row.previous_close_price === undefined
-            ? null : Number(row.previous_close_price),
-          vwapDaily: row.vwap_daily === null || row.vwap_daily === undefined
-            ? null : Number(row.vwap_daily)
-        };
-      }
-      return rows;
-    },
-    async persistIncrementalHarsiStates(items, signal) {
-      throwIfAborted(signal);
-      if (!Array.isArray(items)) throw new TypeError("Incremental HARSI states must be an array.");
-      if (!items.length) return 0;
-      await initialize();
-      return serializeWrite(async () => {
-        throwIfAborted(signal);
-        if (!scanTransactionActive) throw new Error("Incremental HARSI state writes require an active scan transaction.");
-        const statement = `INSERT INTO mexc_incremental_harsi_state
-          (symbol, timeframe, state_json, processed_candles, calculation_version,
-           last_candle_open_time, pending_1h_candle_json)
-          VALUES (?, ?, ?, ?, ?, ?, ?)
-          ON CONFLICT(symbol, timeframe) DO UPDATE SET
-            state_json = excluded.state_json,
-            processed_candles = excluded.processed_candles,
-            calculation_version = excluded.calculation_version,
-            last_candle_open_time = excluded.last_candle_open_time,
-            pending_1h_candle_json = excluded.pending_1h_candle_json,
-            updated_at = CURRENT_TIMESTAMP`;
-        const operations = items.map((item) => {
-          const state = item?.state;
-          const timeframe = item?.timeframe;
-          if (!item || typeof item.symbol !== "string" || !item.symbol.trim()
-              || !["Min5", "Min15", "Min60", "Min120", "Min240"].includes(timeframe)
-              || !state || !Number.isSafeInteger(state.processedCandles) || state.processedCandles < 0
-              || typeof state.calculationVersion !== "string" || !state.calculationVersion
-              || !state.harsiState || typeof state.harsiState !== "object"
-              || typeof item.lastCandleOpenTime !== "string"
-              || !Number.isFinite(Date.parse(item.lastCandleOpenTime))
-              || (item.pendingHourlyCandle && timeframe !== "Min120")) {
-            throw new TypeError("Invalid incremental HARSI state row.");
-          }
-          return {
-            statement,
-            values: [
-              item.symbol,
-              timeframe,
-              JSON.stringify(state),
-              state.processedCandles,
-              state.calculationVersion,
-              item.lastCandleOpenTime || null,
-              item.pendingHourlyCandle ? JSON.stringify(item.pendingHourlyCandle) : null
-            ]
-          };
-        });
-        await executeScanOperations(operations, signal);
-        return operations.length;
-      }, signal);
-    },
-    async persistPriceFilterCandles(items, signal) {
-      throwIfAborted(signal);
-      if (!Array.isArray(items)) throw new TypeError("Price-filter candle batches must be an array.");
-      if (!items.length) return 0;
-      await initialize();
-      return serializeWrite(async () => {
-        throwIfAborted(signal);
-        if (!scanTransactionActive) throw new Error("Price-filter candle writes require an active scan transaction.");
-        const operations = [];
-        for (const item of items) {
-          const candles = item?.candles;
-          if (!item || typeof item.symbol !== "string" || !item.symbol.trim()
-              || !["Min5", "Min15", "Min60", "Min120", "Min240"].includes(item.timeframe)
-              || !Array.isArray(candles) || candles.length < 1 || candles.length > 2
-              || !candles.every((candle) =>
-                candle && typeof candle.open_time === "string"
-                && Number.isFinite(Date.parse(candle.open_time))
-                && Number.isFinite(Number(candle.close_price))
-              )
-              || (candles.length === 2
-                && Date.parse(candles[0].open_time) >= Date.parse(candles[1].open_time))) {
-            throw new TypeError("Invalid price-filter candle row: one or two ordered closed candles are required.");
-          }
-          operations.push({
-            statement: "DELETE FROM mexc_price_filter_candles WHERE symbol = ? AND timeframe = ?",
-            values: [item.symbol, item.timeframe]
-          });
-          for (const candle of candles) {
-            operations.push({
-              statement: `INSERT INTO mexc_price_filter_candles
-                (symbol, timeframe, open_time, close_price, candle_json)
-                VALUES (?, ?, ?, ?, ?)`,
-              values: [item.symbol, item.timeframe, candle.open_time, Number(candle.close_price), JSON.stringify(candle)]
-            });
-          }
-        }
-        await executeScanOperations(operations, signal);
-        return items.length;
-      }, signal);
     },
     async getDailyVwapState(symbol, utcDate) {
       await initialize();
