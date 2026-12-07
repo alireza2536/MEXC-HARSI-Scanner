@@ -21,8 +21,8 @@ test("scanner calculates complete available history in RAM and persists up to th
   const timeframe = "Min5";
   const nowMs = Date.parse("2026-12-01T12:05:00.000Z");
   const currentOpen = Math.floor(nowMs / 1000 / 300) * 300;
-  const closed = candles(symbol, timeframe, currentOpen - 300, 25);
-  let requestedRange;
+  const closed = candles(symbol, timeframe, currentOpen - 300, 2323);
+  const requestedRanges = [];
   const writes = [];
   const priceWrites = [];
   const store = {
@@ -34,8 +34,11 @@ test("scanner calculates complete available history in RAM and persists up to th
     async getServerTimeMs() { return nowMs; },
     async getEligibleUsdtContracts() { return [{symbol,lastPrice:3}]; },
     async getCandles(requestedSymbol, requestedTimeframe, start, end) {
-      requestedRange = {requestedSymbol,requestedTimeframe,start,end};
-      return closed;
+      requestedRanges.push({requestedSymbol,requestedTimeframe,start,end});
+      return closed.filter((candle) => {
+        const open = Date.parse(candle.open_time) / 1000;
+        return open >= start && open <= end;
+      });
     }
   };
   const summary = await runLocalHarsiScan({
@@ -45,13 +48,16 @@ test("scanner calculates complete available history in RAM and persists up to th
   });
   assert.equal(summary.updatedContracts,1);
   assert.equal(summary.failedContracts,0);
-  assert.deepEqual(requestedRange,{
-    requestedSymbol:symbol,requestedTimeframe:timeframe,
-    start:currentOpen-300-(2000-1)*300,end:currentOpen-300
-  });
+  const historyStart = currentOpen - 300 - (2323 - 1) * 300;
+  assert.equal(requestedRanges.length, 2);
+  assert.deepEqual(requestedRanges.map((range) => [range.start, range.end]), [
+    [historyStart, historyStart + (2000 - 1) * 300],
+    [historyStart + 2000 * 300, currentOpen - 300]
+  ]);
   assert.equal(writes.length,1);
-  assert.equal(writes[0].rows.length,11);
+  assert.equal(writes[0].rows.length,18);
   assert.equal(writes[0].rows.at(-1).open_time,closed.at(-1).open_time);
+  assert.equal(writes[0].rows.at(-1).calculation_version, "jayrogers-harsi-wilder-rsi-210-v1");
   assert.equal(priceWrites.length,1,"5m persists its two latest candles for the price-cross filter");
   assert.equal(priceWrites[0].timeframe,"Min5");
   assert.equal(priceWrites[0].candles.length,2);
