@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { calculateHarsi, calculateHarsiForCandle, calculateHarsiForOrderedCandle, calculateHarsiIncremental, calculateHarsiWithState } from "../src/harsi.js";
+import { calculateHarsi, calculateHarsiForCandle, calculateHarsiForOrderedCandle, calculateHarsiIncremental, calculateHarsiWithState, HARSI_MIN5_RSI_LENGTH } from "../src/harsi.js";
 
 function makeCandles(count, symbol = "TEST_USDT") {
   return Array.from({ length: count }, (_, index) => {
@@ -22,7 +22,7 @@ function makeCandles(count, symbol = "TEST_USDT") {
 
 const RSI_LENGTH = 14;
 
-function referenceRsiValues(values) {
+function referenceRsiValues(values, rsiLength = RSI_LENGTH) {
   const result = Array(values.length).fill(null);
   let averageGain = null;
   let averageLoss = null;
@@ -34,15 +34,15 @@ function referenceRsiValues(values) {
     const gain = Math.max(change, 0);
     const loss = Math.max(-change, 0);
     changeCount += 1;
-    if (changeCount <= RSI_LENGTH) {
+    if (changeCount <= rsiLength) {
       gainTotal += gain;
       lossTotal += loss;
-      if (changeCount < RSI_LENGTH) continue;
-      averageGain = gainTotal / RSI_LENGTH;
-      averageLoss = lossTotal / RSI_LENGTH;
+      if (changeCount < rsiLength) continue;
+      averageGain = gainTotal / rsiLength;
+      averageLoss = lossTotal / rsiLength;
     } else {
-      averageGain = (averageGain * (RSI_LENGTH - 1) + gain) / RSI_LENGTH;
-      averageLoss = (averageLoss * (RSI_LENGTH - 1) + loss) / RSI_LENGTH;
+      averageGain = (averageGain * (rsiLength - 1) + gain) / rsiLength;
+      averageLoss = (averageLoss * (rsiLength - 1) + loss) / rsiLength;
     }
     if (averageGain === 0 && averageLoss === 0) result[index] = 50;
     else if (averageLoss === 0) result[index] = 100;
@@ -53,12 +53,12 @@ function referenceRsiValues(values) {
 }
 
 // Independent copy of the pre-optimization array-based HA recurrence.
-function legacyArrayHarsi(candles) {
-  const closeRsi = referenceRsiValues(candles.map((c) => c.close_price))
+function legacyArrayHarsi(candles, rsiLength = RSI_LENGTH) {
+  const closeRsi = referenceRsiValues(candles.map((c) => c.close_price), rsiLength)
     .map((value) => value === null ? null : value - 50);
-  const highRsi = referenceRsiValues(candles.map((c) => c.high_price))
+  const highRsi = referenceRsiValues(candles.map((c) => c.high_price), rsiLength)
     .map((value) => value === null ? null : value - 50);
-  const lowRsi = referenceRsiValues(candles.map((c) => c.low_price))
+  const lowRsi = referenceRsiValues(candles.map((c) => c.low_price), rsiLength)
     .map((value) => value === null ? null : value - 50);
   const haOpen = Array(candles.length).fill(null);
   const haClose = Array(candles.length).fill(null);
@@ -89,7 +89,7 @@ function legacyArrayHarsi(candles) {
       ha_low: Math.min(lowValueRsi, haOpenValue, haCloseValue),
       ha_close: haCloseValue,
       scan_match: null,
-      calculation_version: "jayrogers-harsi-wilder-rsi-14-v1"
+      calculation_version: `jayrogers-harsi-wilder-rsi-${rsiLength}-v1`
     });
   }
   return rows;
@@ -294,4 +294,22 @@ test("persistable HARSI state rejects a calculation-version mismatch", () => {
     ...initial.state,
     calculationVersion: "old-version"
   }), /incompatible/);
+});
+
+test("Min5 HARSI uses Wilder RSI 210 without changing the default RSI 14", () => {
+  const candles = makeCandles(2323, "MIN5_RSI210_USDT");
+  const rows = calculateHarsi(candles, HARSI_MIN5_RSI_LENGTH);
+  const expected = legacyArrayHarsi(candles, HARSI_MIN5_RSI_LENGTH);
+  assert.equal(rows.length, 2323 - 210);
+  assert.equal(rows[0].open_time, candles[210].open_time);
+  assert.equal(rows.at(-1).calculation_version, "jayrogers-harsi-wilder-rsi-210-v1");
+  assert.deepEqual(rows, expected);
+  assert.equal(calculateHarsi(candles).length, 2323 - 14);
+});
+
+test("Min5 RSI 210 incremental calculation matches the full history", () => {
+  const candles = makeCandles(2400, "MIN5_INCREMENTAL_USDT");
+  const full = calculateHarsi(candles, HARSI_MIN5_RSI_LENGTH);
+  const incremental = calculateHarsiIncremental(candles.slice(0, 2323), candles.slice(2323), HARSI_MIN5_RSI_LENGTH);
+  assert.deepEqual([...incremental.historyRows, ...incremental.updateRows], full);
 });
