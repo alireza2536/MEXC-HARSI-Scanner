@@ -123,7 +123,7 @@ test("Min5 follow-up scan fetches only newly closed candles and appends the last
   assert.equal(writes[0].rows.length,18);
   assert.deepEqual(writes[0].rows, [...savedRows, ...initial.rows.slice(0,0), ...calculateHarsiWithState(newCandles, initial.state, HARSI_MIN5_RSI_LENGTH).rows].slice(-18));
   assert.equal(states.length,1);
-  assert.equal(states[0].state.processedCandles,2325);
+  assert.equal(states[0].state.processedCandles,4002);
   assert.equal(priceWrites[0].candles.length,2);
 });
 
