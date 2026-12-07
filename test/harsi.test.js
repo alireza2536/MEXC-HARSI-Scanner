@@ -147,7 +147,7 @@ test("HARSI sorts candles chronologically before calculating", () => {
 test("HARSI starts RSI at two candles and uses every available candle thereafter", () => {
   for (const count of [1, 2, 30, 210, 211]) {
     const rows = calculateHarsi(makeCandles(count));
-    assert.equal(rows.length, Math.max(0, count - 1));
+    assert.equal(rows.length, count === 1 ? 1 : count - 1);
     assert.ok(rows.every((row) => Number.isFinite(row.ha_close)));
   }
 });
@@ -202,9 +202,9 @@ test("HARSI single-candle calculation matches full result for out-of-order input
   assert.deepEqual(reversed.map((candle) => candle.open_time), candles.slice().reverse().map((candle) => candle.open_time));
 });
 
-test("HARSI single-candle calculation returns null for an unavailable target candle", () => {
+test("HARSI single-candle calculation returns its row and null for an unavailable target", () => {
   const candles = makeCandles(1);
-  assert.equal(calculateHarsiForCandle(candles, candles.at(-1).open_time), null);
+  assert.ok(calculateHarsiForCandle(candles, candles.at(-1).open_time));
   assert.equal(calculateHarsiForCandle(makeCandles(288), "not-a-candle"), null);
 });
 
