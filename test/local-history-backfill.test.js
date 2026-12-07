@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { getConsecutiveCandleTail, getLocalHistoricalCandles } from "../src/local-scanner.js";
 
-const LIMITS = { Min5: 2000, Min15: 2000, Min60: 1000, Min240: 1000 };
+const LIMITS = { Min5: 2323, Min15: 2000, Min60: 1000, Min240: 1000 };
 const SECONDS = { Min5: 300, Min15: 900, Min60: 3600, Min240: 14400 };
 
 function makeCandles(symbol, startSeconds, count, intervalSeconds) {
