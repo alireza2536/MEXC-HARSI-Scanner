@@ -1017,3 +1017,70 @@ test("MEXC Min240 maps to the official Hour4 interval and uses a four-hour close
     globalThis.fetch = originalFetch;
   }
 });
+
+
+test("validated Android internet does not trigger a shared pause when MEXC routes fail", async () => {
+  const originalFetch = globalThis.fetch;
+  const originalDirect = config.mexcDirectBaseUrl;
+  const originalProxy = config.mexcProxyBaseUrl;
+  config.mexcDirectBaseUrl = "https://direct-online-test.mexc.invalid";
+  config.mexcProxyBaseUrl = "https://proxy-online-test.mexc.invalid";
+  const routes = [];
+  let networkChecks = 0;
+  globalThis.fetch = async (url) => {
+    const parsed = new URL(url);
+    routes.push(parsed.origin);
+    if (parsed.origin === config.mexcDirectBaseUrl) throw new TypeError("Failed to fetch");
+    return new Response("upstream unavailable", { status: 503 });
+  };
+  try {
+    const limiter = createMexcRequestLimiter();
+    limiter.markDirectRouteHealthy("candles");
+    const client = new MexcClient({
+      requestLimiter: limiter,
+      getDeviceNetworkStatus: async () => {
+        networkChecks += 1;
+        return { connected: true, validated: true };
+      },
+      networkRecoveryTimeoutMs: 100,
+      networkProbeIntervalMs: 1
+    });
+    await assert.rejects(
+      client.getCandles("TEST_USDT", "Min5", 1_800_000_000, 1_800_000_300),
+      (error) => !/توقف سراسری اسکن/.test(error?.message || "")
+    );
+    assert.ok(networkChecks >= 1);
+    assert.ok(routes.includes(config.mexcDirectBaseUrl));
+    assert.ok(routes.includes(config.mexcProxyBaseUrl));
+    assert.equal(routes.some((route) => route.includes("ping")), false);
+  } finally {
+    globalThis.fetch = originalFetch;
+    config.mexcDirectBaseUrl = originalDirect;
+    config.mexcProxyBaseUrl = originalProxy;
+  }
+});
+
+test("MEXC HTTP errors preserve a bounded response-body diagnostic", async () => {
+  const originalFetch = globalThis.fetch;
+  const originalDirect = config.mexcDirectBaseUrl;
+  const originalProxy = config.mexcProxyBaseUrl;
+  config.mexcDirectBaseUrl = "https://direct-http-body-test.mexc.invalid";
+  config.mexcProxyBaseUrl = "https://proxy-http-body-test.mexc.invalid";
+  globalThis.fetch = async () => new Response("proxy upstream maintenance", { status: 503 });
+  try {
+    const limiter = createMexcRequestLimiter();
+    limiter.markDirectRouteHealthy("candles");
+    const client = new MexcClient({ requestLimiter: limiter, networkRecoveryEnabled: false });
+    await assert.rejects(
+      client.getCandles("TEST_USDT", "Min5", 1_800_000_000, 1_800_000_300),
+      /MEXC HTTP 503.*proxy upstream maintenance/
+    );
+    assert.ok(limiter.getMetrics().failureSamples.some((sample) =>
+      sample.responseBody === "proxy upstream maintenance"
+    ));
+  } finally {
+    globalThis.fetch = originalFetch;
+    config.mexcDirectBaseUrl = originalDirect;
+    config.mexcProxyBaseUrl = originalProxy;
+  }
+});

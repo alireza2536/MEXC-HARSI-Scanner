@@ -520,9 +520,6 @@ export class MexcClient {
   async #waitForNetworkRecovery(failedRequestError = null) {
     if (this.networkRecoveryPromise) return this.networkRecoveryPromise;
     const pauseController = this.networkPauseController;
-    // Abort every in-flight request immediately. Each request captured this
-    // shared signal when it started, so all active workers pause together.
-    if (!pauseController.signal.aborted) pauseController.abort();
     this.networkRecoveryPromise = (async () => {
       const deadline = Date.now() + this.networkRecoveryTimeoutMs;
       let lastStatus = null;
@@ -532,7 +529,27 @@ export class MexcClient {
           this.onNetworkStatus?.(status);
         }
       };
-      if (!this.getDeviceNetworkStatus) publishNetworkStatus("offline");
+      // Check Android's validated connectivity before pausing other workers.
+      // A timeout or failed MEXC route does not mean the device is offline.
+      if (this.getDeviceNetworkStatus) {
+        try {
+          const initialStatus = await this.getDeviceNetworkStatus();
+          if (initialStatus?.validated === true) {
+            publishNetworkStatus("online");
+            return true;
+          }
+          if (initialStatus?.validated === false) {
+            publishNetworkStatus(initialStatus.connected === true ? "weak" : "offline");
+            if (!pauseController.signal.aborted) pauseController.abort();
+          }
+        } catch (statusError) {
+          if (this.signal?.aborted || statusError?.name === "AbortError") {
+            throw new DOMException("Scan was stopped.", "AbortError");
+          }
+        }
+      } else {
+        publishNetworkStatus("offline");
+      }
       while (!this.signal?.aborted && Date.now() < deadline) {
         // Android's validated active-network capability is authoritative for
         // device connectivity. A connected-but-unvalidated network is weak or
@@ -582,6 +599,9 @@ export class MexcClient {
             publishNetworkStatus("online");
             return true;
           }
+          // No validated device status and no reachable connectivity probe:
+          // only now pause the shared scan requests.
+          if (!pauseController.signal.aborted) pauseController.abort();
         }
         const remaining = deadline - Date.now();
         if (remaining > 0) await sleep(Math.min(this.networkProbeIntervalMs, remaining), this.signal);
@@ -873,8 +893,12 @@ export class MexcClient {
             if (response.status === 429) this.waitForRequestSlot.recordRateLimit?.();
           }
           if (![429, 500, 502, 503, 504].includes(response.status) || attempt === effectiveMaxAttempts - 1) {
-            const httpError = new Error(`MEXC HTTP ${response.status} for ${path}`);
+            const responseDetail = responseBodySample
+              ? `: ${responseBodySample.replace(/\\s+/g, " ").slice(0, 300)}`
+              : "";
+            const httpError = new Error(`MEXC HTTP ${response.status} for ${path}${responseDetail}`);
             httpError.httpStatus = response.status;
+            httpError.responseBody = responseBodySample;
             throw httpError;
           }
           if (response.status === 429) {
