@@ -905,6 +905,31 @@ export function createLocalSqliteStore(sqliteConnection) {
       );
       return result.values?.[0] || null;
     },
+    async getDailyVwapStatesBatch(symbols, utcDate) {
+      await initialize();
+      if (!Array.isArray(symbols)
+          || typeof utcDate !== "string" || !/^\\d{4}-\\d{2}-\\d{2}$/.test(utcDate)) {
+        throw new TypeError("A symbol list and UTC date are required to read daily VWAP states.");
+      }
+      const uniqueSymbols = [...new Set(symbols.filter((symbol) =>
+        typeof symbol === "string" && symbol.trim()
+      ))];
+      const states = Object.create(null);
+      for (let offset = 0; offset < uniqueSymbols.length; offset += 400) {
+        const batch = uniqueSymbols.slice(offset, offset + 400);
+        if (!batch.length) continue;
+        const placeholders = batch.map(() => "?").join(", ");
+        const result = await sqliteConnection.query(
+          `SELECT symbol, utc_date, vwap_daily, price_volume_sum, volume_sum,
+                  daily_candle_count, last_closed_candle_open_time, updated_at
+           FROM mexc_daily_vwap_state
+           WHERE utc_date = ? AND symbol IN (${placeholders})`,
+          [utcDate, ...batch]
+        );
+        for (const row of result.values || []) states[row.symbol] = row;
+      }
+      return states;
+    },
     async persistDailyVwapStateBatch(rows, signal) {
       throwIfAborted(signal);
       if (!Array.isArray(rows)) throw new TypeError("Daily VWAP state rows must be an array.");
