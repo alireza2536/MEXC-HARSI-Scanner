@@ -6,7 +6,8 @@ import { splitCandleRangeIntoChunks } from "../src/candle-history-cache.js";
 const INTERVALS = {
   Min5: 5 * 60,
   Min15: 15 * 60,
-  Min60: 60 * 60
+  Min60: 60 * 60,
+  Hour4: 4 * 60 * 60
 };
 
 for (const [interval, intervalSeconds] of Object.entries(INTERVALS)) {
