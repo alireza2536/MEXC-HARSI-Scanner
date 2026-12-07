@@ -494,6 +494,9 @@ export async function getLocalHistoricalCandles(store, mexc, symbol, currentOpen
   // HARSI can start from any available consecutive history length. Its compact
   // RSI/HA state is persisted and the remaining RSI warm-up continues on later scans.
   const consecutiveHistory = getConsecutiveCandleTail(merged, expectedLastOpen, intervalMs);
+  if (consecutiveHistory.length < 2) {
+    throw new Error("Two consecutive closed candles are required for current and previous candle data.");
+  }
 
   if (signal?.aborted) throw new DOMException("Scan was stopped.", "AbortError");
 
