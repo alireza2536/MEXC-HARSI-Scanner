@@ -245,7 +245,7 @@ export async function getLocalHistoricalCandles(mexc, symbol, currentOpen, signa
   }
   const availableCandles = mergeCandleHistory([], downloaded, historyLimit);
   const candles = getConsecutiveCandleTail(availableCandles, expectedLastOpen, intervalMs);
-  if (candles.length < 2) throw new Error("At least two consecutive closed candles are required to calculate HARSI.");
+  if (candles.length < 1) throw new Error("No closed candles are available for this symbol and timeframe.");
   if (signal?.aborted) throw new DOMException("Scan was stopped.", "AbortError");
   addScanCount(timingMetrics, "historyDownloadedCandles", availableCandles.length);
   addScanCount(timingMetrics, "historyExpectedCandles", historyLimit);
@@ -388,11 +388,12 @@ export async function runLocalHarsiScan({ mexc, store, maxPrice, nowMs, eligible
       try {
         const persistenceStartedAt = scanTimer();
         try {
-          await store.persistHarsiRamBatch(batch.map((item) => ({
+          const harsiItems = batch.filter((item) => item.harsiRamRows.length > 0).map((item) => ({
             symbol: item.contract.symbol,
             timeframe,
             rows: item.harsiRamRows
-          })), signal);
+          }));
+          if (harsiItems.length) await store.persistHarsiRamBatch(harsiItems, signal);
           await store.persistPriceFilterCandles(batch.map((item) => ({
             symbol: item.contract.symbol,
             timeframe,
