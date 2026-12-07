@@ -675,9 +675,9 @@ function toggleTimeframe(value){
   // The dedicated "لغو بروزرسانی" button is the only cancellation control.
   if(scanActive) return;
   const removing=selectedTimeframes.has(value);
-  // Wait for the MEXC server clock before allowing timeframe selection.
-  if(!removing&&getCurrentServerTimeMs()===null) return;
-  if(!removing&&isTimeframeUpToDate(value)){
+  // Selection must remain available while startup is waiting for MEXC time.
+  // Freshness can only be checked once a valid exchange-clock anchor exists.
+  if(!removing&&getCurrentServerTimeMs()!==null&&isTimeframeUpToDate(value)){
     showUpToDate(value);
     return;
   }
@@ -693,7 +693,7 @@ function updateTimeframeButtons(){
     const active=selectedTimeframes.has(value);
     element.classList.toggle("active",active);
     element.setAttribute("aria-pressed",String(active));
-    element.disabled=scanActive||getCurrentServerTimeMs()===null;
+    element.disabled=scanActive;
   }
  }
 function updateFilterTimeframeButtons(){
@@ -1364,9 +1364,18 @@ async function refreshStatus(){
 button.addEventListener("click",async()=>{
   localDisplayErrors=[];
   errorEl.textContent="";
-  // Eligibility is checked once when each timeframe is selected.
-  // Start refresh directly for the already-approved selected timeframes.
+  // A timeframe may have been selected while startup had no MEXC clock.
+  // Re-check freshness now that the clock may be available, before starting.
   try{
+    if(selectedTimeframes.size&&getCurrentServerTimeMs()!==null){
+      const alreadyFresh=[...selectedTimeframes].filter(isTimeframeUpToDate);
+      if(alreadyFresh.length){
+        for(const timeframe of alreadyFresh) selectedTimeframes.delete(timeframe);
+        updateTimeframeButtons();
+        showUpToDate(alreadyFresh[0]);
+        return;
+      }
+    }
     if(desktopApp){
       const bridge=window.harsiDesktop;
       if(["starting","running","cancelling"].includes((await bridge.getStatus()).status)){
