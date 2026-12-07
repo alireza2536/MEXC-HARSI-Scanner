@@ -790,6 +790,26 @@ export class MexcClient {
         httpStatus = response.status;
         if (!response.ok) {
           attemptOutcome = `http_error_${response.status}`;
+          // Capture a bounded response-body sample for diagnosing HTTP errors.
+          // This applies to both the primary route and the existing direct-route
+          // health probe, allowing proxy and direct 4h responses to be compared.
+          let responseBodySample = "";
+          try {
+            responseBodySample = String(await response.clone().text()).slice(0, 500);
+          } catch (bodyError) {
+            responseBodySample = `<body-read-failed: ${String(bodyError?.message || bodyError).slice(0, 120)}>`;
+          }
+          console.warn(JSON.stringify({
+            event: "mexc_http_error_body_diagnostic",
+            route: requestRoute,
+            path,
+            symbol: path.includes("/kline/") ? decodeURIComponent(path.split("/").at(-1) || "") : null,
+            timeframe: params.interval || null,
+            httpStatus: response.status,
+            durationMs: requestElapsedMs,
+            responseBody: responseBodySample,
+            routeProbe
+          }));
           if (routeMode === "direct" && response.status >= 500 && response.status <= 599) {
             this.waitForRequestSlot.markDirectRouteUnhealthy?.(routeGroup);
           }
