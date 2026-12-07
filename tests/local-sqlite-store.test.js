@@ -50,6 +50,7 @@ test("schema creates the three data tables and performs legacy cleanup only once
   await store.initialize();
   const sql = db.executed.join("\n");
   assert.match(sql, /CREATE TABLE IF NOT EXISTS mexc_harsi_ram/);
+  assert.match(sql, /CREATE TABLE IF NOT EXISTS mexc_harsi_calculation_state/);
   assert.match(sql, /CREATE TABLE IF NOT EXISTS mexc_daily_vwap/);
   assert.match(sql, /CREATE TABLE IF NOT EXISTS mexc_price_filter_candles/);
   assert.match(sql, /CREATE TABLE IF NOT EXISTS mexc_timeframe_refresh_state/);
@@ -121,6 +122,40 @@ test("compatible price-filter table is preserved on subsequent app initializatio
   await store.initialize();
   assert.ok(!db.executed.includes("DROP TABLE IF EXISTS mexc_price_filter_candles"));
   assert.ok(!db.executed.some((statement) => statement.includes("RENAME TO mexc_price_filter_candles_legacy")));
+});
+
+test("Min5 calculation state is persisted transactionally and can be restored", async () => {
+  const db=fakeConnection();
+  const state={
+    calculationVersion:"jayrogers-harsi-wilder-rsi-210-v1",
+    processedCandles:2323,
+    harsiState:{
+      closeState:{previousValue:100,previousAverageGain:1,previousAverageLoss:1,changeCount:2322,initialGainTotal:0,initialLossTotal:0},
+      highState:{previousValue:101,previousAverageGain:1,previousAverageLoss:1,changeCount:2322,initialGainTotal:0,initialLossTotal:0},
+      lowState:{previousValue:99,previousAverageGain:1,previousAverageLoss:1,changeCount:2322,initialGainTotal:0,initialLossTotal:0},
+      previousCloseRsi:50,previousHaOpen:0,previousHaClose:0
+    }
+  };
+  const store=createLocalSqliteStore(db);
+  await store.initialize();
+  await store.beginScanTransaction();
+  await store.persistHarsiCalculationStates([{symbol:"BTC_USDT",timeframe:"Min5",
+    lastOpenTime:"2026-12-01T12:00:00.000Z",state}]);
+  const op=db.sets.at(-1).set[0];
+  assert.match(op.statement,/INSERT INTO mexc_harsi_calculation_state/);
+  assert.deepEqual(JSON.parse(op.values[4]),state);
+  db.query=async function(statement,values){
+    this.queries.push({statement,values});
+    if(statement.includes("mexc_harsi_calculation_state"))return {values:[{
+      last_open_time:"2026-12-01T12:00:00.000Z",
+      calculation_version:state.calculationVersion,state_json:JSON.stringify(state)
+    }]};
+    return {values:[]};
+  };
+  const restored=await store.getHarsiCalculationState("BTC_USDT","Min5");
+  assert.equal(restored.lastOpenTime,"2026-12-01T12:00:00.000Z");
+  assert.deepEqual(restored.state,state);
+  await store.rollbackScanTransaction();
 });
 
 test("HARSI RAM persistence replaces prior values with the latest eighteen calculated outputs", async () => {

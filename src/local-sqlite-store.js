@@ -42,6 +42,15 @@ const SCHEMA = [
   )`,
   `CREATE INDEX IF NOT EXISTS idx_mexc_harsi_ram_latest
     ON mexc_harsi_ram(timeframe, symbol, open_time DESC)`,
+  `CREATE TABLE IF NOT EXISTS mexc_harsi_calculation_state (
+    symbol TEXT NOT NULL,
+    timeframe TEXT NOT NULL CHECK(timeframe = 'Min5'),
+    last_open_time TEXT NOT NULL,
+    calculation_version TEXT NOT NULL,
+    state_json TEXT NOT NULL,
+    updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (symbol, timeframe)
+  )`,
   `CREATE TABLE IF NOT EXISTS mexc_price_filter_candles (
     symbol TEXT NOT NULL,
     timeframe TEXT NOT NULL CHECK(timeframe IN ('Min5','Min15','Min60','Min240')),
@@ -338,6 +347,82 @@ export function createLocalSqliteStore(sqliteConnection) {
          FROM mexc_timeframe_refresh_state`
       );
       return Object.fromEntries((result.values || []).map((row) => [row.timeframe, row.refreshed_at]));
+    },
+    async getHarsiCalculationState(symbol, timeframe) {
+      await initialize();
+      if (timeframe !== "Min5" || typeof symbol !== "string" || !symbol.trim()) return null;
+      const result = await sqliteConnection.query(
+        `SELECT last_open_time, calculation_version, state_json
+         FROM mexc_harsi_calculation_state WHERE symbol = ? AND timeframe = ?`,
+        [symbol, timeframe]
+      );
+      const row = result.values?.[0];
+      if (!row) return null;
+      try {
+        return { lastOpenTime: row.last_open_time, calculationVersion: row.calculation_version,
+          state: JSON.parse(row.state_json) };
+      } catch { return null; }
+    },
+    async getHarsiRamRows(symbol, timeframe) {
+      await initialize();
+      if (typeof symbol !== "string" || !symbol.trim()
+          || !["Min5", "Min15", "Min60", "Min240"].includes(timeframe)) return [];
+      const result = await sqliteConnection.query(
+        `SELECT symbol,open_time,close_time,rsi_open,rsi_high,rsi_low,rsi_close,
+          ha_open,ha_high,ha_low,ha_close
+         FROM mexc_harsi_ram WHERE symbol=? AND timeframe=? ORDER BY open_time ASC`,
+        [symbol, timeframe]
+      );
+      return (result.values || []).map((row) => Object.fromEntries(
+        Object.entries(row).map(([key,value]) => [
+          key, ["rsi_open","rsi_high","rsi_low","rsi_close","ha_open","ha_high","ha_low","ha_close"].includes(key)
+            ? Number(value) : value
+        ])
+      ));
+    },
+    async getPriceFilterCandles(symbol, timeframe) {
+      await initialize();
+      if (typeof symbol !== "string" || !symbol.trim()
+          || !["Min5", "Min15", "Min60", "Min240"].includes(timeframe)) return [];
+      const result = await sqliteConnection.query(
+        `SELECT symbol,open_time,close_time,open_price,high_price,low_price,close_price
+         FROM mexc_price_filter_candles WHERE symbol=? AND timeframe=?
+         ORDER BY open_time DESC LIMIT 2`,
+        [symbol, timeframe]
+      );
+      return (result.values || []).reverse().map((row) => Object.fromEntries(
+        Object.entries(row).map(([key,value]) => [
+          key, ["open_price","high_price","low_price","close_price"].includes(key) ? Number(value) : value
+        ])
+      ));
+    },
+    async persistHarsiCalculationStates(items, signal) {
+      throwIfAborted(signal);
+      if (!Array.isArray(items)) throw new TypeError("HARSI calculation states must be an array.");
+      if (!items.length) return 0;
+      await initialize();
+      return serializeWrite(async () => {
+        throwIfAborted(signal);
+        if (!scanTransactionActive) throw new Error("HARSI calculation state writes require an active scan transaction.");
+        const operations = items.map((item) => {
+          if (!item || typeof item.symbol !== "string" || !item.symbol.trim()
+              || item.timeframe !== "Min5"
+              || typeof item.lastOpenTime !== "string" || !Number.isFinite(Date.parse(item.lastOpenTime))
+              || item.state?.calculationVersion !== "jayrogers-harsi-wilder-rsi-210-v1"
+              || !Number.isSafeInteger(item.state?.processedCandles) || item.state.processedCandles < 1
+              || !item.state.harsiState || typeof item.state.harsiState !== "object") {
+            throw new TypeError("Invalid Min5 HARSI calculation state.");
+          }
+          return { statement: `INSERT INTO mexc_harsi_calculation_state
+            (symbol,timeframe,last_open_time,calculation_version,state_json) VALUES (?,?,?,?,?)
+            ON CONFLICT(symbol,timeframe) DO UPDATE SET last_open_time=excluded.last_open_time,
+              calculation_version=excluded.calculation_version,state_json=excluded.state_json,
+              updated_at=CURRENT_TIMESTAMP`,
+            values: [item.symbol,item.timeframe,item.lastOpenTime,item.state.calculationVersion,JSON.stringify(item.state)] };
+        });
+        await executeScanOperations(operations, signal);
+        return operations.length;
+      }, signal);
     },
     async persistHarsiRamBatch(items, signal) {
       throwIfAborted(signal);

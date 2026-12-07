@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { runLocalHarsiScan, getSharedDailyVwap } from "../src/local-scanner.js";
+import { calculateHarsiWithState, HARSI_MIN5_RSI_LENGTH } from "../src/harsi.js";
 
 function candles(symbol, timeframe, endOpenSeconds, count) {
   const interval = ({Min5:300,Min15:900,Min60:3600,Min240:14400})[timeframe];
@@ -25,9 +26,14 @@ test("scanner calculates complete available history in RAM and persists up to th
   const requestedRanges = [];
   const writes = [];
   const priceWrites = [];
+  const stateWrites = [];
   const store = {
     async initialize() {},
+    async getHarsiCalculationState() { return null; },
+    async getPriceFilterCandles() { return []; },
+    async getHarsiRamRows() { return []; },
     async persistHarsiRamBatch(items) { writes.push(...items); },
+    async persistHarsiCalculationStates(items) { stateWrites.push(...items); },
     async persistPriceFilterCandles(items) { priceWrites.push(...items); }
   };
   const mexc = {
@@ -58,10 +64,100 @@ test("scanner calculates complete available history in RAM and persists up to th
   assert.equal(writes[0].rows.length,18);
   assert.equal(writes[0].rows.at(-1).open_time,closed.at(-1).open_time);
   assert.equal(writes[0].rows.at(-1).calculation_version, "jayrogers-harsi-wilder-rsi-210-v1");
+  assert.equal(stateWrites.length, 1);
+  assert.equal(stateWrites[0].state.calculationVersion, "jayrogers-harsi-wilder-rsi-210-v1");
+  assert.equal(stateWrites[0].state.processedCandles, 2323);
+  assert.equal(stateWrites[0].lastOpenTime, closed.at(-1).open_time);
   assert.equal(priceWrites.length,1,"5m persists its two latest candles for the price-cross filter");
   assert.equal(priceWrites[0].timeframe,"Min5");
   assert.equal(priceWrites[0].candles.length,2);
   assert.equal(summary.results[0].haClose,writes[0].rows.at(-1).ha_close);
+});
+
+test("Min5 follow-up scan fetches only newly closed candles and appends the last 18 HARSI rows", async () => {
+  const symbol = "INCREMENTAL_MIN5_USDT";
+  const timeframe = "Min5";
+  const firstNow = Date.parse("2026-12-01T12:05:00.000Z");
+  const firstOpen = Math.floor(firstNow / 1000 / 300) * 300;
+  const initialCandles = candles(symbol, timeframe, firstOpen - 300, 2323);
+  const initial = calculateHarsiWithState(initialCandles, null, HARSI_MIN5_RSI_LENGTH);
+  const savedRows = initial.rows.slice(-18);
+  const savedPriceCandles = initialCandles.slice(-2);
+  const nextNow = firstNow + 2 * 300000;
+  const nextOpen = Math.floor(nextNow / 1000 / 300) * 300;
+  const newCandles = candles(symbol, timeframe, nextOpen - 300, 2);
+  const requested = [];
+  const writes = [], states = [], priceWrites = [];
+  const store = {
+    async initialize() {},
+    async getHarsiCalculationState() {
+      return { lastOpenTime: savedPriceCandles.at(-1).open_time,
+        calculationVersion: initial.state.calculationVersion, state: initial.state };
+    },
+    async getPriceFilterCandles() { return savedPriceCandles; },
+    async getHarsiRamRows() { return savedRows; },
+    async persistHarsiRamBatch(items) { writes.push(...items); },
+    async persistHarsiCalculationStates(items) { states.push(...items); },
+    async persistPriceFilterCandles(items) { priceWrites.push(...items); }
+  };
+  const mexc = {
+    async getServerTimeMs() { return nextNow; },
+    async getEligibleUsdtContracts() { return [{symbol,lastPrice:3}]; },
+    async getCandles(s, tf, start, end) {
+      requested.push({s,tf,start,end});
+      return newCandles.filter(c => {
+        const open = Date.parse(c.open_time)/1000;
+        return open >= start && open <= end;
+      });
+    }
+  };
+  const summary = await runLocalHarsiScan({
+    mexc, store, maxPrice:30, nowMs:nextNow, timeframe,
+    eligibleContracts:[{symbol,lastPrice:3}], workerCount:1,minWorkerCount:1,maxWorkerCount:1
+  });
+  assert.equal(summary.updatedContracts,1);
+  assert.equal(requested.length,1);
+  assert.equal(requested[0].start, Math.floor(Date.parse(savedPriceCandles.at(-1).open_time)/1000)+300);
+  assert.equal(requested[0].end, Math.floor(Date.parse(newCandles.at(-1).open_time)/1000));
+  assert.equal(writes.length,1);
+  assert.equal(writes[0].rows.length,18);
+  assert.deepEqual(writes[0].rows, [...savedRows, ...initial.rows.slice(0,0), ...calculateHarsiWithState(newCandles, initial.state, HARSI_MIN5_RSI_LENGTH).rows].slice(-18));
+  assert.equal(states.length,1);
+  assert.equal(states[0].state.processedCandles,2325);
+  assert.equal(priceWrites[0].candles.length,2);
+});
+
+test("Min5 scan with no newly closed candle makes no MEXC candle request or SQLite writes", async () => {
+  const symbol = "UNCHANGED_MIN5_USDT";
+  const nowMs = Date.parse("2026-12-01T12:05:00.000Z");
+  const currentOpen = Math.floor(nowMs / 1000 / 300) * 300;
+  const history = candles(symbol,"Min5",currentOpen-300,2323);
+  const initial = calculateHarsiWithState(history,null,HARSI_MIN5_RSI_LENGTH);
+  const lastTwo = history.slice(-2);
+  let requests=0, writes=0, stateWrites=0, priceWrites=0;
+  const store = {
+    async initialize(){},
+    async getHarsiCalculationState(){return {lastOpenTime:lastTwo.at(-1).open_time,
+      calculationVersion:initial.state.calculationVersion,state:initial.state};},
+    async getPriceFilterCandles(){return lastTwo;},
+    async getHarsiRamRows(){return initial.rows.slice(-18);},
+    async persistHarsiRamBatch(){writes++;},
+    async persistHarsiCalculationStates(){stateWrites++;},
+    async persistPriceFilterCandles(){priceWrites++;}
+  };
+  const mexc = {
+    async getServerTimeMs(){return nowMs;},
+    async getEligibleUsdtContracts(){return [{symbol,lastPrice:3}];},
+    async getCandles(){requests++;return [];}
+  };
+  const summary=await runLocalHarsiScan({mexc,store,maxPrice:30,nowMs,timeframe:"Min5",
+    eligibleContracts:[{symbol,lastPrice:3}],workerCount:1,minWorkerCount:1,maxWorkerCount:1});
+  assert.equal(summary.updatedContracts,1);
+  assert.equal(requests,0);
+  assert.equal(writes,0);
+  assert.equal(stateWrites,0);
+  assert.equal(priceWrites,0);
+  assert.equal(summary.results[0].haClose,initial.rows.at(-1).ha_close);
 });
 
 test("Min15 builds and persists shared daily VWAP separately from HARSI RAM results", async () => {

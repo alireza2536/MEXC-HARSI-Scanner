@@ -1,4 +1,4 @@
-import { calculateHarsi, HARSI_MIN5_RSI_LENGTH } from "./harsi.js";
+import { calculateHarsi, calculateHarsiWithState, HARSI_MIN5_RSI_LENGTH, getHarsiCalculationVersion } from "./harsi.js";
 import { getLiveCandleWindow } from "./live-candle-window.js";
 import {
   hasValidCandleOhlc,
@@ -252,6 +252,76 @@ export async function getLocalHistoricalCandles(mexc, symbol, currentOpen, signa
   addScanCount(timingMetrics, "historyMissingCandles", Math.max(0, historyLimit - availableCandles.length));
   return { candles, availableCandles, newCandles: [], cacheHit: false };
 }
+
+async function getMin5IncrementalHistory(mexc, store, symbol, currentOpen, signal, candleSeconds, timingMetrics) {
+  const expectedLastOpenMs = (currentOpen - candleSeconds) * 1000;
+  const intervalMs = candleSeconds * 1000;
+  const version = getHarsiCalculationVersion(HARSI_MIN5_RSI_LENGTH);
+  if (typeof store.getHarsiCalculationState === "function"
+      && typeof store.getPriceFilterCandles === "function"
+      && typeof store.getHarsiRamRows === "function") {
+    const [saved, savedCandles, savedRows] = await Promise.all([
+      store.getHarsiCalculationState(symbol, "Min5"),
+      store.getPriceFilterCandles(symbol, "Min5"),
+      store.getHarsiRamRows(symbol, "Min5")
+    ]);
+    const state = saved?.state;
+    const lastCandle = savedCandles.at(-1) || null;
+    const lastOpenMs = Date.parse(saved?.lastOpenTime || "");
+    const validState = saved?.calculationVersion === version
+      && state?.calculationVersion === version
+      && Number.isSafeInteger(state?.processedCandles)
+      && state.processedCandles > 0
+      && state.harsiState && typeof state.harsiState === "object"
+      && Number.isFinite(lastOpenMs)
+      && lastCandle && Date.parse(lastCandle.open_time) === lastOpenMs;
+    if (validState && lastOpenMs <= expectedLastOpenMs) {
+      if (lastOpenMs === expectedLastOpenMs) {
+        return { candles: [], current: lastCandle, previous: savedCandles.at(-2) || null,
+          state, existingRows: savedRows, backfill: false, unchanged: true };
+      }
+      const updateCount = Math.round((expectedLastOpenMs - lastOpenMs) / intervalMs);
+      if (updateCount > 0 && updateCount <= 2323
+          && lastOpenMs + updateCount * intervalMs === expectedLastOpenMs) {
+        const startOpenMs = lastOpenMs + intervalMs;
+        const chunks = splitCandleRangeIntoChunks(startOpenMs, expectedLastOpenMs, intervalMs);
+        const downloaded = [];
+        for (const chunk of chunks) {
+          if (signal?.aborted) throw new DOMException("Scan was stopped.", "AbortError");
+          const startedAt = scanTimer();
+          let response;
+          try {
+            response = await mexc.getCandles(symbol, "Min5",
+              Math.floor(chunk.startOpenTime / 1000), Math.floor(chunk.endOpenTime / 1000));
+          } finally {
+            addScanTiming(timingMetrics, "mexcCandleRequestMs", scanTimer() - startedAt);
+          }
+          for (const candle of response || []) {
+            const openTime = Date.parse(candle?.open_time);
+            if (Number.isFinite(openTime) && openTime >= startOpenMs
+                && openTime <= expectedLastOpenMs && hasValidCandleOhlc(candle)) downloaded.push(candle);
+          }
+        }
+        const updates = mergeCandleHistory([], downloaded, updateCount);
+        if (updates.length === updateCount
+            && getConsecutiveCandleTail(updates, expectedLastOpenMs, intervalMs).length === updateCount
+            && Date.parse(updates[0].open_time) === startOpenMs) {
+          addScanCount(timingMetrics, "historyDownloadedCandles", updates.length);
+          addScanCount(timingMetrics, "historyIncrementalCandles", updates.length);
+          return { candles: updates, current: updates.at(-1),
+            previous: updates.at(-2) || lastCandle, state, existingRows: savedRows,
+            backfill: false, unchanged: false };
+        }
+      }
+    }
+  }
+  const history = await getLocalHistoricalCandles(
+    mexc, symbol, currentOpen, signal, "Min5", candleSeconds, timingMetrics
+  );
+  return { candles: history.candles, current: history.candles.at(-1),
+    previous: history.candles.at(-2) || null, state: null, existingRows: [],
+    backfill: true, unchanged: false };
+}
 /**
  * Local scanner. The Android caller owns scan lifecycle and keeps a native
  * foreground service active for the duration of each user-started scan.
@@ -394,6 +464,16 @@ export async function runLocalHarsiScan({ mexc, store, maxPrice, nowMs, eligible
             rows: item.harsiRamRows
           }));
           if (harsiItems.length) await store.persistHarsiRamBatch(harsiItems, signal);
+          const stateItems = batch.filter((item) => item.harsiCalculationState).map((item) => ({
+            symbol: item.contract.symbol, timeframe, lastOpenTime: item.current.open_time,
+            state: item.harsiCalculationState
+          }));
+          if (stateItems.length) {
+            if (typeof store.persistHarsiCalculationStates !== "function") {
+              throw new Error("The local store does not support persistent HARSI calculation state.");
+            }
+            await store.persistHarsiCalculationStates(stateItems, signal);
+          }
           await store.persistPriceFilterCandles(batch.map((item) => ({
             symbol: item.contract.symbol,
             timeframe,
@@ -452,35 +532,62 @@ export async function runLocalHarsiScan({ mexc, store, maxPrice, nowMs, eligible
       if (nextIndex >= contracts.length) wakeWorkers();
       const contract = contracts[index];
       try {
-        const history = await getLocalHistoricalCandles(
-          mexc, contract.symbol, currentOpen, signal, timeframe, candleSeconds,
-          timingMetrics
+        const min5History = timeframe === "Min5"
+          ? await getMin5IncrementalHistory(mexc, store, contract.symbol, currentOpen,
+            signal, candleSeconds, timingMetrics)
+          : null;
+        const history = timeframe === "Min5" ? null : await getLocalHistoricalCandles(
+          mexc, contract.symbol, currentOpen, signal, timeframe, candleSeconds, timingMetrics
         );
         throwIfAborted();
-        if (history.cacheHit) historyCacheHits += 1;
+        if (timeframe === "Min5") {
+          if (min5History.backfill) historyBackfills += 1;
+          else historyCacheHits += 1;
+        } else if (history.cacheHit) historyCacheHits += 1;
         else historyBackfills += 1;
 
-        let current;
-        let previous;
-        // All supported HARSI scans use only fully closed candles.
-        // history.candles ends at the last closed candle; never fetch or
-        // include the currently forming candle in HARSI.
-        current = history.candles.at(-1);
-        previous = history.candles.at(-2) || null;
-        if (!current) {
-          throw new Error("The latest closed candle is unavailable.");
-        }
+        const calculationCandles = timeframe === "Min5" ? min5History.candles : history.candles;
+        const current = timeframe === "Min5" ? min5History.current : history.candles.at(-1);
+        const previous = timeframe === "Min5" ? min5History.previous : history.candles.at(-2) || null;
+        if (!current) throw new Error("The latest closed candle is unavailable.");
 
         const harsiStartedAt = scanTimer();
-        let harsiRows;
+        let harsiRows = [], currentHarsi = null, harsiRamRows = [], harsiCalculationState = null;
         try {
-          // Min5 alone uses the 210-period Wilder RSI; other timeframes retain the default 14.
-          harsiRows = calculateHarsi(history.candles, timeframe === "Min5" ? HARSI_MIN5_RSI_LENGTH : undefined);
+          if (timeframe === "Min5") {
+            if (min5History.unchanged) {
+              currentHarsi = min5History.existingRows.at(-1) || null;
+              harsiRamRows = min5History.existingRows;
+              harsiCalculationState = min5History.state;
+            } else {
+              const calculated = calculateHarsiWithState(
+                calculationCandles, min5History.state, HARSI_MIN5_RSI_LENGTH
+              );
+              harsiRows = calculated.rows;
+              currentHarsi = harsiRows.at(-1) || min5History.existingRows.at(-1) || null;
+              harsiRamRows = [...min5History.existingRows, ...harsiRows].slice(-18);
+              harsiCalculationState = calculated.state;
+            }
+          } else {
+            harsiRows = calculateHarsi(calculationCandles);
+            currentHarsi = harsiRows.at(-1) || null;
+            harsiRamRows = harsiRows.slice(-18);
+          }
         } finally {
           addScanTiming(timingMetrics, "harsiCalculationMs", scanTimer() - harsiStartedAt);
         }
-        const currentHarsi = harsiRows.at(-1) || null;
-        const harsiRamRows = harsiRows.slice(-18);
+
+        if (timeframe === "Min5" && min5History.unchanged) {
+          validCurrentCandles += 1;
+          updatedContracts += 1;
+          results.push({ timeframe, symbol: contract.symbol, lastPrice: contract.lastPrice,
+            candleClose: current.close_price, previousCandleClose: previous?.close_price ?? null,
+            haClose: currentHarsi?.ha_close ?? null, candleOpenTime: current.open_time });
+          pendingProgressResults.push(results.at(-1));
+          processedContracts += 1;
+          publishProgress(contract.symbol);
+          continue;
+        }
 
         validCurrentCandles += 1;
         if (timeframe === "Min15") {
@@ -498,7 +605,8 @@ export async function runLocalHarsiScan({ mexc, store, maxPrice, nowMs, eligible
         throwIfAborted();
 
         pending.push({
-          contract, current, previous, currentHarsi, harsiRamRows
+          contract, current, previous, currentHarsi, harsiRamRows,
+          harsiCalculationState: timeframe === "Min5" ? harsiCalculationState : null
         });
         if (pending.length >= PERSISTENCE_BATCH_SIZE) {
           const batch = pending.splice(0, PERSISTENCE_BATCH_SIZE);
