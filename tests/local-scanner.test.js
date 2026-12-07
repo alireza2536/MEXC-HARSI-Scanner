@@ -802,3 +802,81 @@ test("5-minute scanner preserves incremental HARSI state when no new closed cand
     "HARSI state must not contain price-filter candle data."
   );
 });
+
+
+test("invalid HARSI checkpoint is rebuilt from available history without legacy warm-up", async () => {
+  const symbol = "REBUILD_INVALID_CHECKPOINT_USDT";
+  const intervalSeconds = 300;
+  const nowMs = Date.parse("2026-12-01T12:07:00.000Z");
+  const currentOpen = Math.floor(nowMs / 1000 / intervalSeconds) * intervalSeconds;
+  const history = Array.from({ length: 2 }, (_, index) => {
+    const openSeconds = currentOpen - (2 - index) * intervalSeconds;
+    const base = 100 + index;
+    return {
+      symbol,
+      open_time: new Date(openSeconds * 1000).toISOString(),
+      close_time: new Date((openSeconds + intervalSeconds) * 1000).toISOString(),
+      open_price: base,
+      high_price: base + 1,
+      low_price: base - 1,
+      close_price: base + 0.5,
+      volume: 10,
+      amount: 1000
+    };
+  });
+  const persistedStates = [];
+  let persistedBatch = null;
+  const store = {
+    async initialize() {},
+    async getHistoricalCandlesBatch(symbols) {
+      return Object.fromEntries(symbols.map((item) => [item, []]));
+    },
+    async getIncrementalHarsiStatesBatch() {
+      return {
+        [symbol]: {
+          symbol,
+          timeframe: "Min5",
+          state: {
+            calculationVersion: "legacy-fixed-length",
+            processedCandles: 300,
+            harsiState: null
+          },
+          processedCandles: 300,
+          calculationVersion: "legacy-fixed-length",
+          lastCandleOpenTime: new Date((currentOpen - 900) * 1000).toISOString()
+        }
+      };
+    },
+    async persistCurrentBatch(items) {
+      persistedBatch = items[0];
+    },
+    async persistIncrementalHarsiStates(items) {
+      persistedStates.push(...items);
+    }
+  };
+  const mexc = {
+    async getServerTimeMs() { return nowMs; },
+    async getEligibleUsdtContracts() { return [{ symbol, lastPrice: 2 }]; },
+    async getCandles(requestedSymbol, timeframe, start, end) {
+      assert.equal(requestedSymbol, symbol);
+      assert.equal(timeframe, "Min5");
+      return history.filter((row) => {
+        const open = Date.parse(row.open_time) / 1000;
+        return open >= start && open <= end;
+      });
+    }
+  };
+
+  const summary = await runLocalHarsiScan({
+    mexc, store, maxPrice: 30, nowMs, timeframe: "Min5",
+    workerCount: 1, minWorkerCount: 1, maxWorkerCount: 1
+  });
+
+  assert.equal(summary.updatedContracts, 1);
+  assert.equal(summary.failedContracts, 0);
+  assert.equal(summary.timingMetrics.harsiCheckpointRebuilds, 1);
+  assert.equal(persistedBatch.currentHarsi && typeof persistedBatch.currentHarsi.ha_close, "number");
+  assert.equal(persistedStates.length, 1);
+  assert.equal(persistedStates[0].state.processedCandles, 2);
+  assert.equal(persistedStates[0].lastCandleOpenTime, history.at(-1).open_time);
+});
