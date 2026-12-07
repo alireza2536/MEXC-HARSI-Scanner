@@ -136,7 +136,7 @@ test("a missing recent candle is retried and only the missing current-window can
   assert.equal(result.cacheHit, false);
 });
 
-test("scan history fails only when the two latest consecutive candles are unavailable", async () => {
+test("scan history fails only when no closed candle is available to initialize state", async () => {
   const symbol = "MISSING_LATEST_USDT";
   const intervalSeconds = 300;
   const currentOpen = 1_800_000_000;
@@ -145,11 +145,11 @@ test("scan history fails only when the two latest consecutive candles are unavai
 
   await assert.rejects(
     getLocalHistoricalCandles(
-      createStore([full[0]]),
+      createStore([]),
       { async getCandles() { attempts += 1; return []; } },
       symbol, currentOpen, undefined, "Min5", intervalSeconds
     ),
-    /Two consecutive closed candles are required/
+    /At least one closed candle is required/
   );
   assert.equal(attempts, 3);
 });
