@@ -45,8 +45,8 @@ function harsiRow(current) {
   };
 }
 
-test("SQLite history limit is 4800 candles for HARSI warmup and retention", async () => {
-  assert.equal(LOCAL_STORE_LIMITS.historyCandles, 4800);
+test("SQLite history limits vary by timeframe", async () => {
+  assert.deepEqual(LOCAL_STORE_LIMITS.historyCandlesByTimeframe, { Min5: 2000, Min15: 2000, Min60: 1000, Min240: 1000 });
   const db = fakeConnection();
   const store = createLocalSqliteStore(db);
   await store.initialize();
@@ -54,7 +54,7 @@ test("SQLite history limit is 4800 candles for HARSI warmup and retention", asyn
   await store.getHistoricalCandlesBatch(
     ["BTC_USDT"], "2026-12-03T00:00:00.000Z", 9999, "Min15"
   );
-  assert.equal(db.queries.at(-1).values.at(-1), 4800);
+  assert.equal(db.queries.at(-1).values.at(-1), 2000);
 
   await store.beginScanTransaction();
   await store.commitScan({
@@ -64,7 +64,7 @@ test("SQLite history limit is 4800 candles for HARSI warmup and retention", asyn
   });
   const cleanup = db.sets.flatMap(({ set }) => set)
     .find(({ statement }) => /DELETE FROM mexc_futures_ohlcv_15m/.test(statement));
-  assert.match(cleanup.statement, /OFFSET 4799/);
+  assert.match(cleanup.statement, /OFFSET 1999/);
   assert.match(cleanup.statement, /AS MATERIALIZED/);
   assert.match(cleanup.statement, /SELECT DISTINCT symbol/);
 });
@@ -451,7 +451,7 @@ test("persistCurrentBatch flushes SQLite operations in bounded 500-entry chunks"
 });
 
 
-test("Min60 final retention computes one cutoff per symbol and keeps exactly 4800 candles", async (t) => {
+test("Min60 final retention computes one cutoff per symbol and keeps exactly 1000 candles", async (t) => {
   const { DatabaseSync } = await import("node:sqlite");
   const database = new DatabaseSync(":memory:");
   const connection = {
@@ -510,14 +510,14 @@ test("Min60 final retention computes one cutoff per symbol and keeps exactly 480
     const rows = database.prepare(
       "SELECT open_time FROM mexc_futures_ohlcv_1h WHERE symbol = ? ORDER BY open_time"
     ).all(symbol);
-    assert.equal(rows.length, 4800);
+    assert.equal(rows.length, 1000);
     assert.equal(rows[0].open_time, new Date(base + 3 * 3600000).toISOString());
     assert.equal(rows.at(-1).open_time, new Date(base + 4802 * 3600000).toISOString());
   }
 });
 
 
-test("Min15 final retention computes one cutoff per symbol and keeps exactly 4800 candles", async (t) => {
+test("Min15 final retention computes one cutoff per symbol and keeps exactly 2000 candles", async (t) => {
   const { DatabaseSync } = await import("node:sqlite");
   const database = new DatabaseSync(":memory:");
   const connection = {
@@ -576,7 +576,7 @@ test("Min15 final retention computes one cutoff per symbol and keeps exactly 480
     const rows = database.prepare(
       "SELECT open_time FROM mexc_futures_ohlcv_15m WHERE symbol = ? ORDER BY open_time"
     ).all(symbol);
-    assert.equal(rows.length, 4800);
+    assert.equal(rows.length, 2000);
     assert.equal(rows[0].open_time, new Date(base + 3 * 900000).toISOString());
     assert.equal(rows.at(-1).open_time, new Date(base + 4802 * 900000).toISOString());
   }
@@ -654,7 +654,7 @@ test("batched history reads return each symbol's latest 4800 candles in chronolo
 });
 
 
-test("Min5 final retention computes one cutoff per symbol and keeps exactly 4800 candles", async (t) => {
+test("Min5 final retention computes one cutoff per symbol and keeps exactly 2000 candles", async (t) => {
   const { DatabaseSync } = await import("node:sqlite");
   const database = new DatabaseSync(":memory:");
   const connection = {
@@ -713,7 +713,7 @@ test("Min5 final retention computes one cutoff per symbol and keeps exactly 4800
     const rows = database.prepare(
       "SELECT open_time FROM mexc_futures_ohlcv_5m WHERE symbol = ? ORDER BY open_time"
     ).all(symbol);
-    assert.equal(rows.length, 4800);
+    assert.equal(rows.length, 2000);
     assert.equal(rows[0].open_time, new Date(base + 3 * 300000).toISOString());
     assert.equal(rows.at(-1).open_time, new Date(base + 4802 * 300000).toISOString());
   }
