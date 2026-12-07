@@ -379,7 +379,8 @@ async function startAndroidLocalAppOnce({ onStatus } = {}) {
           results: [],
           resultsDelta: pendingProgressResults.splice(0),
           timeframes: [...timeframes],
-          timeframeProgress: perTimeframeProgress
+          timeframeProgress: perTimeframeProgress,
+          diagnostics: currentProgress?.diagnostics || []
         };
         onStatus?.(getStatus());
         if (progress.processed === 1 || progress.processed % 5 === 0 || progress.processed === progress.total) {
@@ -395,6 +396,13 @@ async function startAndroidLocalAppOnce({ onStatus } = {}) {
       const sharedMexc = new MexcClient({
         signal: controller.signal,
         requestLimiter,
+        onRequestStatus: (event) => {
+          if (!currentProgress) return;
+          const diagnostics = new Map((currentProgress.diagnostics || []).map((item) => [item.path, item]));
+          diagnostics.set(event.path, event);
+          currentProgress = { ...currentProgress, diagnostics: [...diagnostics.values()] };
+          publish();
+        },
         getDeviceNetworkStatus: () => BackgroundScan.getNetworkStatus(),
         onNetworkStatus: (networkStatus) => {
           if (networkStatus === "offline" || networkStatus === "weak") {
@@ -439,7 +447,7 @@ async function startAndroidLocalAppOnce({ onStatus } = {}) {
 
       // Load the eligible market universe once. The exchange clock is refreshed
       // immediately before each timeframe's candle-window calculations below.
-      currentProgress = { stage: "preparing", processed: 0, total: 0, remaining: 0, updated: 0, failed: 0, errors: [], errorCounts: {}, results: [] };
+      currentProgress = { stage: "preparing", processed: 0, total: 0, remaining: 0, updated: 0, failed: 0, errors: [], errorCounts: {}, results: [], diagnostics: [] };
       publish();
       const preparationStartedAt = Date.now();
       console.info("[Harsi startup] requesting eligible contracts");
