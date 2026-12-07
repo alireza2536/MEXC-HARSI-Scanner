@@ -65,14 +65,14 @@ async function startAndroidLocalAppOnce({ onStatus } = {}) {
   };
   let timeframeRefreshTimes = {};
 
-  function updateStartupNetworkReadiness(status) {
-    if (status?.validated === true) {
+  function updateStartupNetworkReadiness(deviceNetworkStatus) {
+    if (deviceNetworkStatus?.connected === true && deviceNetworkStatus?.validated === true) {
       startupReadiness.network = "online";
       startupReadinessErrors.network = null;
-    } else if (status?.connected === true) {
+    } else if (deviceNetworkStatus?.connected === true) {
       startupReadiness.network = "weak";
       startupReadinessErrors.network = "اتصال شبکه برقرار است اما دسترسی معتبر اینترنت تأیید نشده است.";
-    } else if (status?.connected === false) {
+    } else if (deviceNetworkStatus?.connected === false) {
       startupReadiness.network = "offline";
       startupReadinessErrors.network = "اتصال اینترنت دستگاه برقرار نیست.";
     } else {
