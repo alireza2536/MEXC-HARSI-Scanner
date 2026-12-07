@@ -1,8 +1,6 @@
 import { calculateHarsi } from "./harsi.js";
 import { getLiveCandleWindow } from "./live-candle-window.js";
 import {
-  getMissingCandleRanges,
-  hasCompleteCandleWindow,
   hasValidCandleOhlc,
   mergeCandleHistory,
   splitCandleRangeIntoChunks,
@@ -173,7 +171,6 @@ function classifyScanError(error) {
   return "other";
 }
 
-const HISTORICAL_READ_BATCH_SIZE = 50;
 
 function addScanTiming(metrics, key, elapsedMs, count = 1) {
   if (!metrics) return;
@@ -248,7 +245,7 @@ export async function getLocalHistoricalCandles(mexc, symbol, currentOpen, signa
   }
   const availableCandles = mergeCandleHistory([], downloaded, historyLimit);
   const candles = getConsecutiveCandleTail(availableCandles, expectedLastOpen, intervalMs);
-  if (!candles.length) throw new Error("No consecutive closed candle history is available for HARSI.");
+  if (candles.length < 2) throw new Error("At least two consecutive closed candles are required to calculate HARSI.");
   if (signal?.aborted) throw new DOMException("Scan was stopped.", "AbortError");
   addScanCount(timingMetrics, "historyDownloadedCandles", availableCandles.length);
   addScanCount(timingMetrics, "historyExpectedCandles", historyLimit);
@@ -461,8 +458,6 @@ export async function runLocalHarsiScan({ mexc, store, maxPrice, nowMs, eligible
 
         let current;
         let previous;
-        let currentHarsi;
-
         // All supported HARSI scans use only fully closed candles.
         // history.candles ends at the last closed candle; never fetch or
         // include the currently forming candle in HARSI.
