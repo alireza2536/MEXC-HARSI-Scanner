@@ -24,9 +24,11 @@ test("scanner calculates complete available history in RAM and persists only the
   const closed = candles(symbol, timeframe, currentOpen - 300, 25);
   let requestedRange;
   const writes = [];
+  const priceWrites = [];
   const store = {
     async initialize() {},
-    async persistHarsiRamBatch(items) { writes.push(...items); }
+    async persistHarsiRamBatch(items) { writes.push(...items); },
+    async persistPriceFilterCandles(items) { priceWrites.push(...items); }
   };
   const mexc = {
     async getServerTimeMs() { return nowMs; },
@@ -50,8 +52,8 @@ test("scanner calculates complete available history in RAM and persists only the
   assert.equal(writes.length,1);
   assert.equal(writes[0].rows.length,18);
   assert.equal(writes[0].rows.at(-1).open_time,closed.at(-1).open_time);
-  assert.equal(writes[0].candleClose,closed.at(-1).close_price);
-  assert.equal(writes[0].previousCandleClose,closed.at(-2).close_price);
+  assert.equal(priceWrites.length,1);
+  assert.deepEqual(priceWrites[0].candles.map((candle)=>candle.close_price),[closed.at(-2).close_price,closed.at(-1).close_price]);
   assert.equal(summary.results[0].haClose,writes[0].rows.at(-1).ha_close);
 });
 
@@ -63,9 +65,11 @@ test("Min15 builds and persists shared daily VWAP separately from HARSI RAM resu
   const history = candles(symbol,timeframe,currentOpen-900,20);
   const harsiWrites = [];
   const vwapWrites = [];
+  const priceWrites = [];
   const store = {
     async initialize(){},
     async persistHarsiRamBatch(items){harsiWrites.push(...items);},
+    async persistPriceFilterCandles(items){priceWrites.push(...items);},
     async persistDailyVwapBatch(rows){vwapWrites.push(...rows);}
   };
   const mexc = {
@@ -80,6 +84,7 @@ test("Min15 builds and persists shared daily VWAP separately from HARSI RAM resu
   });
   assert.equal(summary.updatedContracts,1);
   assert.equal(harsiWrites[0].rows.length,18);
+  assert.equal(priceWrites[0].candles.length,2);
   assert.equal(vwapWrites.length,1);
   assert.equal(vwapWrites[0].symbol,symbol);
   assert.equal(vwapWrites[0].utc_date,"2026-12-02");
