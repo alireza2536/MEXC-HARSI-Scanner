@@ -95,7 +95,7 @@ test("daily VWAP is computed only from valid fully closed 15m candles", async ()
   const dayStart=Date.parse("2026-12-02T00:00:00.000Z");
   const rows=Array.from({length:12},(_,i)=>({
     open_time:new Date(dayStart+i*900000).toISOString(),
-    high_price:102+i,low_price:98+i,close_price:100+i,volume:10
+    open_price:100+i,high_price:102+i,low_price:98+i,close_price:100+i,volume:10
   }));
   let requests=0;
   const result=await getSharedDailyVwap({
