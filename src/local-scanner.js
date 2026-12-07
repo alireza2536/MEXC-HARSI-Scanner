@@ -323,6 +323,7 @@ export async function getLocalHistoricalCandles(store, mexc, symbol, currentOpen
     return {
       candles: getConsecutiveCandleTail(cached, expectedLastOpen, intervalMs),
       availableCandles: cached,
+      newCandles: [],
       cacheHit: true
     };
   }
