@@ -88,6 +88,8 @@ const SCHEMA = [
     symbol TEXT NOT NULL,
     utc_date TEXT NOT NULL,
     vwap_daily REAL,
+    price_volume_sum REAL NOT NULL DEFAULT 0,
+    volume_sum REAL NOT NULL DEFAULT 0,
     daily_candle_count INTEGER NOT NULL DEFAULT 0,
     last_closed_candle_open_time TEXT,
     updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
@@ -168,6 +170,20 @@ export function createLocalSqliteStore(sqliteConnection) {
       initializationPromise = (async () => {
         await sqliteConnection.query("PRAGMA foreign_keys = ON;");
         for (const statement of SCHEMA) await sqliteConnection.execute(statement);
+        // Existing installations may already have the VWAP state table. Add
+        // cumulative columns idempotently before the scanner reads the state.
+        const vwapColumns = await sqliteConnection.query("PRAGMA table_info(mexc_daily_vwap_state)");
+        const existingVwapColumns = new Set((vwapColumns.values || []).map((column) => column.name));
+        if (!existingVwapColumns.has("price_volume_sum")) {
+          await sqliteConnection.execute(
+            "ALTER TABLE mexc_daily_vwap_state ADD COLUMN price_volume_sum REAL NOT NULL DEFAULT 0"
+          );
+        }
+        if (!existingVwapColumns.has("volume_sum")) {
+          await sqliteConnection.execute(
+            "ALTER TABLE mexc_daily_vwap_state ADD COLUMN volume_sum REAL NOT NULL DEFAULT 0"
+          );
+        }
         initialized = true;
       })().catch((error) => {
         initializationPromise = null;
@@ -881,8 +897,8 @@ export function createLocalSqliteStore(sqliteConnection) {
         throw new TypeError("A symbol and UTC date are required to read daily VWAP state.");
       }
       const result = await sqliteConnection.query(
-        `SELECT symbol, utc_date, vwap_daily, daily_candle_count,
-                last_closed_candle_open_time, updated_at
+        `SELECT symbol, utc_date, vwap_daily, price_volume_sum, volume_sum,
+                daily_candle_count, last_closed_candle_open_time, updated_at
          FROM mexc_daily_vwap_state
          WHERE symbol = ? AND utc_date = ? LIMIT 1`,
         [symbol, utcDate]
@@ -898,10 +914,13 @@ export function createLocalSqliteStore(sqliteConnection) {
         throwIfAborted(signal);
         if (!scanTransactionActive) throw new Error("Daily VWAP state writes require an active scan transaction.");
         const statement = `INSERT INTO mexc_daily_vwap_state
-          (symbol, utc_date, vwap_daily, daily_candle_count, last_closed_candle_open_time)
-          VALUES (?, ?, ?, ?, ?)
+          (symbol, utc_date, vwap_daily, price_volume_sum, volume_sum,
+           daily_candle_count, last_closed_candle_open_time)
+          VALUES (?, ?, ?, ?, ?, ?, ?)
           ON CONFLICT(symbol, utc_date) DO UPDATE SET
             vwap_daily = excluded.vwap_daily,
+            price_volume_sum = excluded.price_volume_sum,
+            volume_sum = excluded.volume_sum,
             daily_candle_count = excluded.daily_candle_count,
             last_closed_candle_open_time = excluded.last_closed_candle_open_time,
             updated_at = CURRENT_TIMESTAMP`;
@@ -909,6 +928,8 @@ export function createLocalSqliteStore(sqliteConnection) {
           if (!row || typeof row.symbol !== "string" || !row.symbol.trim()
               || typeof row.utc_date !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(row.utc_date)
               || !Number.isInteger(row.daily_candle_count) || row.daily_candle_count < 0
+              || !Number.isFinite(Number(row.price_volume_sum)) || Number(row.price_volume_sum) < 0
+              || !Number.isFinite(Number(row.volume_sum)) || Number(row.volume_sum) < 0
               || (row.vwap_daily !== null && !Number.isFinite(Number(row.vwap_daily)))
               || (row.last_closed_candle_open_time !== null
                 && row.last_closed_candle_open_time !== undefined
@@ -920,6 +941,7 @@ export function createLocalSqliteStore(sqliteConnection) {
             values: [
               row.symbol, row.utc_date,
               row.vwap_daily === null ? null : Number(row.vwap_daily),
+              Number(row.price_volume_sum), Number(row.volume_sum),
               row.daily_candle_count,
               row.last_closed_candle_open_time || null
             ]
