@@ -501,8 +501,8 @@ export async function getLocalHistoricalCandles(store, mexc, symbol, currentOpen
   // HARSI can start from any available consecutive history length. Its compact
   // RSI/HA state is persisted and the remaining RSI warm-up continues on later scans.
   const consecutiveHistory = getConsecutiveCandleTail(merged, expectedLastOpen, intervalMs);
-  if (consecutiveHistory.length < 2) {
-    throw new Error("Two consecutive closed candles are required for current and previous candle data.");
+  if (consecutiveHistory.length < 1) {
+    throw new Error("At least one closed candle is required to initialize HARSI state.");
   }
 
   if (signal?.aborted) throw new DOMException("Scan was stopped.", "AbortError");
@@ -706,7 +706,7 @@ export async function runLocalHarsiScan({ mexc, store, maxPrice, nowMs, eligible
             symbol: item.contract.symbol,
             lastPrice: item.contract.lastPrice,
             candleClose: item.current.close_price,
-            previousCandleClose: item.previous.close_price,
+            previousCandleClose: item.previous?.close_price ?? null,
             haClose: item.currentHarsi?.ha_close ?? null,
             ...(timeframe === "Min15" ? { vwapDaily: null } : {}),
             candleOpenTime: item.current.open_time
@@ -765,9 +765,9 @@ export async function runLocalHarsiScan({ mexc, store, maxPrice, nowMs, eligible
         // history.candles ends at the last closed candle; never fetch or
         // include the currently forming candle in HARSI.
         current = history.candles.at(-1);
-        previous = history.candles.at(-2);
-        if (!current || !previous) {
-          throw new Error("The last two closed candles are unavailable.");
+        previous = history.candles.at(-2) || null;
+        if (!current) {
+          throw new Error("The latest closed candle is unavailable.");
         }
 
         const savedState = incrementalStates[contract.symbol] || null;
