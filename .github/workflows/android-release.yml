@@ -59,7 +59,6 @@ jobs:
           ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
-          BUILD_NUMBER: ${{ github.run_number }}
         run: |
           set -euo pipefail
           test -n "$ANDROID_KEYSTORE_BASE64" || (echo "Missing GitHub Actions secret: ANDROID_KEYSTORE_BASE64" && exit 1)
@@ -76,8 +75,8 @@ jobs:
           const appVersion = packageJson.version;
           if (!/^\d+\.\d+\.\d+$/.test(appVersion)) throw new Error('Invalid app semantic version: ' + appVersion);
           // Keep versionCode above legacy test builds (4000+) so they can update in place.
-          const buildNumber = 5000 + Number(process.env.BUILD_NUMBER);
-          if (!Number.isSafeInteger(buildNumber) || buildNumber < 5001) throw new Error('Invalid Android versionCode');
+          // The currently installed phone build is 5607; this release must update it in place.
+          const buildNumber = 5608;
           if (!/versionCode\s+\d+/.test(gradle)) throw new Error('Could not locate generated Android versionCode');
           if (!/versionName\s+["'][^"']*["']/.test(gradle)) throw new Error('Could not locate generated Android versionName');
           gradle = gradle.replace(/versionCode\s+\d+/, `versionCode ${buildNumber}`);
