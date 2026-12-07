@@ -14,7 +14,7 @@ const SCHEMA = [
   "DROP TABLE IF EXISTS mexc_futures_ohlcv_1h",
   "DROP TABLE IF EXISTS mexc_futures_ohlcv_4h",
   "DROP TABLE IF EXISTS mexc_incremental_harsi_state",
-  "DROP TABLE IF EXISTS mexc_price_filter_candles",
+
 
 
 
@@ -43,6 +43,20 @@ const SCHEMA = [
   )`,
   `CREATE INDEX IF NOT EXISTS idx_mexc_harsi_ram_latest
     ON mexc_harsi_ram(timeframe, symbol, open_time DESC)`,
+  `CREATE TABLE IF NOT EXISTS mexc_price_filter_candles (
+    symbol TEXT NOT NULL,
+    timeframe TEXT NOT NULL CHECK(timeframe IN ('Min5','Min15','Min60','Min240')),
+    open_time TEXT NOT NULL,
+    close_time TEXT NOT NULL,
+    open_price REAL NOT NULL,
+    high_price REAL NOT NULL,
+    low_price REAL NOT NULL,
+    close_price REAL NOT NULL,
+    updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (symbol, timeframe, open_time)
+  )`,
+  `CREATE INDEX IF NOT EXISTS idx_price_filter_candles_latest
+    ON mexc_price_filter_candles(timeframe, symbol, open_time DESC)`,
   `CREATE TABLE IF NOT EXISTS mexc_daily_vwap_state (
     symbol TEXT NOT NULL,
     utc_date TEXT NOT NULL,
@@ -386,8 +400,8 @@ export function createLocalSqliteStore(sqliteConnection) {
             operations.push({
               statement: `INSERT INTO mexc_harsi_ram
                 (symbol,timeframe,open_time,close_time,rsi_open,rsi_high,rsi_low,rsi_close,
-                 ha_open,ha_high,ha_low,ha_close,candle_close,previous_candle_close)
-                VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+                 ha_open,ha_high,ha_low,ha_close)
+                VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`,
               values: [item.symbol,item.timeframe,row.open_time,row.close_time,row.rsi_open,row.rsi_high,row.rsi_low,row.rsi_close,
                 row.ha_open,row.ha_high,row.ha_low,row.ha_close,item.candleClose ?? null,item.previousCandleClose ?? null]
             });
@@ -396,6 +410,64 @@ export function createLocalSqliteStore(sqliteConnection) {
         await executeScanOperations(operations, signal);
         return items.length;
       }, signal);
+    },
+    async persistPriceFilterCandles(items, signal) {
+      throwIfAborted(signal);
+      if (!Array.isArray(items)) throw new TypeError("Price-filter candle batches must be an array.");
+      if (!items.length) return 0;
+      await initialize();
+      return serializeWrite(async () => {
+        throwIfAborted(signal);
+        if (!scanTransactionActive) throw new Error("Price-filter writes require an active scan transaction.");
+        const operations = [];
+        for (const item of items) {
+          if (!item || typeof item.symbol !== "string" || !item.symbol.trim()
+              || !["Min5","Min15","Min60","Min240"].includes(item.timeframe)
+              || !Array.isArray(item.candles) || item.candles.length < 1 || item.candles.length > 2) {
+            throw new TypeError("Each price-filter result must contain one or two candles.");
+          }
+          operations.push({statement:"DELETE FROM mexc_price_filter_candles WHERE symbol=? AND timeframe=?",
+            values:[item.symbol,item.timeframe]});
+          for (const candle of item.candles) {
+            const openTime=candle?.open_time, closeTime=candle?.close_time;
+            const fields=["open_price","high_price","low_price","close_price"];
+            if (typeof openTime!=="string" || !Number.isFinite(Date.parse(openTime))
+                || typeof closeTime!=="string" || !Number.isFinite(Date.parse(closeTime))
+                || !fields.every((field)=>Number.isFinite(Number(candle[field])))) {
+              throw new TypeError("Invalid price-filter candle.");
+            }
+            operations.push({statement:`INSERT INTO mexc_price_filter_candles
+              (symbol,timeframe,open_time,close_time,open_price,high_price,low_price,close_price)
+              VALUES (?,?,?,?,?,?,?,?)`,
+              values:[item.symbol,item.timeframe,openTime,closeTime,candle.open_price,candle.high_price,candle.low_price,candle.close_price]});
+          }
+        }
+        await executeScanOperations(operations,signal);
+        return items.length;
+      },signal);
+    },
+    async getPriceFilterResultsBatch(symbols,timeframe) {
+      await initialize();
+      const uniqueSymbols=[...new Set((symbols||[]).filter((value)=>typeof value==="string"&&value.trim()))];
+      if(!uniqueSymbols.length)return Object.create(null);
+      if(!["Min5","Min15","Min60","Min240"].includes(timeframe))throw new TypeError("A supported timeframe is required.");
+      const placeholders=uniqueSymbols.map(()=>"?").join(", ");
+      const result=await sqliteConnection.query(
+        `SELECT symbols.symbol,
+          (SELECT close_price FROM mexc_price_filter_candles c
+           WHERE c.symbol=symbols.symbol AND c.timeframe=? ORDER BY c.open_time DESC LIMIT 1) AS candle_close,
+          (SELECT close_price FROM mexc_price_filter_candles p
+           WHERE p.symbol=symbols.symbol AND p.timeframe=? ORDER BY p.open_time DESC LIMIT 1 OFFSET 1) AS previous_candle_close
+         FROM (SELECT DISTINCT symbol FROM mexc_price_filter_candles
+               WHERE timeframe=? AND symbol IN (${placeholders})) symbols`,
+        [timeframe,timeframe,timeframe,...uniqueSymbols]
+      );
+      const rows=Object.create(null);
+      for(const row of result.values||[])rows[row.symbol]={
+        candleClose:row.candle_close==null?null:Number(row.candle_close),
+        previousCandleClose:row.previous_candle_close==null?null:Number(row.previous_candle_close)
+      };
+      return rows;
     },
     async getHarsiRamResultsBatch(symbols, timeframe, utcDate = new Date().toISOString().slice(0, 10)) {
       await initialize();
@@ -417,8 +489,6 @@ export function createLocalSqliteStore(sqliteConnection) {
       for (const row of result.values || []) rows[row.symbol] = {
         symbol: row.symbol, timeframe, candleOpenTime: row.last_candle_open_time || null,
         haClose: row.ha_close == null ? null : Number(row.ha_close),
-        candleClose: row.candle_close == null ? null : Number(row.candle_close),
-        previousCandleClose: row.previous_candle_close == null ? null : Number(row.previous_candle_close),
         vwapDaily: row.vwap_daily == null ? null : Number(row.vwap_daily)
       };
       return rows;
