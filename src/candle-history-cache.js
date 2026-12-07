@@ -145,3 +145,18 @@ export function hasCompleteCandleWindow(candles, expectedCount, expectedLastOpen
 
   return true;
 }
+
+
+// Maximum locally retained OHLCV history per scanner timeframe.
+export const HISTORY_CANDLES_BY_TIMEFRAME = Object.freeze({
+  Min5: 2000,
+  Min15: 2000,
+  Min60: 1000,
+  Min240: 1000
+});
+
+export function getHistoryCandleLimit(timeframe) {
+  const limit = HISTORY_CANDLES_BY_TIMEFRAME[timeframe];
+  if (!limit) throw new RangeError(`Unsupported history timeframe: ${timeframe}`);
+  return limit;
+}
