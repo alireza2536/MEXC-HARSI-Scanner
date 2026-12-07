@@ -5,6 +5,7 @@ on:
   push:
     branches:
       - android/local-harsi-app
+      - harsi-ram-history-redesign
   pull_request:
     branches:
       - main
