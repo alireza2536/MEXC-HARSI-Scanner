@@ -87,15 +87,15 @@ function legacyArrayHarsi(candles) {
   return rows;
 }
 
-test("HARSI produces a provisional value from the first candle", () => {
+test("HARSI begins producing values from the second candle", () => {
   const rows = calculateHarsi(makeCandles(288));
-  assert.equal(rows.length, 288);
+  assert.equal(rows.length, 287);
   assert.equal(rows[0].symbol, "TEST_USDT");
   assert.equal(rows[0].scan_match, null);
-  assert.equal(rows[0].calculation_version, "jayrogers-pine-v4-length-210-smoothing-1-partial-output");
+  assert.equal(rows[0].calculation_version, "jayrogers-pine-v5-cumulative-available-history-min-2-candles");
 });
 
-test("RSI open follows the previous close RSI from the first candle", () => {
+test("RSI open follows the previous close RSI after the two-candle minimum", () => {
   const rows = calculateHarsi(makeCandles(288));
   assert.equal(rows.length, 288);
 
@@ -106,7 +106,7 @@ test("RSI open follows the previous close RSI from the first candle", () => {
   assert.ok(Math.abs(rows[1].rsi_open - rows[0].rsi_close) < 1e-10);
   assert.ok(Math.abs(rows[2].rsi_open - rows[1].rsi_close) < 1e-10);
 });
-test("HARSI outputs finite RSI and Heikin Ashi values for every candle", () => {
+test("HARSI outputs finite RSI and Heikin Ashi values from candle two onward", () => {
   const rows = calculateHarsi(makeCandles(288));
   for (const row of rows) {
     for (const field of [
@@ -260,7 +260,7 @@ test("30-candle HARSI state produces rows immediately and continues at candle 31
 test("persistable HARSI state continues RSI warm-up for a newly listed symbol with short history", () => {
   const candles = makeCandles(260, "NEW_LISTING_USDT");
   const initial = calculateHarsiWithState(candles.slice(0, 120));
-  assert.equal(initial.rows.length, 120);
+  assert.equal(initial.rows.length, 119);
   assert.equal(initial.state.processedCandles, 120);
   const next = calculateHarsiWithState(candles.slice(120, 200), initial.state);
   const last = calculateHarsiWithState(candles.slice(200), next.state);
