@@ -290,8 +290,10 @@ export async function getLocalHistoricalCandles(store, mexc, symbol, currentOpen
   let requiredStartOpen;
   let requiredHistoryCandles;
   if (timeframe === "Min15") {
-    const utcDayStartMs = Math.floor(expectedLastOpen / 86400000) * 86400000;
-    const dayCandles = Math.floor((expectedLastOpen - utcDayStartMs) / intervalMs) + 1;
+    const currentUtcDayStartMs = Math.floor((currentOpen * 1000) / 86400000) * 86400000;
+    const dayCandles = expectedLastOpen >= currentUtcDayStartMs
+      ? Math.floor((expectedLastOpen - currentUtcDayStartMs) / intervalMs) + 1
+      : 0;
     requiredHistoryCandles = Math.max(2, dayCandles);
     requiredStartOpen = expectedLastOpen - (requiredHistoryCandles - 1) * intervalMs;
   } else {
