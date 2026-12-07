@@ -56,7 +56,7 @@ function validateDailyVwapCandles(candles, dayStartMs, lastClosedOpenMs) {
 
 export async function getSharedDailyVwap({
   mexc, store = null, symbol, serverNowMs, nowSeconds,
-  cache = new Map(), cachedCandles = null, timingMetrics = null
+  cache = new Map(), cachedCandles = null, savedState = undefined, timingMetrics = null
 }) {
   const utcDayStart = new Date(serverNowMs);
   utcDayStart.setUTCHours(0, 0, 0, 0);
@@ -81,8 +81,8 @@ export async function getSharedDailyVwap({
       }
 
       const expectedCount = Math.floor((lastClosedOpenMs - dayStartMs) / 900000) + 1;
-      let state = null;
-      if (store && typeof store.getDailyVwapState === "function") {
+      let state = savedState;
+      if (state === undefined && store && typeof store.getDailyVwapState === "function") {
         state = await store.getDailyVwapState(symbol, utcDate);
       }
 
@@ -1196,6 +1196,20 @@ export async function runLocalHarsiScan({ mexc, store, maxPrice, nowMs, eligible
   if (timeframe === "Min15") {
     publishProgress(null, "calculating_vwap");
     const calculationStartedAt = scanTimer();
+    const utcDate = new Date(serverNowMs).toISOString().slice(0, 10);
+    const dailyVwapStates = Object.create(null);
+    if (typeof store.getDailyVwapStatesBatch === "function") {
+      const stateReadStartedAt = scanTimer();
+      const symbols = results.map((result) => result.symbol);
+      for (let offset = 0; offset < symbols.length; offset += 400) {
+        throwIfAborted();
+        Object.assign(
+          dailyVwapStates,
+          await store.getDailyVwapStatesBatch(symbols.slice(offset, offset + 400), utcDate)
+        );
+      }
+      addScanTiming(timingMetrics, "dailyVwapStateReadMs", scanTimer() - stateReadStartedAt, symbols.length);
+    }
     const dailyVwapRows = await Promise.all(results.map(async (result) => {
       const vwap = await getSharedDailyVwap({
         mexc,
@@ -1205,6 +1219,8 @@ export async function runLocalHarsiScan({ mexc, store, maxPrice, nowMs, eligible
         nowSeconds,
         cache: dailyVwapCache,
         cachedCandles: dailyVwapCandlesBySymbol.get(result.symbol) || null,
+        savedState: Object.prototype.hasOwnProperty.call(dailyVwapStates, result.symbol)
+          ? dailyVwapStates[result.symbol] : undefined,
         timingMetrics
       });
       return {
