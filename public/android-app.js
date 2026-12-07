@@ -727,11 +727,17 @@ async function startAndroidLocalAppOnce({ onStatus } = {}) {
           const symbols = summary.results.map((item) => item.symbol);
           const savedRows = Object.create(null);
           for (let offset = 0; offset < symbols.length; offset += 400) {
+            const symbolBatch = symbols.slice(offset, offset + 400);
             const batch = await store.getHarsiRamResultsBatch(
-              symbols.slice(offset, offset + 400),
+              symbolBatch,
               timeframe,
               utcDate
             );
+            const priceRows = await store.getPriceFilterResultsBatch(symbolBatch, timeframe);
+            for (const [symbol, price] of Object.entries(priceRows)) {
+              if (batch[symbol]) Object.assign(batch[symbol], price);
+              else batch[symbol] = { symbol, timeframe, ...price };
+            }
             Object.assign(savedRows, batch);
           }
           summary.results = summary.results.map((item) => {
