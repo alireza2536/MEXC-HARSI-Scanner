@@ -20,21 +20,29 @@ function makeCandles(count, symbol = "TEST_USDT") {
   });
 }
 
+const RSI_LENGTH = 14;
+
 function referenceRsiValues(values) {
   const result = Array(values.length).fill(null);
-  let averageGain = 0;
-  let averageLoss = 0;
+  let averageGain = null;
+  let averageLoss = null;
   let gainTotal = 0;
   let lossTotal = 0;
+  let changeCount = 0;
   for (let index = 1; index < values.length; index += 1) {
     const change = values[index] - values[index - 1];
     const gain = Math.max(change, 0);
     const loss = Math.max(-change, 0);
-    {
+    changeCount += 1;
+    if (changeCount <= RSI_LENGTH) {
       gainTotal += gain;
       lossTotal += loss;
-      averageGain = gainTotal / index;
-      averageLoss = lossTotal / index;
+      if (changeCount < RSI_LENGTH) continue;
+      averageGain = gainTotal / RSI_LENGTH;
+      averageLoss = lossTotal / RSI_LENGTH;
+    } else {
+      averageGain = (averageGain * (RSI_LENGTH - 1) + gain) / RSI_LENGTH;
+      averageLoss = (averageLoss * (RSI_LENGTH - 1) + loss) / RSI_LENGTH;
     }
     if (averageGain === 0 && averageLoss === 0) result[index] = 50;
     else if (averageLoss === 0) result[index] = 100;
@@ -81,34 +89,35 @@ function legacyArrayHarsi(candles) {
       ha_low: Math.min(lowValueRsi, haOpenValue, haCloseValue),
       ha_close: haCloseValue,
       scan_match: null,
-      calculation_version: "jayrogers-pine-v5-cumulative-available-history-single-candle-open-seeded"
+      calculation_version: "jayrogers-harsi-wilder-rsi-14-v1"
     });
   }
   return rows;
 }
 
-test("HARSI produces an output row from a single available candle", () => {
-  const candle = makeCandles(1)[0];
-  const rows = calculateHarsi([candle]);
-  assert.equal(rows.length, 1);
-  assert.equal(rows[0].open_time, candle.open_time);
-  for (const key of ["rsi_open","rsi_high","rsi_low","rsi_close","ha_open","ha_high","ha_low","ha_close"]) {
-    assert.ok(Number.isFinite(rows[0][key]), key);
-  }
-  assert.equal(rows[0].calculation_version, "jayrogers-pine-v5-cumulative-available-history-single-candle-open-seeded");
+test("Wilder RSI requires 14 price changes before the first HARSI row", () => {
+  assert.equal(calculateHarsi(makeCandles(1)).length, 0);
+  assert.equal(calculateHarsi(makeCandles(14)).length, 0);
+  assert.equal(calculateHarsi(makeCandles(15)).length, 1);
+  const candles = makeCandles(15);
+  const rows = calculateHarsi(candles);
+  assert.equal(rows[0].open_time, candles[14].open_time);
+  assert.equal(rows[0].calculation_version, "jayrogers-harsi-wilder-rsi-14-v1");
 });
 
-test("HARSI begins producing values from the second candle", () => {
-  const rows = calculateHarsi(makeCandles(288));
-  assert.equal(rows.length, 287);
+test("HARSI begins producing values after the 14-change Wilder RSI warm-up", () => {
+  const candles = makeCandles(288);
+  const rows = calculateHarsi(candles);
+  assert.equal(rows.length, 288 - RSI_LENGTH);
+  assert.equal(rows[0].open_time, candles[RSI_LENGTH].open_time);
   assert.equal(rows[0].symbol, "TEST_USDT");
   assert.equal(rows[0].scan_match, null);
-  assert.equal(rows[0].calculation_version, "jayrogers-pine-v5-cumulative-available-history-single-candle-open-seeded");
+  assert.equal(rows[0].calculation_version, "jayrogers-harsi-wilder-rsi-14-v1");
 });
 
-test("RSI open follows the previous close RSI after the two-candle minimum", () => {
+test("RSI open follows the previous close RSI after Wilder warm-up", () => {
   const rows = calculateHarsi(makeCandles(288));
-  assert.equal(rows.length, 287);
+  assert.equal(rows.length, 288 - RSI_LENGTH);
 
   // The first valid RSI bar falls back to its own close RSI via nz(closeRSI[1], closeRSI).
   assert.ok(Math.abs(rows[0].rsi_open - rows[0].rsi_close) < 1e-10);
@@ -117,7 +126,7 @@ test("RSI open follows the previous close RSI after the two-candle minimum", () 
   assert.ok(Math.abs(rows[1].rsi_open - rows[0].rsi_close) < 1e-10);
   assert.ok(Math.abs(rows[2].rsi_open - rows[1].rsi_close) < 1e-10);
 });
-test("HARSI outputs finite RSI and Heikin Ashi values from candle two onward", () => {
+test("HARSI outputs finite RSI and Heikin Ashi values after Wilder warm-up", () => {
   const rows = calculateHarsi(makeCandles(288));
   for (const row of rows) {
     for (const field of [
@@ -144,10 +153,10 @@ test("HARSI sorts candles chronologically before calculating", () => {
   assert.deepEqual(reversed, ordered);
 });
 
-test("HARSI starts RSI at two candles and uses every available candle thereafter", () => {
-  for (const count of [1, 2, 30, 210, 211]) {
+test("HARSI emits one row per candle after the 14-change RSI warm-up", () => {
+  for (const count of [1, 2, 14, 15, 30, 210, 211]) {
     const rows = calculateHarsi(makeCandles(count));
-    assert.equal(rows.length, count === 1 ? 1 : count - 1);
+    assert.equal(rows.length, Math.max(0, count - RSI_LENGTH));
     assert.ok(rows.every((row) => Number.isFinite(row.ha_close)));
   }
 });
@@ -173,7 +182,7 @@ test("HARSI sorts out-of-order input without mutating the caller's array", () =>
 
 
 test("HARSI single-candle calculation exactly matches the full series result when RSI exists", () => {
-  for (const count of [1, 30, 211, 212, 288, 500, 550]) {
+  for (const count of [1, 14, 15, 30, 211, 212, 288, 500, 550]) {
     const candles = makeCandles(count);
     const fullRows = calculateHarsi(candles);
     const targetOpenTime = candles.at(-1).open_time;
@@ -213,7 +222,7 @@ test("HARSI single-candle calculation requires a target open_time", () => {
 });
 
 
-test("scalar HA state exactly preserves the legacy array recurrence, including invalid RSI gaps", () => {
+test("scalar HA state exactly matches an independent Wilder RSI and HA reference, including warm-up gaps", () => {
   const candles = makeCandles(550);
   for (let index = 0; index < 215; index += 1) {
     const flat = 100;
@@ -250,16 +259,16 @@ test("persistable HARSI state: 4800-candle history plus updates exactly matches 
   const fullRows = calculateHarsi(candles);
   const initial = calculateHarsiWithState(candles.slice(0, 4800));
   assert.equal(initial.state.processedCandles, 4800);
-  assert.equal(initial.state.calculationVersion, "jayrogers-pine-v5-cumulative-available-history-single-candle-open-seeded");
+  assert.equal(initial.state.calculationVersion, "jayrogers-harsi-wilder-rsi-14-v1");
   const updated = calculateHarsiWithState(candles.slice(4800), initial.state);
   assert.equal(updated.state.processedCandles, 4877);
   assert.deepEqual([...initial.rows, ...updated.rows], fullRows);
 });
 
-test("30-candle HARSI state produces rows immediately and continues at candle 31", () => {
+test("30-candle HARSI state preserves Wilder warm-up and continues at candle 31", () => {
   const candles = makeCandles(31, "THIRTY_CANDLE_USDT");
   const first = calculateHarsiWithState(candles.slice(0, 30));
-  assert.equal(first.rows.length, 29);
+  assert.equal(first.rows.length, 30 - RSI_LENGTH);
   assert.equal(first.state.processedCandles, 30);
   const next = calculateHarsiWithState(candles.slice(30), first.state);
   assert.equal(next.rows.length, 1);
@@ -271,7 +280,7 @@ test("30-candle HARSI state produces rows immediately and continues at candle 31
 test("persistable HARSI state continues RSI warm-up for a newly listed symbol with short history", () => {
   const candles = makeCandles(260, "NEW_LISTING_USDT");
   const initial = calculateHarsiWithState(candles.slice(0, 120));
-  assert.equal(initial.rows.length, 119);
+  assert.equal(initial.rows.length, 120 - RSI_LENGTH);
   assert.equal(initial.state.processedCandles, 120);
   const next = calculateHarsiWithState(candles.slice(120, 200), initial.state);
   const last = calculateHarsiWithState(candles.slice(200), next.state);
