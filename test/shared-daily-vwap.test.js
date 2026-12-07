@@ -97,6 +97,93 @@ test("a failed shared VWAP request clears its cache entry so a later call can re
   assert.ok(Math.abs(retry.vwap_daily - 18) < 1e-12);
 });
 
+
+test("daily VWAP adds only newly closed 15m candles to the saved cumulative state", async () => {
+  const now = Date.parse("2026-11-26T00:30:00.000Z");
+  const savedState = {
+    symbol: "BTC_USDT",
+    utc_date: "2026-11-26",
+    vwap_daily: 9,
+    price_volume_sum: 90,
+    volume_sum: 10,
+    daily_candle_count: 1,
+    last_closed_candle_open_time: "2026-11-26T00:00:00.000Z"
+  };
+  let calls = 0;
+  const result = await getSharedDailyVwap({
+    mexc: {
+      async getCandles(symbol, timeframe, start, end) {
+        calls += 1;
+        assert.equal(timeframe, "Min15");
+        assert.equal(start, Math.floor(Date.parse("2026-11-26T00:15:00Z") / 1000));
+        assert.equal(end, start);
+        return [candle("2026-11-26T00:15:00Z", 20, 16, 18, 5)];
+      }
+    },
+    symbol: "BTC_USDT",
+    serverNowMs: now,
+    nowSeconds: Math.floor(now / 1000),
+    savedState,
+    cache: new Map()
+  });
+  assert.equal(calls, 1);
+  assert.equal(result.daily_candle_count, 2);
+  assert.equal(result.price_volume_sum, 90 + 18 * 5);
+  assert.equal(result.volume_sum, 15);
+  assert.equal(result.vwap_daily, 12);
+});
+
+test("daily VWAP reuses a current checkpoint without another MEXC request", async () => {
+  const now = Date.parse("2026-11-26T00:30:00.000Z");
+  let calls = 0;
+  const result = await getSharedDailyVwap({
+    mexc: { async getCandles() { calls += 1; return []; } },
+    symbol: "BTC_USDT",
+    serverNowMs: now,
+    nowSeconds: Math.floor(now / 1000),
+    savedState: {
+      symbol: "BTC_USDT", utc_date: "2026-11-26",
+      price_volume_sum: 180, volume_sum: 10, daily_candle_count: 2,
+      last_closed_candle_open_time: "2026-11-26T00:15:00.000Z"
+    },
+    cache: new Map()
+  });
+  assert.equal(calls, 0);
+  assert.equal(result.vwap_daily, 18);
+  assert.equal(result.daily_candle_count, 2);
+});
+
+test("a gap in incremental VWAP candles triggers a full-day rebuild", async () => {
+  const now = Date.parse("2026-11-26T00:30:00.000Z");
+  let calls = 0;
+  const fullDay = [
+    candle("2026-11-26T00:00:00Z", 10, 8, 9, 2),
+    candle("2026-11-26T00:15:00Z", 20, 16, 18, 4)
+  ];
+  const result = await getSharedDailyVwap({
+    mexc: {
+      async getCandles(symbol, timeframe, start, end) {
+        calls += 1;
+        if (calls === 1) return [];
+        assert.equal(start, Math.floor(Date.parse("2026-11-26T00:00:00Z") / 1000));
+        return fullDay;
+      }
+    },
+    symbol: "BTC_USDT",
+    serverNowMs: now,
+    nowSeconds: Math.floor(now / 1000),
+    savedState: {
+      symbol: "BTC_USDT", utc_date: "2026-11-26",
+      price_volume_sum: 90, volume_sum: 10, daily_candle_count: 1,
+      last_closed_candle_open_time: "2026-11-26T00:00:00.000Z"
+    },
+    cache: new Map()
+  });
+  assert.equal(calls, 2);
+  assert.equal(result.daily_candle_count, 2);
+  assert.equal(result.vwap_daily, 15);
+});
+
 test("Cross Up requires previous close at/below VWAP and current close above", () => {
   assert.equal(isCrossUp(99, 101, 100), true);
   assert.equal(isCrossUp(100, 100.01, 100), true);
