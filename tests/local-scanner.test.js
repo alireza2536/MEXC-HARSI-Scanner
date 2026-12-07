@@ -93,7 +93,7 @@ test("15-minute scanner uses only the last fully closed candle for HARSI and res
     async pruneExpiredHarsi() { calls.pruneResults += 1; },
     async getHistoricalCandles() { return history; },
     async persistCurrentBatch(items) { calls.persist.push(...items); },
-    async persistDailyVwapBatch(rows) { calls.persistVwap.push(rows); },
+    async persistDailyVwapStateBatch(rows) { calls.persistVwap.push(rows); },
     async pruneCandleHistory() { calls.pruneHistory += 1; },
     async upsertCandles() { assert.fail("A complete cache must not be backfilled."); }
   };
