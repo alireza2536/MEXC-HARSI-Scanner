@@ -54,8 +54,10 @@ test("schema creates mexc_harsi_ram and removes legacy raw-candle and checkpoint
     assert.doesNotMatch(sql, new RegExp("CREATE TABLE IF NOT EXISTS " + oldTable));
   }
   assert.match(sql, /CREATE TABLE IF NOT EXISTS mexc_daily_vwap/);
+  assert.match(sql, /DROP TABLE IF EXISTS mexc_daily_vwap_state/);
+  assert.doesNotMatch(sql, /CREATE TABLE IF NOT EXISTS mexc_daily_vwap_state/);
   assert.match(sql, /CREATE TABLE IF NOT EXISTS mexc_price_filter_candles/);
-  assert.match(sql, /CREATE TABLE IF NOT EXISTS mexc_price_filter_candles/);
+  assert.match(sql, /timeframe IN \\(\x27Min5\x27,\x27Min15\x27,\x27Min60\x27,\x27Min240\x27\\)/);
 });
 
 test("legacy price-filter table without close_time is recreated once with the current schema", async () => {
@@ -181,16 +183,17 @@ test("price filter stores and reads exactly the latest two raw candles separatel
     low_price: 9 + index, close_price: 11 + index
   }));
   await store.persistPriceFilterCandles([{
-    symbol: "BTC_USDT", timeframe: "Min15", candles
+    symbol: "BTC_USDT", timeframe: "Min5", candles
   }]);
   const ops = db.sets[0].set;
   assert.equal(ops.length, 3);
   assert.match(ops[0].statement, /DELETE FROM mexc_price_filter_candles/);
   assert.ok(ops.slice(1).every((op) => /INSERT INTO mexc_price_filter_candles/.test(op.statement)));
   db.queryRows = [{ symbol: "BTC_USDT", candle_close: 12, previous_candle_close: 11 }];
-  const prices = await store.getPriceFilterResultsBatch(["BTC_USDT"], "Min15");
+  const prices = await store.getPriceFilterResultsBatch(["BTC_USDT"], "Min5");
   assert.deepEqual(prices.BTC_USDT, { candleClose: 12, previousCandleClose: 11 });
   assert.match(db.queries.at(-1).statement, /FROM mexc_price_filter_candles/);
+  await assert.rejects(store.getPriceFilterResultsBatch(["BTC_USDT"], "Min120"), /supported price-filter timeframe/);
   await store.rollbackScanTransaction();
 });
 
