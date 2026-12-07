@@ -83,7 +83,7 @@ function calculateHarsiInternal(candles, targetOpenTime = null, onlyTarget = fal
   // A single available candle still produces a usable HARSI row: use its open
   // as the baseline for close/high/low RSI changes. Multi-candle history keeps
   // the normal previous-close calculation unchanged.
-  const singleCandleBootstrap = ordered.length === 1 && !initialState && indexOffset === 0;
+  const singleCandleBootstrap = ordered.length === 1 && !initialState && indexOffset === 0 && !returnState;
   if (singleCandleBootstrap) {
     const baseline = toFiniteNumber(ordered[0].open_price, "open_price", ordered[0].symbol);
     closeState.previousValue = baseline;
