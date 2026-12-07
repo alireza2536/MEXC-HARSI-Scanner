@@ -59,29 +59,28 @@ test("newly listed symbols use fewer candles than the configured maximum", async
   assert.equal(result.availableCandles.length, 2);
 });
 
-test("one candle cannot produce a HARSI row and is rejected cleanly", async () => {
+test("one available candle is retained for single-candle HARSI calculation", async () => {
   const interval = SECONDS.Min5;
   const currentOpen = 1_800_000_000;
   const latest = makeCandles("ONE_USDT", currentOpen - interval, 1, interval);
-  await assert.rejects(
-    getLocalHistoricalCandles(
-      { async getCandles() { return latest; } },
-      "ONE_USDT", currentOpen, undefined, "Min5", interval
-    ),
-    /At least two consecutive closed candles/
+  const result = await getLocalHistoricalCandles(
+    { async getCandles() { return latest; } },
+    "ONE_USDT", currentOpen, undefined, "Min5", interval
   );
+  assert.equal(result.candles.length, 1);
+  assert.equal(result.candles[0].open_time, latest[0].open_time);
 });
 
 test("history gaps retain only the latest consecutive closed tail", async () => {
   const interval = SECONDS.Min5;
   const currentOpen = 1_800_000_000;
   const start = currentOpen - 6 * interval;
-  const candles = makeCandles("GAP_USDT", start, 5, interval).filter((_, i) => i !== 2);
+  const candles = makeCandles("GAP_USDT", start, 6, interval).filter((_, i) => i !== 3);
   const result = await getLocalHistoricalCandles(
     { async getCandles() { return candles; } },
     "GAP_USDT", currentOpen, undefined, "Min5", interval
   );
-  assert.equal(result.availableCandles.length, 4);
+  assert.equal(result.availableCandles.length, 5);
   assert.equal(result.candles.length, 2);
   assert.equal(result.candles.at(-1).open_time, new Date((currentOpen - interval) * 1000).toISOString());
 });
