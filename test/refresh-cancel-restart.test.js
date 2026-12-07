@@ -148,6 +148,8 @@ test("cancelling one timeframe waits for native stop and permits a stale timefra
     const Date = state.Date;
     // refreshNow now requires a valid exchange-clock anchor before starting.
     const serverNowMs = Date.now();
+    const startupReadiness = { sqlite: "ready", mexcClock: "ready" };
+    const store = {};
     const setTimeout = state.setTimeout;
     const clearTimeout = state.clearTimeout;
     async function runScan(timeframes) {
@@ -254,6 +256,8 @@ test("two completed timeframe refreshes can run consecutively", async () => {
     const Date = state.Date;
     // refreshNow now requires a valid exchange-clock anchor before starting.
     const serverNowMs = Date.now();
+    const startupReadiness = { sqlite: "ready", mexcClock: "ready" };
+    const store = {};
     const runScan = async (timeframes) => {
       await state.runScan(timeframes);
     };
