@@ -20,25 +20,21 @@ function makeCandles(count, symbol = "TEST_USDT") {
   });
 }
 
-function referenceRsiValues(values, length) {
+function referenceRsiValues(values) {
   const result = Array(values.length).fill(null);
   let averageGain = 0;
   let averageLoss = 0;
   let gainTotal = 0;
   let lossTotal = 0;
-  if (values.length > 0) result[0] = 50;
   for (let index = 1; index < values.length; index += 1) {
     const change = values[index] - values[index - 1];
     const gain = Math.max(change, 0);
     const loss = Math.max(-change, 0);
-    if (index <= length) {
+    {
       gainTotal += gain;
       lossTotal += loss;
       averageGain = gainTotal / index;
       averageLoss = lossTotal / index;
-    } else {
-      averageGain = ((averageGain * (length - 1)) + gain) / length;
-      averageLoss = ((averageLoss * (length - 1)) + loss) / length;
     }
     if (averageGain === 0 && averageLoss === 0) result[index] = 50;
     else if (averageLoss === 0) result[index] = 100;
@@ -50,11 +46,11 @@ function referenceRsiValues(values, length) {
 
 // Independent copy of the pre-optimization array-based HA recurrence.
 function legacyArrayHarsi(candles) {
-  const closeRsi = referenceRsiValues(candles.map((c) => c.close_price), 210)
+  const closeRsi = referenceRsiValues(candles.map((c) => c.close_price))
     .map((value) => value === null ? null : value - 50);
-  const highRsi = referenceRsiValues(candles.map((c) => c.high_price), 210)
+  const highRsi = referenceRsiValues(candles.map((c) => c.high_price))
     .map((value) => value === null ? null : value - 50);
-  const lowRsi = referenceRsiValues(candles.map((c) => c.low_price), 210)
+  const lowRsi = referenceRsiValues(candles.map((c) => c.low_price))
     .map((value) => value === null ? null : value - 50);
   const haOpen = Array(candles.length).fill(null);
   const haClose = Array(candles.length).fill(null);
@@ -85,7 +81,7 @@ function legacyArrayHarsi(candles) {
       ha_low: Math.min(lowValueRsi, haOpenValue, haCloseValue),
       ha_close: haCloseValue,
       scan_match: null,
-      calculation_version: "jayrogers-pine-v4-length-210-smoothing-1-partial-output"
+      calculation_version: "jayrogers-pine-v5-cumulative-available-history-min-2-candles"
     });
   }
   return rows;
@@ -137,10 +133,10 @@ test("HARSI sorts candles chronologically before calculating", () => {
   assert.deepEqual(reversed, ordered);
 });
 
-test("HARSI returns a value for every available candle, including one candle", () => {
+test("HARSI starts RSI at two candles and uses every available candle thereafter", () => {
   for (const count of [1, 2, 30, 210, 211]) {
     const rows = calculateHarsi(makeCandles(count));
-    assert.equal(rows.length, count);
+    assert.equal(rows.length, Math.max(0, count - 1));
     assert.ok(rows.every((row) => Number.isFinite(row.ha_close)));
   }
 });
@@ -165,7 +161,7 @@ test("HARSI sorts out-of-order input without mutating the caller's array", () =>
 });
 
 
-test("HARSI single-candle calculation exactly matches the full series result", () => {
+test("HARSI single-candle calculation exactly matches the full series result when RSI exists", () => {
   for (const count of [1, 30, 211, 212, 288, 500, 550]) {
     const candles = makeCandles(count);
     const fullRows = calculateHarsi(candles);
@@ -197,7 +193,7 @@ test("HARSI single-candle calculation matches full result for out-of-order input
 
 test("HARSI single-candle calculation returns null for an unavailable target candle", () => {
   const candles = makeCandles(1);
-  assert.deepEqual(calculateHarsiForCandle(candles, candles.at(-1).open_time), calculateHarsi(candles)[0]);
+  assert.equal(calculateHarsiForCandle(candles, candles.at(-1).open_time), null);
   assert.equal(calculateHarsiForCandle(makeCandles(288), "not-a-candle"), null);
 });
 
@@ -243,7 +239,7 @@ test("persistable HARSI state: 4800-candle history plus updates exactly matches 
   const fullRows = calculateHarsi(candles);
   const initial = calculateHarsiWithState(candles.slice(0, 4800));
   assert.equal(initial.state.processedCandles, 4800);
-  assert.equal(initial.state.calculationVersion, "jayrogers-pine-v4-length-210-smoothing-1-partial-output");
+  assert.equal(initial.state.calculationVersion, "jayrogers-pine-v5-cumulative-available-history-min-2-candles");
   const updated = calculateHarsiWithState(candles.slice(4800), initial.state);
   assert.equal(updated.state.processedCandles, 4877);
   assert.deepEqual([...initial.rows, ...updated.rows], fullRows);
@@ -252,7 +248,7 @@ test("persistable HARSI state: 4800-candle history plus updates exactly matches 
 test("30-candle HARSI state produces rows immediately and continues at candle 31", () => {
   const candles = makeCandles(31, "THIRTY_CANDLE_USDT");
   const first = calculateHarsiWithState(candles.slice(0, 30));
-  assert.equal(first.rows.length, 30);
+  assert.equal(first.rows.length, 29);
   assert.equal(first.state.processedCandles, 30);
   const next = calculateHarsiWithState(candles.slice(30), first.state);
   assert.equal(next.rows.length, 1);
