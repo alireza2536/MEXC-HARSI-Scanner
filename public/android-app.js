@@ -53,6 +53,19 @@ async function startAndroidLocalAppOnce({ onStatus } = {}) {
   let db = null;
   let store = null;
 
+  // Begin the device-network check alongside SQLite startup. Neither startup
+  // task waits for the other; the first MEXC clock request reuses this result.
+  const initialNetworkStatusPromise = Promise.resolve()
+    .then(() => BackgroundScan.getNetworkStatus())
+    .catch((error) => {
+      console.warn("Unable to read Android connectivity during startup.", error);
+      return null;
+    });
+  async function getStartupNetworkStatus() {
+    const initialStatus = await initialNetworkStatusPromise;
+    return initialStatus ?? BackgroundScan.getNetworkStatus();
+  }
+
   async function openStore() {
     await sqlite.checkConnectionsConsistency();
     const connectionStatus = await sqlite.isConnection(DATABASE_NAME, false);
@@ -118,7 +131,7 @@ async function startAndroidLocalAppOnce({ onStatus } = {}) {
   // intentionally starts with an empty result snapshot on every app launch.
   const startupClockClient = new MexcClient({
     requestLimiter: sharedMexcRequestLimiter,
-    getDeviceNetworkStatus: () => BackgroundScan.getNetworkStatus(),
+    getDeviceNetworkStatus: getStartupNetworkStatus,
     // Startup uses the same bounded offline-recovery policy as scan requests.
     networkRecoveryTimeoutMs: 60_000,
     networkProbeIntervalMs: 3_000,
@@ -163,7 +176,7 @@ async function startAndroidLocalAppOnce({ onStatus } = {}) {
       } else {
         let deviceNetworkStatus = null;
         try {
-          deviceNetworkStatus = await BackgroundScan.getNetworkStatus();
+          deviceNetworkStatus = await getStartupNetworkStatus();
         } catch (networkStatusError) {
           console.warn("Unable to read Android connectivity during startup clock retry.", networkStatusError);
         }
