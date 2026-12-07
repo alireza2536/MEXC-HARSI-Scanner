@@ -805,14 +805,15 @@ export function createLocalSqliteStore(sqliteConnection) {
           const candles = item?.candles;
           if (!item || typeof item.symbol !== "string" || !item.symbol.trim()
               || !["Min5", "Min15", "Min60", "Min120", "Min240"].includes(item.timeframe)
-              || !Array.isArray(candles) || candles.length !== 2
+              || !Array.isArray(candles) || candles.length < 1 || candles.length > 2
               || !candles.every((candle) =>
                 candle && typeof candle.open_time === "string"
                 && Number.isFinite(Date.parse(candle.open_time))
                 && Number.isFinite(Number(candle.close_price))
               )
-              || Date.parse(candles[0].open_time) >= Date.parse(candles[1].open_time)) {
-            throw new TypeError("Invalid price-filter candle row: exactly two ordered closed candles are required.");
+              || (candles.length === 2
+                && Date.parse(candles[0].open_time) >= Date.parse(candles[1].open_time))) {
+            throw new TypeError("Invalid price-filter candle row: one or two ordered closed candles are required.");
           }
           operations.push({
             statement: "DELETE FROM mexc_price_filter_candles WHERE symbol = ? AND timeframe = ?",
