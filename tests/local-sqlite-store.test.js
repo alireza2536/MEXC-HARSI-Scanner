@@ -223,7 +223,7 @@ test("final cleanup and refresh metadata commit the scan transaction exactly onc
   const vwapCleanup = db.sets[2].set;
   const refreshSql = db.sets[3].set.map((operation) => operation.statement).join("\n");
   assert.match(candleCleanupSql, /DELETE FROM mexc_futures_ohlcv_15m/);
-  assert.match(vwapCleanup[0].statement, /DELETE FROM mexc_daily_vwap WHERE utc_date < \?/);
+  assert.match(vwapCleanup[0].statement, /DELETE FROM mexc_daily_vwap_state WHERE utc_date < \\??/);
   assert.deepEqual(vwapCleanup[0].values, ["2026-11-17"]);
   assert.match(refreshSql, /mexc_timeframe_refresh_state/);
   assert.deepEqual(result.timeframes, ["Min15"]);
