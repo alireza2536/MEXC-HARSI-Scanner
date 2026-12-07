@@ -82,7 +82,7 @@ test("15m initial backfill covers the current UTC day, not a 4800-candle HARSI w
   assert.equal(requests.length, 1);
   assert.equal(requests[0].timeframe, "Min15");
   assert.equal(requests[0].start, dayStart);
-  assert.equal(requests[0].end, expectedLastOpen);
+  assert.equal(requests[0].end, expectedLastOpen + intervalSeconds - 1);
 });
 
 test("older gaps in cached history do not trigger a 4800-candle network backfill", async () => {
