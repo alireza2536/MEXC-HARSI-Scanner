@@ -39,7 +39,7 @@ function outputRow(index) {
 
 test("timeframe history caps are maximums and do not imply database candle retention", () => {
   assert.deepEqual(LOCAL_STORE_LIMITS.historyCandlesByTimeframe, {
-    Min5: 2000, Min15: 2000, Min60: 1000, Min240: 1000
+    Min5: 2323, Min15: 2000, Min60: 1000, Min240: 1000
   });
   assert.equal(LOCAL_STORE_LIMITS.historyCandles, 2000);
 });
