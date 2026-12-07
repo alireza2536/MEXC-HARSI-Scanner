@@ -471,16 +471,27 @@ export function clearMexcContractDetailsCache() {
 }
 
 export class MexcClient {
-  constructor({ signal, requestLimiter, onNetworkStatus, getDeviceNetworkStatus, networkRecoveryEnabled = true, networkRecoveryTimeoutMs = 30_000, networkProbeIntervalMs = 3_000 } = {}) {
+  constructor({ signal, requestLimiter, onNetworkStatus, onRequestStatus, getDeviceNetworkStatus, networkRecoveryEnabled = true, networkRecoveryTimeoutMs = 30_000, networkProbeIntervalMs = 3_000 } = {}) {
     this.signal = signal;
     this.waitForRequestSlot = requestLimiter || createMexcRequestLimiter();
     this.onNetworkStatus = onNetworkStatus;
+    this.onRequestStatus = typeof onRequestStatus === "function" ? onRequestStatus : null;
     this.getDeviceNetworkStatus = typeof getDeviceNetworkStatus === "function" ? getDeviceNetworkStatus : null;
     this.networkRecoveryEnabled = networkRecoveryEnabled !== false;
     this.networkRecoveryTimeoutMs = Math.max(0, Number(networkRecoveryTimeoutMs ?? 30_000));
     this.networkProbeIntervalMs = Math.max(250, Number(networkProbeIntervalMs ?? 3_000));
     this.networkRecoveryPromise = null;
     this.networkPauseController = new AbortController();
+  }
+
+  #reportRequest(path, state, details = {}) {
+    if (!this.onRequestStatus) return;
+    const labels = {
+      "/api/v1/contract/ping": "دریافت ساعت سرور (Ping)",
+      "/api/v1/contract/detail": "دریافت فهرست قراردادها",
+      "/api/v1/contract/ticker": "دریافت قیمت‌های بازار"
+    };
+    this.onRequestStatus({ path, label: labels[path] || "دریافت اطلاعات کندل‌ها", state, ...details });
   }
 
   async #waitForNetworkRecovery(failedRequestError = null) {
@@ -736,7 +747,9 @@ export class MexcClient {
     for (let attempt = 0; attempt < effectiveMaxAttempts && (!attemptBudget || attemptBudget.remaining > 0); attempt += 1) {
       const attemptTotalStartedAt = Date.now();
       const limiterWaitStartedAt = Date.now();
+      this.#reportRequest(path, "waiting", { attempt: attempt + 1 });
       await this.#waitForRequestSlot(path, routeProbe);
+      this.#reportRequest(path, "requesting", { attempt: attempt + 1 });
       const limiterWaitElapsedMs = Math.max(0, Date.now() - limiterWaitStartedAt);
       const timeoutSignal = AbortSignal.timeout(timeoutMs);
       const requestPauseSignal = this.networkPauseController.signal;
@@ -914,9 +927,11 @@ export class MexcClient {
           this.waitForRequestSlot.setPreferredRoute?.(routeGroup, "direct");
         }
         attemptOutcome = "success";
+        this.#reportRequest(path, "success", { attempt: attempt + 1, durationMs: Date.now() - attemptTotalStartedAt });
         return result;
       } catch (error) {
         attemptError = error?.message || String(error);
+        this.#reportRequest(path, "failed", { attempt: attempt + 1, durationMs: Date.now() - attemptTotalStartedAt, error: attemptError });
         if (requestStage === "fetch" && fetchElapsedMs === 0) {
           fetchElapsedMs = Math.max(0, Date.now() - attemptStartedAt);
         }
