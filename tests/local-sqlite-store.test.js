@@ -990,6 +990,8 @@ test("compact incremental HARSI state stores calculation state and only two filt
     symbol: "BTC_USDT",
     utc_date: "2026-12-05",
     vwap_daily: 102.5,
+    price_volume_sum: 41000,
+    volume_sum: 400,
     daily_candle_count: 40,
     last_closed_candle_open_time: "2026-12-05T09:45:00.000Z"
   }]);
