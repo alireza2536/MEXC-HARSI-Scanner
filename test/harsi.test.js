@@ -22,37 +22,28 @@ function makeCandles(count, symbol = "TEST_USDT") {
 
 function referenceRsiValues(values, length) {
   const result = Array(values.length).fill(null);
-  let averageGain = null;
-  let averageLoss = null;
+  let averageGain = 0;
+  let averageLoss = 0;
+  let gainTotal = 0;
+  let lossTotal = 0;
+  if (values.length > 0) result[0] = 50;
   for (let index = 1; index < values.length; index += 1) {
     const change = values[index] - values[index - 1];
     const gain = Math.max(change, 0);
     const loss = Math.max(-change, 0);
     if (index <= length) {
-      let gainTotal = 0;
-      let lossTotal = 0;
-      for (let offset = index - length + 1; offset <= index; offset += 1) {
-        const delta = values[offset] - values[offset - 1];
-        gainTotal += Math.max(delta, 0);
-        lossTotal += Math.max(-delta, 0);
-      }
+      gainTotal += gain;
+      lossTotal += loss;
       averageGain = gainTotal / index;
       averageLoss = lossTotal / index;
     } else {
       averageGain = ((averageGain * (length - 1)) + gain) / length;
       averageLoss = ((averageLoss * (length - 1)) + loss) / length;
     }
-    if (averageGain === 0 && averageLoss === 0) result[index] = null;
+    if (averageGain === 0 && averageLoss === 0) result[index] = 50;
     else if (averageLoss === 0) result[index] = 100;
     else if (averageGain === 0) result[index] = 0;
     else result[index] = 100 - (100 / (1 + averageGain / averageLoss));
-  }
-  if (values.length > 0) result[0] = 50;
-  for (let index = 1; index < result.length; index += 1) {
-    if (result[index] === null) {
-      // Provisional RSI for a flat sequence is neutral.
-      result[index] = 50;
-    }
   }
   return result;
 }
@@ -105,7 +96,7 @@ test("HARSI produces a provisional value from the first candle", () => {
   assert.equal(rows.length, 288);
   assert.equal(rows[0].symbol, "TEST_USDT");
   assert.equal(rows[0].scan_match, null);
-  assert.equal(rows[0].calculation_version, "jayrogers-pine-v4-length-210-smoothing-1");
+  assert.equal(rows[0].calculation_version, "jayrogers-pine-v4-length-210-smoothing-1-partial-output");
 });
 
 test("RSI open follows the previous close RSI with Pine nz fallback on the first valid bar", () => {
@@ -252,7 +243,7 @@ test("persistable HARSI state: 4800-candle history plus updates exactly matches 
   const fullRows = calculateHarsi(candles);
   const initial = calculateHarsiWithState(candles.slice(0, 4800));
   assert.equal(initial.state.processedCandles, 4800);
-  assert.equal(initial.state.calculationVersion, "jayrogers-pine-v4-length-210-smoothing-1");
+  assert.equal(initial.state.calculationVersion, "jayrogers-pine-v4-length-210-smoothing-1-partial-output");
   const updated = calculateHarsiWithState(candles.slice(4800), initial.state);
   assert.equal(updated.state.processedCandles, 4877);
   assert.deepEqual([...initial.rows, ...updated.rows], fullRows);
