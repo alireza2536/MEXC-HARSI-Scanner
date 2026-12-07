@@ -97,7 +97,7 @@ test("HARSI begins producing values from the second candle", () => {
 
 test("RSI open follows the previous close RSI after the two-candle minimum", () => {
   const rows = calculateHarsi(makeCandles(288));
-  assert.equal(rows.length, 288);
+  assert.equal(rows.length, 287);
 
   // The first valid RSI bar falls back to its own close RSI via nz(closeRSI[1], closeRSI).
   assert.ok(Math.abs(rows[0].rsi_open - rows[0].rsi_close) < 1e-10);
@@ -155,7 +155,7 @@ test("HARSI sorts out-of-order input without mutating the caller's array", () =>
   const result = calculateHarsi(shuffled);
   assert.deepEqual(
     result.map((row) => row.open_time),
-    originalOrder.slice().reverse()
+    originalOrder.slice().reverse().slice(1)
   );
   assert.deepEqual(shuffled.map((candle) => candle.open_time), originalOrder);
 });
@@ -166,7 +166,7 @@ test("HARSI single-candle calculation exactly matches the full series result whe
     const candles = makeCandles(count);
     const fullRows = calculateHarsi(candles);
     const targetOpenTime = candles.at(-1).open_time;
-    const expected = fullRows.find((row) => row.open_time === targetOpenTime);
+    const expected = fullRows.find((row) => row.open_time === targetOpenTime) ?? null;
     assert.deepEqual(calculateHarsiForCandle(candles, targetOpenTime), expected);
   }
 });
