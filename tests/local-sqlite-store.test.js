@@ -124,8 +124,9 @@ test("HARSI RAM result lookup returns only HARSI output and shared daily VWAP", 
     candleOpenTime: "2026-12-01T00:00:00.000Z",
     haClose: 51.2, vwapDaily: 120
   });
-  assert.match(db.queries[0].statement, /FROM mexc_harsi_ram/);
-  assert.match(db.queries[0].statement, /LEFT JOIN mexc_daily_vwap/);
+  const resultQuery = db.queries.find((query) => query.statement.includes("FROM mexc_harsi_ram"));
+  assert.ok(resultQuery);
+  assert.match(resultQuery.statement, /LEFT JOIN mexc_daily_vwap/);
 });
 
 test("price filter stores and reads exactly the latest two raw candles separately", async () => {
