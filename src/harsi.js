@@ -1,6 +1,5 @@
-export const HARSI_LENGTH = 210;
 const OPEN_SMOOTHING = 1;
-export const HARSI_CALCULATION_VERSION = "jayrogers-pine-v5-length-210-available-seed-smoothing-1";
+export const HARSI_CALCULATION_VERSION = "jayrogers-pine-v5-cumulative-available-history-min-2-candles";
 
 function createRsiState() {
   return {
@@ -12,7 +11,7 @@ function createRsiState() {
   };
 }
 
-function updateRsiState(state, value, index, length) {
+function updateRsiState(state, value, index) {
   if (index === 0) {
     state.previousValue = value;
     return null;
@@ -20,34 +19,22 @@ function updateRsiState(state, value, index, length) {
 
   const change = value - state.previousValue;
   state.previousValue = value;
-  const gain = Math.max(change, 0);
-  const loss = Math.max(-change, 0);
+  state.initialGainTotal += Math.max(change, 0);
+  state.initialLossTotal += Math.max(-change, 0);
 
-  if (index <= length) {
-    // Seed from every available change. This emits RSI immediately for short
-    // listings and reaches the standard 210-change seed at index 210.
-    state.initialGainTotal += gain;
-    state.initialLossTotal += loss;
-    state.previousAverageGain = state.initialGainTotal / index;
-    state.previousAverageLoss = state.initialLossTotal / index;
-  } else {
-    state.previousAverageGain = (
-      (state.previousAverageGain * (length - 1)) + gain
-    ) / length;
-    state.previousAverageLoss = (
-      (state.previousAverageLoss * (length - 1)) + loss
-    ) / length;
-  }
+  // No fixed RSI period: use every price change available in the history.
+  const sampleCount = index;
+  state.previousAverageGain = state.initialGainTotal / sampleCount;
+  state.previousAverageLoss = state.initialLossTotal / sampleCount;
 
-  if (state.previousAverageGain === 0 && state.previousAverageLoss === 0) {
-    return null;
-  }
+  if (state.previousAverageGain === 0 && state.previousAverageLoss === 0) return 50;
   if (state.previousAverageLoss === 0) return 100;
   if (state.previousAverageGain === 0) return 0;
 
   const relativeStrength = state.previousAverageGain / state.previousAverageLoss;
   return 100 - (100 / (1 + relativeStrength));
 }
+
 function toFiniteNumber(value, field, symbol) {
   const number = Number(value);
   if (!Number.isFinite(number)) {
@@ -57,9 +44,8 @@ function toFiniteNumber(value, field, symbol) {
 }
 
 /**
- * Reproduces the scanner HARSI recurrence with RSI length 210 and Open
- * Smoothing 1. For fewer than 210 changes, RSI is seeded from all available
- * changes and emitted immediately. Inputs are chronological, closed candles.
+ * Calculates HARSI using all available historical price changes, with a minimum
+ * of two candles for the first RSI value. No fixed RSI period is applied.
  */
 function calculateHarsiInternal(candles, targetOpenTime = null, onlyTarget = false, assumeChronological = false, initialState = null, indexOffset = 0, returnState = false) {
   if (!Array.isArray(candles)) throw new TypeError("Candles must be an array.");
@@ -85,7 +71,7 @@ function calculateHarsiInternal(candles, targetOpenTime = null, onlyTarget = fal
   }
   if (ordered.length === 0) return [];
 
-  // Keep only rolling Wilder RSI state for close/high/low. This removes
+  // Keep compact cumulative RSI state for close/high/low. This removes
   // three 2323-element RSI arrays and lets HARSI consume each bar immediately.
   const cloneRsiState = (state) => state ? { ...state } : createRsiState();
   const closeState = cloneRsiState(initialState?.closeState);
@@ -102,19 +88,19 @@ function calculateHarsiInternal(candles, targetOpenTime = null, onlyTarget = fal
       closeState,
       toFiniteNumber(candle.close_price, "close_price", candle.symbol),
       index + indexOffset,
-      HARSI_LENGTH
+      
     );
     const highRsiRaw = updateRsiState(
       highState,
       toFiniteNumber(candle.high_price, "high_price", candle.symbol),
       index + indexOffset,
-      HARSI_LENGTH
+      
     );
     const lowRsiRaw = updateRsiState(
       lowState,
       toFiniteNumber(candle.low_price, "low_price", candle.symbol),
       index + indexOffset,
-      HARSI_LENGTH
+      
     );
 
     if (closeRsiRaw === null || highRsiRaw === null || lowRsiRaw === null) {
@@ -236,8 +222,8 @@ export function calculateHarsiIncremental(historyCandles, updateCandles) {
  * Calculate a chronological candle batch and return the compact state needed
  * to continue HARSI later without retaining the historical candles.
  *
- * The state includes processedCandles so a short-history RSI seed can continue
- * accumulating changes up to the fixed 210-change seed across update batches.
+ * The state includes processedCandles so short histories can continue their
+ * RSI warm-up correctly across later update batches.
  */
 export function calculateHarsiWithState(candles, previousState = null) {
   if (!Array.isArray(candles)) {
@@ -281,23 +267,11 @@ export function calculateHarsiWithState(candles, previousState = null) {
     processedCandles,
     true
   );
-  const totalProcessedCandles = processedCandles + candles.length;
-  const harsiState = result.state;
-
-  // Once 210 changes have been processed, the initial totals are no longer
-  // needed; until then they let a short listing continue the same seed phase.
-  if (totalProcessedCandles >= HARSI_LENGTH + 1) {
-    for (const key of ["closeState", "highState", "lowState"]) {
-      delete harsiState[key].initialGainTotal;
-      delete harsiState[key].initialLossTotal;
-    }
-  }
-
   return {
     rows: result.rows,
     state: {
-      harsiState,
-      processedCandles: totalProcessedCandles,
+      harsiState: result.state,
+      processedCandles: processedCandles + candles.length,
       calculationVersion: HARSI_CALCULATION_VERSION
     }
   };
