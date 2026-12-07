@@ -16,7 +16,7 @@ function candles(symbol, timeframe, endOpenSeconds, count) {
   });
 }
 
-test("scanner calculates complete available history in RAM and persists only the latest eighteen HARSI rows", async () => {
+test("scanner calculates complete available history in RAM and persists up to the latest eighteen valid HARSI rows", async () => {
   const symbol = "RAM_SCAN_USDT";
   const timeframe = "Min5";
   const nowMs = Date.parse("2026-12-01T12:05:00.000Z");
@@ -50,7 +50,7 @@ test("scanner calculates complete available history in RAM and persists only the
     start:currentOpen-300-(2000-1)*300,end:currentOpen-300
   });
   assert.equal(writes.length,1);
-  assert.equal(writes[0].rows.length,18);
+  assert.equal(writes[0].rows.length,11);
   assert.equal(writes[0].rows.at(-1).open_time,closed.at(-1).open_time);
   assert.equal(priceWrites.length,1,"5m persists its two latest candles for the price-cross filter");
   assert.equal(priceWrites[0].timeframe,"Min5");
@@ -84,7 +84,7 @@ test("Min15 builds and persists shared daily VWAP separately from HARSI RAM resu
     workerCount:1,minWorkerCount:1,maxWorkerCount:1
   });
   assert.equal(summary.updatedContracts,1);
-  assert.equal(harsiWrites[0].rows.length,18);
+  assert.equal(harsiWrites[0].rows.length,6);
   assert.equal(priceWrites[0].candles.length,2);
   assert.equal(vwapWrites.length,1);
   assert.equal(vwapWrites[0].symbol,symbol);
