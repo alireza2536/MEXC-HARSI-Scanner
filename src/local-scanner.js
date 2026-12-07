@@ -501,8 +501,8 @@ export async function getLocalHistoricalCandles(store, mexc, symbol, currentOpen
   // HARSI can start from any available consecutive history length. Its compact
   // RSI/HA state is persisted and the remaining RSI warm-up continues on later scans.
   const consecutiveHistory = getConsecutiveCandleTail(merged, expectedLastOpen, intervalMs);
-  if (consecutiveHistory.length < 1) {
-    throw new Error("At least one closed candle is required to initialize HARSI state.");
+  if (consecutiveHistory.length < 2) {
+    throw new Error("At least two consecutive closed candles are required to initialize HARSI state.");
   }
 
   if (signal?.aborted) throw new DOMException("Scan was stopped.", "AbortError");
@@ -772,42 +772,83 @@ export async function runLocalHarsiScan({ mexc, store, maxPrice, nowMs, eligible
 
         const savedState = incrementalStates[contract.symbol] || null;
         let candlesToProcess = history.candles;
-        let continuationState = savedState?.state || null;
+        let continuationState = null;
         if (savedState) {
           const storedCalculation = savedState.state;
+          const harsiState = storedCalculation?.harsiState;
+          const validRsiState = (state) => Boolean(state
+            && Number.isFinite(state.previousValue)
+            && Number.isFinite(state.previousAverageGain)
+            && Number.isFinite(state.previousAverageLoss)
+            && Number.isFinite(state.initialGainTotal)
+            && Number.isFinite(state.initialLossTotal));
+          let rebuildReason = null;
           if (!storedCalculation
               || storedCalculation.calculationVersion !== HARSI_CALCULATION_VERSION
               || savedState.calculationVersion !== HARSI_CALCULATION_VERSION
               || storedCalculation.calculationVersion !== savedState.calculationVersion) {
-            throw new Error("Stored HARSI calculation version does not match the current or indexed version.");
-          }
-          if (!Number.isSafeInteger(storedCalculation.processedCandles)
-              || storedCalculation.processedCandles < 0
+            rebuildReason = "calculation_version_mismatch";
+          } else if (!Number.isSafeInteger(storedCalculation.processedCandles)
+              || storedCalculation.processedCandles < 2
               || storedCalculation.processedCandles !== savedState.processedCandles) {
-            throw new Error("Stored HARSI processed-candle count does not match its indexed value.");
+            rebuildReason = "processed_candle_count_invalid";
+          } else if (savedState.symbol !== contract.symbol || savedState.timeframe !== timeframe) {
+            rebuildReason = "symbol_or_timeframe_mismatch";
+          } else if (!harsiState
+              || !validRsiState(harsiState.closeState)
+              || !validRsiState(harsiState.highState)
+              || !validRsiState(harsiState.lowState)
+              || !Number.isFinite(harsiState.previousCloseRsi)
+              || !Number.isFinite(harsiState.previousHaOpen)
+              || !Number.isFinite(harsiState.previousHaClose)) {
+            rebuildReason = "calculation_state_missing_or_malformed";
           }
-          if (savedState.symbol !== contract.symbol || savedState.timeframe !== timeframe) {
-            throw new Error("Stored HARSI state belongs to a different symbol or timeframe.");
-          }
+
           const savedOpenMs = Date.parse(savedState.lastCandleOpenTime || "");
-          if (!Number.isFinite(savedOpenMs)) {
-            throw new Error("Stored HARSI checkpoint time is missing or invalid.");
+          const intervalMs = candleSeconds * 1000;
+          const currentOpenMs = Date.parse(current.open_time);
+          if (!rebuildReason && (!Number.isFinite(savedOpenMs)
+              || savedOpenMs % intervalMs !== 0
+              || savedOpenMs > currentOpenMs)) {
+            rebuildReason = "checkpoint_time_invalid";
           }
-          const newerCandles = history.candles.filter(
-            (candle) => Date.parse(candle.open_time) > savedOpenMs
-          );
-          if (newerCandles.length > 0) {
-            const expectedNextOpenMs = savedOpenMs + candleSeconds * 1000;
-            if (Date.parse(newerCandles[0].open_time) !== expectedNextOpenMs) {
-              throw new Error("HARSI continuation has a candle gap after its saved checkpoint.");
+
+          let newerCandles = [];
+          if (!rebuildReason) {
+            newerCandles = history.candles.filter(
+              (candle) => Date.parse(candle.open_time) > savedOpenMs
+            );
+            if (newerCandles.length > 0) {
+              if (Date.parse(newerCandles[0].open_time) !== savedOpenMs + intervalMs) {
+                rebuildReason = "candle_gap_after_checkpoint";
+              }
+            } else if (savedOpenMs !== currentOpenMs) {
+              rebuildReason = "checkpoint_not_at_latest_closed_candle";
             }
-            // The compact state is sufficient even when its checkpoint has
-            // moved outside the rolling OHLCV window; process only newer bars.
-            candlesToProcess = newerCandles;
+          }
+
+          if (rebuildReason) {
+            // Discard only the invalid checkpoint. Recalculate from the
+            // complete consecutive history already loaded for this symbol.
+            // This uses the current cumulative HARSI algorithm and its
+            // two-candle minimum; no legacy fixed-length warm-up is applied.
+            addScanCount(timingMetrics, "harsiCheckpointRebuilds");
+            log("harsi_checkpoint_rebuilt", {
+              symbol: contract.symbol,
+              timeframe,
+              reason: rebuildReason,
+              availableCandles: history.candles.length
+            });
           } else {
-            // No new closed candle: preserve the saved checkpoint unchanged.
-            // Never replay the cached history to rebuild an already-saved state.
-            candlesToProcess = [];
+            continuationState = storedCalculation;
+            if (newerCandles.length > 0) {
+              // The compact state is sufficient even when its checkpoint has
+              // moved outside the rolling OHLCV window; process only newer bars.
+              candlesToProcess = newerCandles;
+            } else {
+              // No new closed candle: preserve the saved checkpoint unchanged.
+              candlesToProcess = [];
+            }
           }
         }
 
