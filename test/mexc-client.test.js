@@ -313,7 +313,7 @@ test("MEXC candle parsing retries null OHLC values instead of converting them to
   }
 });
 
-test("MEXC candle parsing shares a three-attempt budget across direct and proxy fallback", async () => {
+test("MEXC candle parsing shares a four-attempt budget across direct and proxy fallback", async () => {
   const originalFetch = globalThis.fetch;
   let attempts = 0;
   globalThis.fetch = async () => {
@@ -329,7 +329,7 @@ test("MEXC candle parsing shares a three-attempt budget across direct and proxy 
       client.getCandles("TEST_USDT", "Min15", 1_800_000_000, 1_800_000_900),
       /Invalid OHLC/
     );
-    assert.equal(attempts, 3, "direct and proxy fallback share a maximum of three actual HTTP attempts");
+    assert.equal(attempts, 4, "one Direct attempt leaves all three Proxy attempts available");
   } finally {
     globalThis.fetch = originalFetch;
   }
@@ -929,9 +929,9 @@ test("HTTP 200 candle payload validation failures are diagnosed separately from 
       client.getCandles("TEST_USDT", "Min15", 1_800_000_000, 1_800_000_900),
       /Malformed high candle array for TEST_USDT/
     );
-    assert.equal(attempts, 3, "invalid payloads remain bounded to three HTTP attempts");
+    assert.equal(attempts, 4, "invalid payloads remain bounded to one Direct plus three Proxy attempts");
     const metrics = limiter.getMetrics();
-    assert.equal(metrics.failureCategories.response_validation, 3);
+    assert.equal(metrics.failureCategories.response_validation, 4);
     assert.equal(metrics.failureCategories.http_error || 0, 0);
     assert.ok(metrics.failureSamples.every((sample) =>
       sample.stage === "response_validation"
@@ -943,6 +943,59 @@ test("HTTP 200 candle payload validation failures are diagnosed separately from 
   }
 });
 
+
+
+test("Direct candle timeout is configurable and leaves three Proxy attempts available", async () => {
+  const originalFetch = globalThis.fetch;
+  const originalTimeout = AbortSignal.timeout;
+  const originalDirect = config.mexcDirectBaseUrl;
+  const originalProxy = config.mexcProxyBaseUrl;
+  const originalDirectTimeout = config.directCandleTimeoutMs;
+  const timeoutValues = [];
+  let directAttempts = 0;
+  let proxyAttempts = 0;
+  config.mexcDirectBaseUrl = "https://direct-timeout-test.mexc.invalid";
+  config.mexcProxyBaseUrl = "https://proxy-timeout-test.mexc.invalid";
+  config.directCandleTimeoutMs = 14000;
+  AbortSignal.timeout = (ms) => {
+    timeoutValues.push(ms);
+    return originalTimeout.call(AbortSignal, ms);
+  };
+  globalThis.fetch = async (url) => {
+    const parsed = new URL(url);
+    if (parsed.origin === config.mexcDirectBaseUrl) {
+      directAttempts += 1;
+      throw new Error("signal timed out");
+    }
+    proxyAttempts += 1;
+    return new Response(JSON.stringify({ success: true, data: {
+      time: [1_800_000_000], open: [100], high: [101], low: [99],
+      close: [100.5], vol: [10], amount: [1000]
+    }}), { status: 200, headers: { "content-type": "application/json" } });
+  };
+  try {
+    const limiter = createMexcRequestLimiter();
+    limiter.markDirectRouteHealthy("candles");
+    const client = new MexcClient({ requestLimiter: limiter, networkRecoveryEnabled: false });
+    const candles = await client.getCandles("TEST_USDT", "Min240", 1_800_000_000, 1_800_014_400);
+    assert.equal(candles.length, 1);
+    assert.equal(directAttempts, 1);
+    assert.equal(proxyAttempts, 1);
+    assert.equal(timeoutValues[0], 14000);
+    assert.equal(timeoutValues[1], config.requestTimeoutMs);
+    const routes = limiter.getMetrics().routes;
+    assert.equal(routes.direct.attempts, 1);
+    assert.equal(routes.direct.failures, 1);
+    assert.equal(routes.proxy.attempts, 1);
+    assert.equal(routes.proxy.successes, 1);
+  } finally {
+    globalThis.fetch = originalFetch;
+    AbortSignal.timeout = originalTimeout;
+    config.mexcDirectBaseUrl = originalDirect;
+    config.mexcProxyBaseUrl = originalProxy;
+    config.directCandleTimeoutMs = originalDirectTimeout;
+  }
+});
 
 test("MEXC Min240 maps to the official Hour4 interval and uses a four-hour close time", async () => {
   const originalFetch = globalThis.fetch;

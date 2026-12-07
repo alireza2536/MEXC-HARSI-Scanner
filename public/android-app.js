@@ -316,8 +316,8 @@ async function startAndroidLocalAppOnce({ onStatus } = {}) {
     let progressPublishTimer = null;
 
     try {
-      const initialWorkerCount = 8;
-      const minWorkerCount = 4;
+      const initialWorkerCount = 24;
+      const minWorkerCount = 15;
       const maxWorkerCount = 30;
       requestLimiter.resetMetrics?.();
       const dailyVwapCache = new Map();
@@ -485,6 +485,55 @@ async function startAndroidLocalAppOnce({ onStatus } = {}) {
         (a === "Min15" ? 0 : a === "Min5" ? 1 : 2) - (b === "Min15" ? 0 : b === "Min5" ? 1 : 2)
       );
       const outcomes = [];
+      const buildRequestMetricsDelta = (before, after, startedAt) => {
+        if (!before || !after) return null;
+        const cumulativeMetricKeys = [
+          "requestAttempts", "successfulRequests", "failedAttempts", "rateLimitResponses",
+          "responseTimeTotalMs", "limiterWaitTotalMs", "limiterWaitCount",
+          "globalQueueWaitTotalMs", "globalQueueWaitCount",
+          "endpointPacingWaitTotalMs", "endpointPacingWaitCount",
+          "cooldownWaitTotalMs", "cooldownWaitCount",
+          "unattributedWaitTotalMs", "unattributedWaitCount", "cooldownEvents"
+        ];
+        const delta = Object.fromEntries(cumulativeMetricKeys.map((key) => [
+          key, Number(((after[key] || 0) - (before[key] || 0)).toFixed(1))
+        ]));
+        const categoryKeys = new Set([
+          ...Object.keys(before.failureCategories || {}),
+          ...Object.keys(after.failureCategories || {})
+        ]);
+        const failureCategories = Object.fromEntries([...categoryKeys].map((key) => [
+          key, Math.max(0, (after.failureCategories?.[key] || 0) - (before.failureCategories?.[key] || 0))
+        ]).filter(([, count]) => count > 0));
+        const routes = {};
+        for (const route of ["direct", "proxy"]) {
+          const prior = before.routes?.[route] || {};
+          const current = after.routes?.[route] || {};
+          routes[route] = {
+            attempts: Math.max(0, (current.attempts || 0) - (prior.attempts || 0)),
+            successes: Math.max(0, (current.successes || 0) - (prior.successes || 0)),
+            failures: Math.max(0, (current.failures || 0) - (prior.failures || 0)),
+            responseTimeTotalMs: Number(Math.max(0, (current.responseTimeTotalMs || 0) - (prior.responseTimeTotalMs || 0)).toFixed(1)),
+            responseTimeMaxMs: (current.responseTimeMaxMs || 0) > (prior.responseTimeMaxMs || 0)
+              ? current.responseTimeMaxMs : 0
+          };
+          const routeResponses = routes[route].successes + routes[route].failures;
+          routes[route].responseTimeAverageMs = routeResponses > 0
+            ? Number((routes[route].responseTimeTotalMs / routeResponses).toFixed(1)) : 0;
+        }
+        const failureSamples = (after.failureSamples || [])
+          .filter((sample) => Number(sample.timestamp) >= startedAt)
+          .slice(-12);
+        const responseCount = delta.successfulRequests + delta.failedAttempts;
+        return {
+          ...delta, routes, failureCategories, failureSamples,
+          responseTimeAverageMs: responseCount > 0
+            ? Number((delta.responseTimeTotalMs / responseCount).toFixed(1)) : 0,
+          responseTimeMaxMs: after.responseTimeMaxMs,
+          limiterWaitMaxMs: after.limiterWaitMaxMs,
+          currentGlobalSpacingMs: after.currentGlobalSpacingMs
+        };
+      };
       for (const timeframe of scanOrder) {
         activeTimeframe = timeframe;
         currentProgress = {
@@ -573,62 +622,18 @@ async function startAndroidLocalAppOnce({ onStatus } = {}) {
             historyCacheHits: value.historyCacheHits || 0,
             historyBackfills: value.historyBackfills || 0,
             scanTimingMetrics: value.timingMetrics || null,
-            requestMetrics: metricsBeforeTimeframe && metricsAfterTimeframe
-              ? (() => {
-                const cumulativeMetricKeys = [
-                  "requestAttempts",
-                  "successfulRequests",
-                  "failedAttempts",
-                  "rateLimitResponses",
-                  "responseTimeTotalMs",
-                  "limiterWaitTotalMs",
-                  "limiterWaitCount",
-                  "globalQueueWaitTotalMs",
-                  "globalQueueWaitCount",
-                  "endpointPacingWaitTotalMs",
-                  "endpointPacingWaitCount",
-                  "cooldownWaitTotalMs",
-                  "cooldownWaitCount",
-                  "unattributedWaitTotalMs",
-                  "unattributedWaitCount",
-                  "cooldownEvents"
-                ];
-                const delta = Object.fromEntries(cumulativeMetricKeys.map((key) => [
-                  key,
-                  Number(((metricsAfterTimeframe[key] || 0) - (metricsBeforeTimeframe[key] || 0)).toFixed(1))
-                ]));
-                const categoryKeys = new Set([
-                  ...Object.keys(metricsBeforeTimeframe.failureCategories || {}),
-                  ...Object.keys(metricsAfterTimeframe.failureCategories || {})
-                ]);
-                const failureCategories = Object.fromEntries([...categoryKeys].map((key) => [
-                  key,
-                  Math.max(0, (metricsAfterTimeframe.failureCategories?.[key] || 0)
-                    - (metricsBeforeTimeframe.failureCategories?.[key] || 0))
-                ]).filter(([, count]) => count > 0));
-                const failureSamples = (metricsAfterTimeframe.failureSamples || [])
-                  .filter((sample) => Number(sample.timestamp) >= timeframeStartedAt)
-                  .slice(-8);
-                const responseCount = delta.successfulRequests + delta.failedAttempts;
-                return {
-                  ...delta,
-                  failureCategories,
-                  failureSamples,
-                  responseTimeAverageMs: responseCount > 0
-                    ? Number((delta.responseTimeTotalMs / responseCount).toFixed(1))
-                    : 0,
-                  responseTimeMaxMs: metricsAfterTimeframe.responseTimeMaxMs,
-                  limiterWaitMaxMs: metricsAfterTimeframe.limiterWaitMaxMs,
-                  currentGlobalSpacingMs: metricsAfterTimeframe.currentGlobalSpacingMs
-                };
-              })()
-              : null
+            requestMetrics: buildRequestMetricsDelta(metricsBeforeTimeframe, metricsAfterTimeframe, timeframeStartedAt)
           }));
         } catch (reason) {
           outcomes.push({ status: "rejected", reason });
+          const metricsAfterTimeframe = requestLimiter.getMetrics?.() || null;
           console.info("[Harsi performance] timeframe failed", JSON.stringify({
             timeframe,
             durationMs: Date.now() - timeframeStartedAt,
+            workerCount: adaptiveWorkerController.getWorkerCount(),
+            minWorkerCount,
+            maxWorkerCount,
+            requestMetrics: buildRequestMetricsDelta(metricsBeforeTimeframe, metricsAfterTimeframe, timeframeStartedAt),
             error: reason?.message || String(reason)
           }));
         }

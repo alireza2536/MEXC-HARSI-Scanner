@@ -191,6 +191,10 @@ export function createMexcRequestLimiter() {
   const directRouteHealth = new Map();
   const failureCategories = Object.create(null);
   const failureSamples = [];
+  const routeStats = {
+    direct: { attempts: 0, successes: 0, failures: 0, responseTimeTotalMs: 0, responseTimeMaxMs: 0 },
+    proxy: { attempts: 0, successes: 0, failures: 0, responseTimeTotalMs: 0, responseTimeMaxMs: 0 }
+  };
   const routeHealthFor = (group) => {
     if (!directRouteHealth.has(group)) {
       directRouteHealth.set(group, {
@@ -372,9 +376,18 @@ export function createMexcRequestLimiter() {
     nextEndpointRequestAt.clear();
     metrics.cooldownEvents += 1;
   };
-  waitForRequestSlot.recordAttempt = () => { metrics.requestAttempts += 1; };
-  waitForRequestSlot.recordSuccess = (responseTimeMs = null) => {
+  waitForRequestSlot.recordAttempt = (route = null) => {
+    metrics.requestAttempts += 1;
+    if (routeStats[route]) routeStats[route].attempts += 1;
+  };
+  waitForRequestSlot.recordSuccess = (responseTimeMs = null, route = null) => {
     metrics.successfulRequests += 1;
+    if (routeStats[route]) {
+      routeStats[route].successes += 1;
+      const elapsed = Math.max(0, Number(responseTimeMs) || 0);
+      routeStats[route].responseTimeTotalMs += elapsed;
+      routeStats[route].responseTimeMaxMs = Math.max(routeStats[route].responseTimeMaxMs, elapsed);
+    }
     recordWindowResult(false, responseTimeMs);
   };
   waitForRequestSlot.recordDiagnosticFailure = ({ category = "validation_or_other", details = null } = {}) => {
@@ -391,6 +404,12 @@ export function createMexcRequestLimiter() {
     if (details) {
       failureSamples.push({ timestamp: Date.now(), category, ...details });
       if (failureSamples.length > 12) failureSamples.splice(0, failureSamples.length - 12);
+      if (routeStats[details.route]) {
+        routeStats[details.route].failures += 1;
+        const elapsed = Math.max(0, Number(details.durationMs) || 0);
+        routeStats[details.route].responseTimeTotalMs += elapsed;
+        routeStats[details.route].responseTimeMaxMs = Math.max(routeStats[details.route].responseTimeMaxMs, elapsed);
+      }
     }
     if (pressure) {
       metrics.pressureFailures += 1;
@@ -410,6 +429,7 @@ export function createMexcRequestLimiter() {
     ...metrics,
     failureCategories: { ...failureCategories },
     failureSamples: failureSamples.map((sample) => ({ ...sample })),
+    routes: Object.fromEntries(Object.entries(routeStats).map(([route, values]) => [route, { ...values }])),
     currentGlobalSpacingMs,
     responseTimeAverageMs: metrics.successfulRequests + metrics.failedAttempts > 0
       ? Number((metrics.responseTimeTotalMs / (metrics.successfulRequests + metrics.failedAttempts)).toFixed(1))
@@ -419,6 +439,9 @@ export function createMexcRequestLimiter() {
     for (const key of Object.keys(metrics)) metrics[key] = 0;
     for (const key of Object.keys(failureCategories)) delete failureCategories[key];
     failureSamples.length = 0;
+    for (const route of Object.values(routeStats)) {
+      for (const key of Object.keys(route)) route[key] = 0;
+    }
     windowRequests = 0;
     windowFailures = 0;
     windowRateLimits = 0;
@@ -725,16 +748,19 @@ export class MexcClient {
     let effectiveRequestedTimeoutMs = requestedTimeoutMs;
     let effectiveMaxAttempts = maxAttempts;
 
-    // A previously healthy Direct route can fail without warning. Bound each
-    // real Direct request to three seconds and one attempt, except server-time
-    // ping, whose configured two one-second attempts must remain unchanged.
+    // A previously healthy Direct route can fail without warning. Keep one
+    // bounded Direct attempt, but allow candle history more time than lightweight
+    // routes so large 4h responses do not fall back after an overly short timeout.
     if (routeMode === "direct" && !routeProbe && !isServerTimePing) {
       effectiveMaxAttempts = 1;
       const configuredTimeoutMs = Math.max(
         1000,
         Number(requestedTimeoutMs ?? config.requestTimeoutMs) || 25000
       );
-      effectiveRequestedTimeoutMs = Math.min(configuredTimeoutMs, 3000);
+      const directTimeoutCapMs = routeGroup === "candles"
+        ? Math.max(1000, Number(config.directCandleTimeoutMs) || 12000)
+        : 3000;
+      effectiveRequestedTimeoutMs = Math.min(configuredTimeoutMs, directTimeoutCapMs);
     }
 
     const baseUrl = routeMode === "direct" ? config.mexcDirectBaseUrl : config.mexcProxyBaseUrl;
@@ -778,7 +804,7 @@ export class MexcClient {
         attemptBudget.remaining -= 1;
         attemptBudget.used = (Number(attemptBudget.used) || 0) + 1;
       }
-      if (!routeProbe) this.waitForRequestSlot.recordAttempt?.();
+      if (!routeProbe) this.waitForRequestSlot.recordAttempt?.(requestRoute);
       try {
         const response = await fetch(url, {
           headers: { accept: "application/json" },
@@ -921,7 +947,7 @@ export class MexcClient {
         requestStage = "response_validation";
         if (validateData) validateData(data);
         const result = transformData ? transformData(data) : data;
-        if (!routeProbe) this.waitForRequestSlot.recordSuccess?.(fetchElapsedMs);
+        if (!routeProbe) this.waitForRequestSlot.recordSuccess?.(fetchElapsedMs, requestRoute);
         if (routeMode === "direct" && !routeProbe) {
           this.waitForRequestSlot.markDirectRouteHealthy?.(routeGroup);
           this.waitForRequestSlot.setPreferredRoute?.(routeGroup, "direct");
@@ -1241,7 +1267,8 @@ export class MexcClient {
       : interval === "Min15" ? 900
       : interval === "Min60" ? 3600
       : 14400;
-    const attemptBudget = options?.attemptBudget || { remaining: 3, used: 0 };
+    // One Direct attempt plus the full three-attempt Proxy policy.
+    const attemptBudget = options?.attemptBudget || { remaining: 4, used: 0 };
     const data = await this.#get(
       `/api/v1/contract/kline/${encodeURIComponent(symbol)}`,
       { interval: apiInterval, start: startSeconds, end: endSeconds },

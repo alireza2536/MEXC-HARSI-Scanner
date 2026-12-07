@@ -21,5 +21,7 @@ export const config = {
   minRequestSpacingMs: 100,
   maxRequestSpacingMs: 1000,
   requestTimeoutMs: numberFromEnv("MEXC_REQUEST_TIMEOUT_MS", 60000),
+  // Direct candle calls get a longer bounded timeout than lightweight API routes.
+  directCandleTimeoutMs: numberFromEnv("MEXC_DIRECT_CANDLE_TIMEOUT_MS", 12000),
   rateLimitCooldownMs: numberFromEnv("MEXC_RATE_LIMIT_COOLDOWN_MS", 60000)
 };

@@ -276,7 +276,7 @@
     originalConsole[level] = console[level].bind(console);
     console[level] = (...args) => {
       const line = args.map(formatDiagnosticValue).join(" ");
-      const importantPerformance = /\[Harsi performance\] (timeframe completed|timeframe failed|finalization completed)/i.test(line);
+      const importantPerformance = /\[Harsi performance\] (timeframe completed|timeframe failed|finalization completed|scan finished)/i.test(line);
       if (level === "warn" || level === "error" || importantPerformance) {
         diagnosticLogs.push({ at: new Date().toISOString(), level, line });
         if (diagnosticLogs.length > maxDiagnosticLogs) diagnosticLogs.splice(0, diagnosticLogs.length - maxDiagnosticLogs);
@@ -324,8 +324,11 @@
     const finalization = performance.filter(entry =>
       /\[Harsi performance\] finalization completed/i.test(entry.item.line)
     ).at(-1);
+    const scanFinished = performance.filter(entry =>
+      /\[Harsi performance\] scan finished/i.test(entry.item.line)
+    ).at(-1);
     const lines = ["گزارش فنی اسکن"];
-    if (timeframeRuns.length || timeframeFailures.length || finalization) {
+    if (timeframeRuns.length || timeframeFailures.length || finalization || scanFinished) {
       lines.push("", "خلاصه عملکرد:");
       const allRuns = [...timeframeRuns, ...timeframeFailures];
       const totals = allRuns.reduce((sum, entry) => {
@@ -397,6 +400,14 @@
         addTiming("دریافت فهرست ارزها", "mexcContractListMs");
         if (timingParts.length) lines.push("زمان‌بندی داخلی: " + timingParts.join(" | "));
         const requestParts = [];
+        for (const route of ["direct", "proxy"]) {
+          const routeData = requests.routes?.[route];
+          if (routeData && Number(routeData.attempts) > 0) {
+            requestParts.push((route === "direct" ? "Direct" : "Proxy") + " تلاش " + numberOrDash(routeData.attempts) +
+              " | موفق " + numberOrDash(routeData.successes) + " | ناموفق " + numberOrDash(routeData.failures) +
+              " | میانگین " + msValue(routeData.responseTimeAverageMs));
+          }
+        }
         if (requests.requestAttempts != null) {
           requestParts.push("تلاش " + numberOrDash(requests.requestAttempts));
           requestParts.push("موفق " + numberOrDash(requests.successfulRequests));
@@ -472,6 +483,18 @@
         const name = timeframeNames[entry.data.timeframe] || entry.data.timeframe || "نامشخص";
         lines.push(name + ": ناموفق پس از " + seconds(entry.data.durationMs) +
           " | علت: " + String(entry.data.error || "نامشخص").slice(0, 180));
+        const requests = entry.data.requestMetrics || {};
+        const routeParts = ["direct", "proxy"].filter(route => Number(requests.routes?.[route]?.attempts) > 0).map(route => {
+          const value = requests.routes[route];
+          return (route === "direct" ? "Direct" : "Proxy") + " تلاش " + numberOrDash(value.attempts) +
+            " / موفق " + numberOrDash(value.successes) + " / خطا " + numberOrDash(value.failures) +
+            " / میانگین " + msValue(value.responseTimeAverageMs);
+        });
+        if (routeParts.length) lines.push("جزئیات مسیر درخواست: " + routeParts.join(" | "));
+        const failureSamples = Array.isArray(requests.failureSamples) ? requests.failureSamples : [];
+        if (failureSamples.length) lines.push("نمونه تلاش‌های ناموفق: " + failureSamples.slice(-6).map(sample =>
+          [sample.route, sample.symbol, sample.stage, sample.category, sample.durationMs != null ? msValue(sample.durationMs) : ""].filter(Boolean).join("/")
+        ).join(" ; "));
       }
       if (finalization) {
         const metrics = finalization.data.finalizationTimingMetrics || {};
@@ -480,6 +503,15 @@
         lines.push("ذخیره‌سازی نهایی: " + seconds(storageMs) +
           (metrics.scanTransactionOpenMs != null ? " | کل تراکنش: " + seconds(metrics.scanTransactionOpenMs) : ""));
         lines.push("کل عملیات اسکن: " + seconds(finalization.data.scanLifecycleTotalMs));
+      }
+      if (scanFinished) {
+        const data = scanFinished.data;
+        const requests = data.requestMetrics || {};
+        lines.push("پایان اسکن: " + String(data.status || "نامشخص") +
+          " | مدت " + seconds(data.durationMs) +
+          " | تلاش " + numberOrDash(requests.requestAttempts) +
+          " | موفق " + numberOrDash(requests.successfulRequests) +
+          " | ناموفق " + numberOrDash(requests.failedAttempts));
       }
     } else {
       lines.push("", "هنوز اطلاعات عملکرد اسکن ثبت نشده است.");
