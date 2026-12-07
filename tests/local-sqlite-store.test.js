@@ -942,7 +942,7 @@ test("compact incremental HARSI state stores calculation state and only two filt
       previousHaClose: 2
     },
     processedCandles: 4800,
-    calculationVersion: "jayrogers-pine-v4-length-210-smoothing-1"
+    calculationVersion: "jayrogers-pine-v4-length-210-smoothing-1-partial-output"
   };
   const saved = await store.persistIncrementalHarsiStates([{
     symbol: "BTC_USDT",
@@ -1014,7 +1014,7 @@ test("HARSI state and price-filter candles validate independently", async () => 
   const state = {
     harsiState: {},
     processedCandles: 1,
-    calculationVersion: "jayrogers-pine-v4-length-210-smoothing-1"
+    calculationVersion: "jayrogers-pine-v4-length-210-smoothing-1-partial-output"
   };
   await assert.rejects(store.persistIncrementalHarsiStates([{
     symbol: "BTC_USDT", timeframe: "Min30", state,
