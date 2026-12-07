@@ -12,6 +12,9 @@ function createRsiState() {
 }
 
 function updateRsiState(state, value, index) {
+  // HARSI intentionally requires at least 2 candles: with only the first
+  // candle there is no price change, so RSI/HARSI must remain unavailable.
+  // The first valid RSI value is calculated from the change at index 1.
   if (index === 0) {
     state.previousValue = value;
     return null;
