@@ -973,6 +973,11 @@ test("compact incremental HARSI state stores calculation state and only two filt
     candles
   );
 
+  assert.equal(await store.persistPriceFilterCandles([{
+    symbol: "ETH_USDT", timeframe: "Min60", candles: [candles[1]]
+  }]), 1);
+  assert.equal(db.sets.at(-1).set.length, 2, "one available candle is enough to persist the initial filter checkpoint");
+
   await store.persistIncrementalHarsiStates([{
     symbol: "BTC_USDT",
     timeframe: "Min120",
