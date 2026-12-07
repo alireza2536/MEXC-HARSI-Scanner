@@ -1,12 +1,12 @@
 const sleep = (milliseconds) => new Promise((resolve) => setTimeout(resolve, milliseconds));
 
 export function createSharedMexcUpstreamLimiter({
-  spacingMs = 200,
+  spacingMs = 110,
   defaultCooldownMs = 30_000,
   now = Date.now,
   wait = sleep
 } = {}) {
-  const spacing = Math.max(1, Number(spacingMs) || 200);
+  const spacing = Math.max(1, Number(spacingMs) || 110);
   const fallbackCooldown = Math.max(1_000, Number(defaultCooldownMs) || 30_000);
   let nextSlotAt = 0;
   let cooldownUntil = 0;
