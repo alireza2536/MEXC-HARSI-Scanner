@@ -529,7 +529,7 @@ export function createLocalSqliteStore(sqliteConnection) {
       const vwapCutoffDate = new Date(Date.parse(serverNowIso) - RESULT_RETENTION_DAYS * 86400000)
         .toISOString().slice(0, 10);
       dailyVwapCleanupOperations.push({
-        statement: "DELETE FROM mexc_daily_vwap WHERE utc_date < ?",
+        statement: "DELETE FROM mexc_daily_vwap_state WHERE utc_date < ?",
         values: [vwapCutoffDate]
       });
       const totalOperationCount = candleCleanupOperations.length
@@ -584,7 +584,7 @@ export function createLocalSqliteStore(sqliteConnection) {
       }
       const result = await sqliteConnection.query(
         `SELECT vwap_daily, daily_candle_count
-         FROM mexc_daily_vwap
+         FROM mexc_daily_vwap_state
          WHERE symbol = ? AND utc_date = ?
          LIMIT 1`,
         [symbol, utcDate]
