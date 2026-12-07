@@ -1,5 +1,5 @@
 const OPEN_SMOOTHING = 1;
-export const HARSI_CALCULATION_VERSION = "jayrogers-pine-v5-cumulative-available-history-min-2-candles";
+export const HARSI_CALCULATION_VERSION = "jayrogers-pine-v5-cumulative-available-history-single-candle-open-seeded";
 
 function createRsiState() {
   return {
@@ -47,8 +47,8 @@ function toFiniteNumber(value, field, symbol) {
 }
 
 /**
- * Calculates HARSI using all available historical price changes, with a minimum
- * of two candles for the first RSI value. No fixed RSI period is applied.
+ * Calculates HARSI from all available history. With one candle, its open is
+ * the RSI baseline; with multiple candles, normal previous-close changes apply.
  */
 function calculateHarsiInternal(candles, targetOpenTime = null, onlyTarget = false, assumeChronological = false, initialState = null, indexOffset = 0, returnState = false) {
   if (!Array.isArray(candles)) throw new TypeError("Candles must be an array.");
@@ -80,6 +80,16 @@ function calculateHarsiInternal(candles, targetOpenTime = null, onlyTarget = fal
   const closeState = cloneRsiState(initialState?.closeState);
   const highState = cloneRsiState(initialState?.highState);
   const lowState = cloneRsiState(initialState?.lowState);
+  // A single available candle still produces a usable HARSI row: use its open
+  // as the baseline for close/high/low RSI changes. Multi-candle history keeps
+  // the normal previous-close calculation unchanged.
+  const singleCandleBootstrap = ordered.length === 1 && !initialState && indexOffset === 0;
+  if (singleCandleBootstrap) {
+    const baseline = toFiniteNumber(ordered[0].open_price, "open_price", ordered[0].symbol);
+    closeState.previousValue = baseline;
+    highState.previousValue = baseline;
+    lowState.previousValue = baseline;
+  }
   const output = onlyTarget ? null : [];
   let previousCloseRsi = initialState?.previousCloseRsi ?? null;
   let previousHaOpen = initialState?.previousHaOpen ?? null;
@@ -87,23 +97,21 @@ function calculateHarsiInternal(candles, targetOpenTime = null, onlyTarget = fal
 
   for (let index = 0; index < ordered.length; index += 1) {
     const candle = ordered[index];
+    const calculationIndex = singleCandleBootstrap ? 1 : index + indexOffset;
     const closeRsiRaw = updateRsiState(
       closeState,
       toFiniteNumber(candle.close_price, "close_price", candle.symbol),
-      index + indexOffset,
-      
+      calculationIndex
     );
     const highRsiRaw = updateRsiState(
       highState,
       toFiniteNumber(candle.high_price, "high_price", candle.symbol),
-      index + indexOffset,
-      
+      calculationIndex
     );
     const lowRsiRaw = updateRsiState(
       lowState,
       toFiniteNumber(candle.low_price, "low_price", candle.symbol),
-      index + indexOffset,
-      
+      calculationIndex
     );
 
     if (closeRsiRaw === null || highRsiRaw === null || lowRsiRaw === null) {
