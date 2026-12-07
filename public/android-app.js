@@ -727,7 +727,7 @@ async function startAndroidLocalAppOnce({ onStatus } = {}) {
           const symbols = summary.results.map((item) => item.symbol);
           const savedRows = Object.create(null);
           for (let offset = 0; offset < symbols.length; offset += 400) {
-            const batch = await store.getIncrementalHarsiResultsBatch(
+            const batch = await store.getHarsiRamResultsBatch(
               symbols.slice(offset, offset + 400),
               timeframe,
               utcDate
