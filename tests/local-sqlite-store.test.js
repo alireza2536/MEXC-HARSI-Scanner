@@ -44,7 +44,7 @@ test("schema creates mexc_harsi_ram and removes legacy raw-candle and checkpoint
   await store.initialize();
   const sql = db.executed.join("\n");
   assert.match(sql, /CREATE TABLE IF NOT EXISTS mexc_harsi_ram/);
-  assert.match(sql, /timeframe IN \\('Min5','Min15','Min60','Min240'\\)/);
+  assert.match(sql, /timeframe IN \('Min5','Min15','Min60','Min240'\)/);
   for (const oldTable of [
     "mexc_futures_ohlcv_5m", "mexc_futures_ohlcv_15m",
     "mexc_futures_ohlcv_1h", "mexc_futures_ohlcv_4h",
@@ -54,6 +54,7 @@ test("schema creates mexc_harsi_ram and removes legacy raw-candle and checkpoint
     assert.doesNotMatch(sql, new RegExp("CREATE TABLE IF NOT EXISTS " + oldTable));
   }
   assert.match(sql, /CREATE TABLE IF NOT EXISTS mexc_daily_vwap/);
+  assert.match(sql, /CREATE TABLE IF NOT EXISTS mexc_price_filter_candles/);
   assert.match(sql, /CREATE TABLE IF NOT EXISTS mexc_price_filter_candles/);
 });
 
