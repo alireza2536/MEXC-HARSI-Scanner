@@ -1,6 +1,6 @@
 export const HARSI_LENGTH = 210;
 const OPEN_SMOOTHING = 1;
-export const HARSI_CALCULATION_VERSION = "jayrogers-pine-v4-length-210-smoothing-1";
+export const HARSI_CALCULATION_VERSION = "jayrogers-pine-v4-length-210-smoothing-1-partial-output";
 
 function createRsiState() {
   return {
@@ -15,7 +15,9 @@ function createRsiState() {
 function updateRsiState(state, value, index, length) {
   if (index === 0) {
     state.previousValue = value;
-    return null;
+    // No prior price exists yet; use neutral RSI so HARSI is available
+    // from the first stored closed candle rather than waiting for 210 bars.
+    return 50;
   }
 
   const change = value - state.previousValue;
@@ -27,12 +29,13 @@ function updateRsiState(state, value, index, length) {
     state.initialGainTotal += gain;
     state.initialLossTotal += loss;
   }
-  if (index < length) return null;
-
-  if (index === length) {
-    // The first Wilder average uses exactly the initial length changes.
-    state.previousAverageGain = state.initialGainTotal / length;
-    state.previousAverageLoss = state.initialLossTotal / length;
+  if (index <= length) {
+    // Before the full RSI period exists, calculate a provisional RSI from
+    // every price change available so far. At index===length this is the
+    // standard Wilder seed; after that, use Wilder's recursive smoothing.
+    const sampleCount = index;
+    state.previousAverageGain = state.initialGainTotal / sampleCount;
+    state.previousAverageLoss = state.initialLossTotal / sampleCount;
   } else {
     state.previousAverageGain = (
       (state.previousAverageGain * (length - 1)) + gain
@@ -43,7 +46,7 @@ function updateRsiState(state, value, index, length) {
   }
 
   if (state.previousAverageGain === 0 && state.previousAverageLoss === 0) {
-    return null;
+    return 50;
   }
   if (state.previousAverageLoss === 0) return 100;
   if (state.previousAverageGain === 0) return 0;
@@ -60,9 +63,9 @@ function toFiniteNumber(value, field, symbol) {
 }
 
 /**
- * Reproduces JayRogers' Pine v4 f_rsiHeikinAshi() for the fixed scanner
- * settings: HARSI RSI length 210 and Open Smoothing 1.
- * Inputs must be chronological, closed OHLCV candles.
+ * Calculates HARSI with a provisional RSI from the first available candle,
+ * converging to Wilder RSI(210) after 210 price changes. Inputs are chronological,
+ * closed OHLCV candles.
  */
 function calculateHarsiInternal(candles, targetOpenTime = null, onlyTarget = false, assumeChronological = false, initialState = null, indexOffset = 0, returnState = false) {
   if (!Array.isArray(candles)) throw new TypeError("Candles must be an array.");
