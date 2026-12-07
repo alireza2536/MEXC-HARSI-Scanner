@@ -1196,7 +1196,8 @@ export async function runLocalHarsiScan({ mexc, store, maxPrice, nowMs, eligible
     const calculationStartedAt = scanTimer();
     const utcDate = new Date(serverNowMs).toISOString().slice(0, 10);
     const dailyVwapStates = Object.create(null);
-    if (typeof store.getDailyVwapStatesBatch === "function") {
+    const hasBatchedVwapStates = typeof store.getDailyVwapStatesBatch === "function";
+    if (hasBatchedVwapStates) {
       const stateReadStartedAt = scanTimer();
       const symbols = results.map((result) => result.symbol);
       for (let offset = 0; offset < symbols.length; offset += 400) {
@@ -1217,8 +1218,8 @@ export async function runLocalHarsiScan({ mexc, store, maxPrice, nowMs, eligible
         nowSeconds,
         cache: dailyVwapCache,
         cachedCandles: dailyVwapCandlesBySymbol.get(result.symbol) || null,
-        savedState: Object.prototype.hasOwnProperty.call(dailyVwapStates, result.symbol)
-          ? dailyVwapStates[result.symbol] : undefined,
+        savedState: hasBatchedVwapStates
+          ? (dailyVwapStates[result.symbol] || null) : undefined,
         timingMetrics
       });
       return {
