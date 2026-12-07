@@ -439,6 +439,20 @@
             (failure.symbols.size ? " | ارزها: " + [...failure.symbols].join(", ") : "")
           );
           if (groupedLines.length) requestParts.push("نمونه خطا: " + groupedLines.join("; "));
+          const firstHttpError = failureSamples.find(sample =>
+            Number(sample.httpStatus) >= 400 && sample.responseBody
+          );
+          if (firstHttpError) {
+            const query = firstHttpError.queryParams || {};
+            requestParts.push(
+              "بدنه اولین پاسخ HTTP " + firstHttpError.httpStatus + ": " +
+              String(firstHttpError.responseBody).slice(0, 500) +
+              " | مسیر: " + String(firstHttpError.route || "") +
+              " | بازه: " + String(firstHttpError.timeframe || query.interval || "") +
+              " | start: " + String(query.start ?? "—") +
+              " | end: " + String(query.end ?? "—")
+            );
+          }
         }
         if (requests.responseTimeAverageMs != null) requestParts.push("میانگین پاسخ " + msValue(requests.responseTimeAverageMs));
         if (requests.responseTimeMaxMs != null) requestParts.push("بیشترین پاسخ " + msValue(requests.responseTimeMaxMs));
