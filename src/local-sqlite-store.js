@@ -43,7 +43,7 @@ const SCHEMA = [
     ON mexc_harsi_ram(timeframe, symbol, open_time DESC)`,
   `CREATE TABLE IF NOT EXISTS mexc_price_filter_candles (
     symbol TEXT NOT NULL,
-    timeframe TEXT NOT NULL CHECK(timeframe IN ('Min15','Min60','Min240')),
+    timeframe TEXT NOT NULL CHECK(timeframe IN ('Min5','Min15','Min60','Min240')),
     open_time TEXT NOT NULL,
     close_time TEXT NOT NULL,
     open_price REAL NOT NULL,
@@ -55,15 +55,7 @@ const SCHEMA = [
   )`,
   `CREATE INDEX IF NOT EXISTS idx_price_filter_candles_latest
     ON mexc_price_filter_candles(timeframe, symbol, open_time DESC)`,
-  `CREATE TABLE IF NOT EXISTS mexc_daily_vwap_state (
-    symbol TEXT NOT NULL,
-    utc_date TEXT NOT NULL,
-    vwap_daily REAL,
-    daily_candle_count INTEGER NOT NULL DEFAULT 0,
-    last_closed_candle_open_time TEXT,
-    updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
-    PRIMARY KEY (symbol, utc_date)
-  )`,
+  "DROP TABLE IF EXISTS mexc_daily_vwap_state",
   `DROP TABLE IF EXISTS mexc_test_ohlcv_5m`,
   `CREATE TABLE IF NOT EXISTS mexc_schema_migrations (
     migration_id TEXT PRIMARY KEY,
@@ -127,6 +119,34 @@ export function createLocalSqliteStore(sqliteConnection) {
         if (existingPriceFilterColumns.size > 0
             && requiredPriceFilterColumns.some((column) => !existingPriceFilterColumns.has(column))) {
           await sqliteConnection.execute("DROP TABLE IF EXISTS mexc_price_filter_candles");
+        } else if (existingPriceFilterColumns.size > 0) {
+          const tableDefinition = await sqliteConnection.query(
+            "SELECT sql FROM sqlite_master WHERE type='table' AND name='mexc_price_filter_candles'"
+          );
+          const definitionSql = tableDefinition.values?.[0]?.sql || "";
+          if (!/Min5/.test(definitionSql)) {
+            // Rebuild the table while preserving its existing last-two-candle rows.
+            await sqliteConnection.execute(
+              "ALTER TABLE mexc_price_filter_candles RENAME TO mexc_price_filter_candles_legacy"
+            );
+            await sqliteConnection.execute(`CREATE TABLE mexc_price_filter_candles (
+              symbol TEXT NOT NULL,
+              timeframe TEXT NOT NULL CHECK(timeframe IN ('Min5','Min15','Min60','Min240')),
+              open_time TEXT NOT NULL,
+              close_time TEXT NOT NULL,
+              open_price REAL NOT NULL,
+              high_price REAL NOT NULL,
+              low_price REAL NOT NULL,
+              close_price REAL NOT NULL,
+              updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+              PRIMARY KEY (symbol, timeframe, open_time)
+            )`);
+            await sqliteConnection.execute(`INSERT INTO mexc_price_filter_candles
+              (symbol,timeframe,open_time,close_time,open_price,high_price,low_price,close_price,updated_at)
+              SELECT symbol,timeframe,open_time,close_time,open_price,high_price,low_price,close_price,updated_at
+              FROM mexc_price_filter_candles_legacy`);
+            await sqliteConnection.execute("DROP TABLE mexc_price_filter_candles_legacy");
+          }
         }
         for (const statement of SCHEMA) await sqliteConnection.execute(statement);
         initialized = true;
@@ -397,7 +417,7 @@ export function createLocalSqliteStore(sqliteConnection) {
         const operations = [];
         for (const item of items) {
           if (!item || typeof item.symbol !== "string" || !item.symbol.trim()
-              || !["Min15","Min60","Min240"].includes(item.timeframe)
+              || !["Min5","Min15","Min60","Min240"].includes(item.timeframe)
               || !Array.isArray(item.candles) || item.candles.length < 1 || item.candles.length > 2) {
             throw new TypeError("Each price-filter result must contain one or two candles.");
           }
@@ -425,7 +445,7 @@ export function createLocalSqliteStore(sqliteConnection) {
       await initialize();
       const uniqueSymbols=[...new Set((symbols||[]).filter((value)=>typeof value==="string"&&value.trim()))];
       if(!uniqueSymbols.length)return Object.create(null);
-      if(!["Min15","Min60","Min240"].includes(timeframe))throw new TypeError("A price-cross timeframe (15m, 1h or 4h) is required.");
+      if(!["Min5","Min15","Min60","Min240"].includes(timeframe))throw new TypeError("A supported price-filter timeframe (5m, 15m, 1h or 4h) is required.");
       const placeholders=uniqueSymbols.map(()=>"?").join(", ");
       const result=await sqliteConnection.query(
         `SELECT symbols.symbol,
@@ -472,61 +492,6 @@ export function createLocalSqliteStore(sqliteConnection) {
         vwapDaily: row.vwap_daily == null ? null : Number(row.vwap_daily)
       };
       return rows;
-    },
-    async getDailyVwapState(symbol, utcDate) {
-      await initialize();
-      if (typeof symbol !== "string" || !symbol.trim()
-          || typeof utcDate !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(utcDate)) {
-        throw new TypeError("A symbol and UTC date are required to read daily VWAP state.");
-      }
-      const result = await sqliteConnection.query(
-        `SELECT symbol, utc_date, vwap_daily, daily_candle_count,
-                last_closed_candle_open_time, updated_at
-         FROM mexc_daily_vwap_state
-         WHERE symbol = ? AND utc_date = ? LIMIT 1`,
-        [symbol, utcDate]
-      );
-      return result.values?.[0] || null;
-    },
-    async persistDailyVwapStateBatch(rows, signal) {
-      throwIfAborted(signal);
-      if (!Array.isArray(rows)) throw new TypeError("Daily VWAP state rows must be an array.");
-      if (!rows.length) return 0;
-      await initialize();
-      return serializeWrite(async () => {
-        throwIfAborted(signal);
-        if (!scanTransactionActive) throw new Error("Daily VWAP state writes require an active scan transaction.");
-        const statement = `INSERT INTO mexc_daily_vwap_state
-          (symbol, utc_date, vwap_daily, daily_candle_count, last_closed_candle_open_time)
-          VALUES (?, ?, ?, ?, ?)
-          ON CONFLICT(symbol, utc_date) DO UPDATE SET
-            vwap_daily = excluded.vwap_daily,
-            daily_candle_count = excluded.daily_candle_count,
-            last_closed_candle_open_time = excluded.last_closed_candle_open_time,
-            updated_at = CURRENT_TIMESTAMP`;
-        const operations = rows.map((row) => {
-          if (!row || typeof row.symbol !== "string" || !row.symbol.trim()
-              || typeof row.utc_date !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(row.utc_date)
-              || !Number.isInteger(row.daily_candle_count) || row.daily_candle_count < 0
-              || (row.vwap_daily !== null && !Number.isFinite(Number(row.vwap_daily)))
-              || (row.last_closed_candle_open_time !== null
-                && row.last_closed_candle_open_time !== undefined
-                && !Number.isFinite(Date.parse(row.last_closed_candle_open_time)))) {
-            throw new TypeError("Invalid daily VWAP state row.");
-          }
-          return {
-            statement,
-            values: [
-              row.symbol, row.utc_date,
-              row.vwap_daily === null ? null : Number(row.vwap_daily),
-              row.daily_candle_count,
-              row.last_closed_candle_open_time || null
-            ]
-          };
-        });
-        await executeScanOperations(operations, signal);
-        return operations.length;
-      }, signal);
     },
     async close() {
       // Connection lifecycle is owned by the Android bridge, not this store.
