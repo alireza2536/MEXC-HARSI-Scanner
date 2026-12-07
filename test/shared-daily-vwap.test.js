@@ -57,7 +57,10 @@ test("before the first closed 15m candle of a UTC day returns an empty VWAP with
     nowSeconds: Math.floor(now / 1000),
     cache
   });
-  assert.deepEqual(result, { utc_date: "2026-11-26", vwap_daily: null, daily_candle_count: 0 });
+  assert.deepEqual(result, {
+    utc_date: "2026-11-26", vwap_daily: null, daily_candle_count: 0,
+    price_volume_sum: 0, volume_sum: 0, last_closed_candle_open_time: null
+  });
   assert.equal(calls, 0);
 });
 
