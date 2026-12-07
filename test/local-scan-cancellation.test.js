@@ -26,7 +26,7 @@ test("aborting active RAM history requests prevents HARSI writes and further con
   const controller=new AbortController();
   const gates=[];
   let writes=0;
-  const store={async initialize(){},async persistHarsiRamBatch(){writes++;}};
+  const store={async initialize(){},async persistHarsiRamBatch(){writes++;},async persistPriceFilterCandles(){writes++;}};
   const mexc={
     async getServerTimeMs(){return Date.parse("2026-01-01T12:05:00.000Z");},
     async getEligibleUsdtContracts(){throw new Error("supplied contracts should be used");},
@@ -67,7 +67,7 @@ test("SQLite rollback discards HARSI RAM rows from a cancelled scan", async () =
       ha_open:50,ha_high:55,ha_low:45,ha_close:52};
   });
   await store.persistHarsiRamBatch([{
-    symbol:"ROLLBACK_USDT",timeframe:"Min5",rows,candleClose:100,previousCandleClose:99
+    symbol:"ROLLBACK_USDT",timeframe:"Min5",rows
   }]);
   assert.ok(pending.some(op=>op.statement.includes("INSERT INTO mexc_harsi_ram")));
   await store.rollbackScanTransaction();
