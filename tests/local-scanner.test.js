@@ -45,7 +45,7 @@ test("scanner calculates complete available history in RAM and persists only the
   assert.equal(summary.failedContracts,0);
   assert.deepEqual(requestedRange,{
     requestedSymbol:symbol,requestedTimeframe:timeframe,
-    start:Math.floor(Date.parse(closed[0].open_time)/1000),end:currentOpen-300
+    start:currentOpen-300-(2000-1)*300,end:currentOpen-300
   });
   assert.equal(writes.length,1);
   assert.equal(writes[0].rows.length,18);
