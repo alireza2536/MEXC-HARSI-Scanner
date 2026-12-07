@@ -75,8 +75,8 @@ jobs:
           const appVersion = packageJson.version;
           if (!/^\d+\.\d+\.\d+$/.test(appVersion)) throw new Error('Invalid app semantic version: ' + appVersion);
           // Keep versionCode above legacy test builds (4000+) so they can update in place.
-          // The currently installed phone build is 5607; this release must update it in place.
-          const buildNumber = 5608;
+          // The currently installed phone build is 5608; this release must update it in place.
+          const buildNumber = 5609;
           if (!/versionCode\s+\d+/.test(gradle)) throw new Error('Could not locate generated Android versionCode');
           if (!/versionName\s+["'][^"']*["']/.test(gradle)) throw new Error('Could not locate generated Android versionName');
           gradle = gradle.replace(/versionCode\s+\d+/, `versionCode ${buildNumber}`);
