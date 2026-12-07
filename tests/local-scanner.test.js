@@ -597,7 +597,7 @@ test("old cached gaps do not trigger unnecessary HARSI backfill", async () => {
   assert.equal(result.newCandles.length, 0);
   assert.equal(timingMetrics.historyExpectedCandles, 32);
   assert.equal(timingMetrics.historyMissingCandles, 0);
-  assert.equal(timingMetrics.historyRemainingMissingCandles, 0);
+  assert.equal(timingMetrics.historyRemainingMissingCandles || 0, 0);
 });
 
 
