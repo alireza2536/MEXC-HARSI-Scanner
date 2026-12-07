@@ -71,7 +71,7 @@ function calculateHarsiInternal(candles, targetOpenTime = null, onlyTarget = fal
   }
   if (ordered.length === 0) return [];
 
-  // Keep only rolling Wilder RSI state for close/high/low. This removes
+  // Keep compact cumulative RSI state for close/high/low. This removes
   // three 2323-element RSI arrays and lets HARSI consume each bar immediately.
   const cloneRsiState = (state) => state ? { ...state } : createRsiState();
   const closeState = cloneRsiState(initialState?.closeState);
