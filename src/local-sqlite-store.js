@@ -149,45 +149,6 @@ export function createLocalSqliteStore(sqliteConnection) {
     }
   }
 
-  function candleRetentionStatement(table, timeframe) {
-    if (timeframe === "Min5" || timeframe === "Min15" || timeframe === "Min60" || timeframe === "Min240") {
-      // Materialize one retention boundary per symbol. This avoids recalculating
-      // the 2323rd-newest timestamp for every old candle in either scan.
-      return `WITH retention_cutoffs AS MATERIALIZED (
-        SELECT symbols.symbol,
-          (
-            SELECT keep.open_time
-            FROM ${table} AS keep
-            WHERE keep.symbol = symbols.symbol
-            ORDER BY keep.open_time DESC
-            LIMIT 1 OFFSET ${getHistoryCandleLimit(timeframe) - 1}
-          ) AS cutoff
-        FROM (SELECT DISTINCT symbol FROM ${table}) AS symbols
-      )
-      DELETE FROM ${table}
-      WHERE EXISTS (
-        SELECT 1
-        FROM retention_cutoffs AS cutoff
-        WHERE cutoff.symbol = ${table}.symbol
-          AND cutoff.cutoff IS NOT NULL
-          AND ${table}.open_time < cutoff.cutoff
-      )`;
-    }
-
-    return `DELETE FROM ${table}
-      WHERE rowid IN (
-        SELECT old.rowid
-        FROM ${table} AS old
-        WHERE old.open_time < (
-          SELECT keep.open_time
-          FROM ${table} AS keep
-          WHERE keep.symbol = old.symbol
-          ORDER BY keep.open_time DESC
-          LIMIT 1 OFFSET ${getHistoryCandleLimit(timeframe) - 1}
-        )
-      )`;
-  }
-
   return {
     databaseName: DATABASE_NAME,
     databaseVersion: DATABASE_VERSION,
