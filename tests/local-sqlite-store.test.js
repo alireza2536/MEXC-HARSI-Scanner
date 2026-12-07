@@ -57,7 +57,7 @@ test("schema creates mexc_harsi_ram and removes legacy raw-candle and checkpoint
   assert.match(sql, /DROP TABLE IF EXISTS mexc_daily_vwap_state/);
   assert.doesNotMatch(sql, /CREATE TABLE IF NOT EXISTS mexc_daily_vwap_state/);
   assert.match(sql, /CREATE TABLE IF NOT EXISTS mexc_price_filter_candles/);
-  assert.match(sql, /timeframe IN \\(\x27Min5\x27,\x27Min15\x27,\x27Min60\x27,\x27Min240\x27\\)/);
+  assert.match(sql, /timeframe IN \\('Min5','Min15','Min60','Min240'\\)/);
 });
 
 test("legacy price-filter table without close_time is recreated once with the current schema", async () => {
@@ -70,6 +70,9 @@ test("legacy price-filter table without close_time is recreated once with the cu
     this.queries.push({ statement, values });
     if (statement.includes("PRAGMA table_info(mexc_price_filter_candles)")) {
       return { values: legacyColumns.map((name) => ({ name })) };
+    }
+    if (statement.includes("sqlite_master")) {
+      return { values: [{ sql: "CREATE TABLE mexc_price_filter_candles (timeframe TEXT CHECK(timeframe IN ('Min15','Min60','Min240')))" }] };
     }
     return { values: this.queryRows };
   };
@@ -95,11 +98,15 @@ test("compatible price-filter table is preserved on subsequent app initializatio
     if (statement.includes("PRAGMA table_info(mexc_price_filter_candles)")) {
       return { values: currentColumns.map((name) => ({ name })) };
     }
+    if (statement.includes("sqlite_master")) {
+      return { values: [{ sql: "CREATE TABLE mexc_price_filter_candles (timeframe TEXT CHECK(timeframe IN ('Min5','Min15','Min60','Min240')))" }] };
+    }
     return { values: this.queryRows };
   };
   const store = createLocalSqliteStore(db);
   await store.initialize();
   assert.ok(!db.executed.includes("DROP TABLE IF EXISTS mexc_price_filter_candles"));
+  assert.ok(!db.executed.some((statement) => statement.includes("RENAME TO mexc_price_filter_candles_legacy")));
 });
 
 test("HARSI RAM persistence replaces prior values with the latest eighteen calculated outputs", async () => {
