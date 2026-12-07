@@ -11,7 +11,6 @@
     "test": "node --test --test-reporter=spec --test-timeout=30000",
     "android:add": "cap add android",
     "android:sync": "cap sync android",
-    "benchmark:scan": "node scripts/benchmark-scan-concurrency.js"
   },
   "dependencies": {
     "@capacitor-community/sqlite": "^8.1.1",
