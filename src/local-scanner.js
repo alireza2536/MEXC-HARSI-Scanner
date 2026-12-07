@@ -1,4 +1,4 @@
-import { calculateHarsi } from "./harsi.js";
+import { calculateHarsi, HARSI_MIN5_RSI_LENGTH } from "./harsi.js";
 import { getLiveCandleWindow } from "./live-candle-window.js";
 import {
   hasValidCandleOhlc,
@@ -474,7 +474,7 @@ export async function runLocalHarsiScan({ mexc, store, maxPrice, nowMs, eligible
         const harsiStartedAt = scanTimer();
         let harsiRows;
         try {
-          harsiRows = calculateHarsi(history.candles);
+          harsiRows = calculateHarsi(history.candles, timeframe === "Min5" ? HARSI_MIN5_RSI_LENGTH : undefined);
         } finally {
           addScanTiming(timingMetrics, "harsiCalculationMs", scanTimer() - harsiStartedAt);
         }
