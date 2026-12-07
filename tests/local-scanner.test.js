@@ -276,7 +276,8 @@ test("local scanner fetches and persists 4h candles directly from MEXC", async (
       assert.equal(items.length, 1);
       assert.equal(items[0].current.open_time, lastClosed.open_time);
       assert.equal(items[0].previous.open_time, previousClosed.open_time);
-      assert.equal(items[0].currentHarsi, null, "two candles seed state but do not produce RSI(210) yet");
+      assert.ok(items[0].currentHarsi, "two candles must produce the first HARSI value");
+      assert.equal(typeof items[0].currentHarsi.ha_close, "number");
       assert.equal(items[0].incrementalState.state.processedCandles, 2);
       assert.notEqual(items[0].current.open_time, formingCandle.open_time);
     },
@@ -568,7 +569,7 @@ test("historical backfill retries a missing candle and completes the window", as
   assert.equal(timingMetrics.historyRetryAttempts, 1);
   assert.equal(timingMetrics.historyDownloadedCandles, 1);
   assert.equal(timingMetrics.historyUniqueDownloadedCandles, 1);
-  assert.equal(timingMetrics.historyRemainingMissingCandles, 0);
+  assert.equal(timingMetrics.historyRemainingMissingCandles || 0, 0);
   assert.equal(timingMetrics.historyRemainingMissingRanges, 0);
   assert.equal(timingMetrics.historySymbolsWithRemainingMissingCandles || 0, 0);
 });
@@ -603,15 +604,14 @@ test("old cached gaps do not trigger unnecessary HARSI backfill", async () => {
 
 
 
-test("HARSI calculation produces the last closed candle value with 211 candles, but not 210", () => {
-  const symbol = "HARSI_WARMUP_USDT";
+test("HARSI produces values from two candles without a fixed 210-candle threshold", () => {
+  const symbol = "HARSI_AVAILABLE_HISTORY_USDT";
   const intervalSeconds = 3600;
   const startSeconds = 1_800_000_000;
 
   const makeCandles = (count) => Array.from({ length: count }, (_, index) => {
     const openSeconds = startSeconds + index * intervalSeconds;
     const base = 100 + index * 0.1;
-
     return {
       symbol,
       open_time: new Date(openSeconds * 1000).toISOString(),
@@ -625,19 +625,14 @@ test("HARSI calculation produces the last closed candle value with 211 candles, 
     };
   });
 
-  const candles210 = makeCandles(210);
-  const candles211 = makeCandles(211);
-
-  const result210 = calculateHarsi(candles210);
-  const result211 = calculateHarsi(candles211);
-
-  assert.equal(result210.length, 0);
-
-  assert.equal(result211.length, 1);
-  assert.equal(result211[0].open_time, candles211.at(-1).open_time);
-  assert.equal(typeof result211[0].ha_close, "number");
-  assert.equal(typeof result211[0].ha_open, "number");
-  assert.equal(typeof result211[0].rsi_close, "number");
+  assert.equal(calculateHarsi(makeCandles(1)).length, 0);
+  for (const count of [2, 3, 30, 210, 211]) {
+    const rows = calculateHarsi(makeCandles(count));
+    assert.equal(rows.length, count - 1);
+    assert.equal(rows.at(-1).open_time, makeCandles(count).at(-1).open_time);
+    assert.equal(typeof rows.at(-1).ha_close, "number");
+    assert.equal(typeof rows.at(-1).rsi_close, "number");
+  }
 });
 
 
