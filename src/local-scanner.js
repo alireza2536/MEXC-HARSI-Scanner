@@ -291,8 +291,9 @@ export async function getLocalHistoricalCandles(store, mexc, symbol, currentOpen
   let requiredHistoryCandles;
   if (timeframe === "Min15") {
     const utcDayStartMs = Math.floor(expectedLastOpen / 86400000) * 86400000;
-    requiredStartOpen = utcDayStartMs;
-    requiredHistoryCandles = Math.floor((expectedLastOpen - utcDayStartMs) / intervalMs) + 1;
+    const dayCandles = Math.floor((expectedLastOpen - utcDayStartMs) / intervalMs) + 1;
+    requiredHistoryCandles = Math.max(2, dayCandles);
+    requiredStartOpen = expectedLastOpen - (requiredHistoryCandles - 1) * intervalMs;
   } else {
     requiredHistoryCandles = 2;
     requiredStartOpen = expectedLastOpen - (requiredHistoryCandles - 1) * intervalMs;
@@ -549,7 +550,9 @@ export async function runLocalHarsiScan({ mexc, store, maxPrice, nowMs, eligible
   addScanTiming(timingMetrics, "mexcServerTimeMs", scanTimer() - serverTimeStartedAt);
   throwIfAborted();
   throwIfAborted();
-  const liveWindow = getLiveCandleWindow(serverNowMs, timeframe, HISTORY_CANDLES);
+  const liveWindow = getLiveCandleWindow(
+    serverNowMs, timeframe, timeframe === "Min15" ? 96 : 2
+  );
   const { nowSeconds, currentOpen, candleCloseTime } = liveWindow;
   const contractsStartedAt = scanTimer();
   const contracts = Array.isArray(suppliedContracts)
@@ -562,7 +565,6 @@ export async function runLocalHarsiScan({ mexc, store, maxPrice, nowMs, eligible
     timeframe,
     eligibleContracts: contracts.length,
     cachedHistoryLimit: HISTORY_CANDLES,
-    minimumHarsiHistoryCandles: null,
     currentCandleOpen: currentOpen
   });
 
