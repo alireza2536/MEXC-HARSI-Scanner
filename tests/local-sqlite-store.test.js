@@ -58,6 +58,48 @@ test("schema creates mexc_harsi_ram and removes legacy raw-candle and checkpoint
   assert.match(sql, /CREATE TABLE IF NOT EXISTS mexc_price_filter_candles/);
 });
 
+test("legacy price-filter table without close_time is recreated once with the current schema", async () => {
+  const db = fakeConnection();
+  const legacyColumns = [
+    "symbol", "timeframe", "open_time", "open_price",
+    "high_price", "low_price", "close_price", "updated_at"
+  ];
+  db.query = async function(statement, values) {
+    this.queries.push({ statement, values });
+    if (statement.includes("PRAGMA table_info(mexc_price_filter_candles)")) {
+      return { values: legacyColumns.map((name) => ({ name })) };
+    }
+    return { values: this.queryRows };
+  };
+  const store = createLocalSqliteStore(db);
+  await store.initialize();
+  const dropIndex = db.executed.indexOf("DROP TABLE IF EXISTS mexc_price_filter_candles");
+  const createIndex = db.executed.findIndex((statement) =>
+    statement.includes("CREATE TABLE IF NOT EXISTS mexc_price_filter_candles")
+  );
+  assert.ok(dropIndex >= 0, "incompatible legacy table is removed");
+  assert.ok(createIndex > dropIndex, "new table is created after removing the old one");
+  assert.match(db.executed[createIndex], /close_time TEXT NOT NULL/);
+});
+
+test("compatible price-filter table is preserved on subsequent app initialization", async () => {
+  const db = fakeConnection();
+  const currentColumns = [
+    "symbol", "timeframe", "open_time", "close_time", "open_price",
+    "high_price", "low_price", "close_price", "updated_at"
+  ];
+  db.query = async function(statement, values) {
+    this.queries.push({ statement, values });
+    if (statement.includes("PRAGMA table_info(mexc_price_filter_candles)")) {
+      return { values: currentColumns.map((name) => ({ name })) };
+    }
+    return { values: this.queryRows };
+  };
+  const store = createLocalSqliteStore(db);
+  await store.initialize();
+  assert.ok(!db.executed.includes("DROP TABLE IF EXISTS mexc_price_filter_candles"));
+});
+
 test("HARSI RAM persistence replaces prior values with the latest eighteen calculated outputs", async () => {
   const db = fakeConnection();
   const store = createLocalSqliteStore(db);
