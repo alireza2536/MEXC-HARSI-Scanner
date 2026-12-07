@@ -228,23 +228,18 @@ test("offline loss during a multi-contract scan stops workers, rolls back comple
   };
 
   const store = createLocalSqliteStore(sqliteConnection);
-  store.getHistoricalCandlesBatch = async (symbols) => Object.fromEntries(
-    symbols.map((symbol) => [
-      symbol,
-      symbol.startsWith("WARM")
-        ? history.map((row) => ({ ...row, symbol }))
-        : []
-    ])
-  );
   store.persistDailyVwapBatch = async () => 0;
+  store.persistHarsiRamBatch = async (items, signal) => {
+    if (signal?.aborted) throw new DOMException("Scan was stopped.", "AbortError");
+    await sqliteConnection.executeSet(items.map((item) => ({
+      statement: "INSERT INTO mexc_harsi_ram (symbol,timeframe) VALUES (?,?)",
+      values: [item.symbol, item.timeframe]
+    })), false);
+  };
 
-  const warmContracts = Array.from({ length: 50 }, (_, index) => ({
-    symbol: `WARM${String(index).padStart(2, "0")}_USDT`,
-    lastPrice: 1
-  }));
-  const offlineContracts = [...warmContracts, ...Array.from({ length: 4 }, (_, index) => ({
+  const offlineContracts = Array.from({ length: 4 }, (_, index) => ({
     symbol: `OFFLINE${index}_USDT`, lastPrice: 1
-  }))];
+  }));
   const offlineController = new AbortController();
   let offlineCandleRequests = 0;
   let activeOfflineRequests = 0;
@@ -289,10 +284,7 @@ test("offline loss during a multi-contract scan stops workers, rolls back comple
   assert.equal(offlineController.signal.aborted, true, "fatal connectivity loss must abort the shared scan signal");
   assert.equal(offlineCandleRequests, 4, "all four active workers must reach the offline request barrier");
   assert.equal(maxActiveOfflineRequests, 4, "the test must prove four requests were in flight concurrently");
-  assert.ok(
-    pendingWrites.some((operation) => operation.statement.includes("INSERT INTO mexc_futures_ohlcv_15m")),
-    "completed 50-contract batch writes must exist before the offline failure"
-  );
+  assert.equal(pendingWrites.length, 0, "no partial HARSI result may be written before a completed history calculation");
   assert.equal(committedWrites.length, 1, "the pre-existing committed data must remain untouched before rollback");
 
   await store.rollbackScanTransaction();
@@ -342,10 +334,11 @@ test("offline loss during a multi-contract scan stops workers, rolls back comple
 
   assert.equal(transactionOpen, false);
   assert.ok(
-    committedWrites.some((operation) => operation.statement.includes("INSERT INTO mexc_futures_ohlcv_15m")
+    committedWrites.some((operation) => operation.statement.includes("INSERT INTO mexc_harsi_ram")
       && operation.values.includes("RECOVER_USDT")),
-    "the recovered scan must commit its own candle history"
+    "the recovered scan must commit its eighteen calculated HARSI outputs"
   );
+  assert.equal(committedWrites.some((operation) => operation.statement.includes("mexc_futures_ohlcv")), false);
   assert.equal(committedWrites[0].values[0], "KEEP_EXISTING_DATA", "previously committed data must remain preserved");
 });
 
