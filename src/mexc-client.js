@@ -822,7 +822,13 @@ export class MexcClient {
               details: {
                 route: requestRoute, path, symbol: path.includes("/kline/") ? decodeURIComponent(path.split("/").at(-1) || "") : null,
                 timeframe: params.interval || null, attempt: attempt + 1, stage: "http_response",
-                httpStatus: response.status, durationMs: requestElapsedMs
+                httpStatus: response.status, durationMs: requestElapsedMs,
+                responseBody: responseBodySample,
+                queryParams: {
+                  interval: params.interval || null,
+                  start: params.start ?? null,
+                  end: params.end ?? null
+                }
               }
             });
             failureRecorded = true;
