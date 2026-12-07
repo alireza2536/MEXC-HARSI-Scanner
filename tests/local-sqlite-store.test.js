@@ -53,7 +53,7 @@ test("schema creates the three data tables and performs legacy cleanup only once
   assert.match(sql, /CREATE TABLE IF NOT EXISTS mexc_daily_vwap/);
   assert.match(sql, /CREATE TABLE IF NOT EXISTS mexc_price_filter_candles/);
   assert.match(sql, /CREATE TABLE IF NOT EXISTS mexc_timeframe_refresh_state/);
-  assert.match(sql, /timeframe IN \\('Min5','Min15','Min60','Min240'\\)/);
+  assert.match(sql, /timeframe IN \('Min5','Min15','Min60','Min240'\)/);
   assert.ok(db.executed.includes("DROP TABLE IF EXISTS mexc_daily_vwap_state"));
   for (const oldTable of [
     "mexc_harsi_results_15m", "mexc_harsi_results_5m",
