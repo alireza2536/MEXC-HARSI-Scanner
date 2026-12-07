@@ -236,6 +236,7 @@ test("offline loss during a multi-contract scan stops workers, rolls back comple
       values: [item.symbol, item.timeframe]
     })), false);
   };
+  store.persistPriceFilterCandles = async () => 0;
 
   const offlineContracts = Array.from({ length: 4 }, (_, index) => ({
     symbol: `OFFLINE${index}_USDT`, lastPrice: 1
