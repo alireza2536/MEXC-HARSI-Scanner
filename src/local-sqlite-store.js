@@ -36,8 +36,6 @@ const SCHEMA = [
     close_time TEXT NOT NULL,
     rsi_open REAL, rsi_high REAL, rsi_low REAL, rsi_close REAL,
     ha_open REAL, ha_high REAL, ha_low REAL, ha_close REAL,
-    candle_close REAL,
-    previous_candle_close REAL,
     updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
     PRIMARY KEY (symbol, timeframe, open_time)
   )`,
@@ -403,7 +401,7 @@ export function createLocalSqliteStore(sqliteConnection) {
                  ha_open,ha_high,ha_low,ha_close)
                 VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`,
               values: [item.symbol,item.timeframe,row.open_time,row.close_time,row.rsi_open,row.rsi_high,row.rsi_low,row.rsi_close,
-                row.ha_open,row.ha_high,row.ha_low,row.ha_close,item.candleClose ?? null,item.previousCandleClose ?? null]
+                row.ha_open,row.ha_high,row.ha_low,row.ha_close]
             });
           }
         }
@@ -477,7 +475,7 @@ export function createLocalSqliteStore(sqliteConnection) {
           || typeof utcDate !== "string" || !/^\\d{4}-\\d{2}-\\d{2}$/.test(utcDate)) throw new TypeError("A supported timeframe and UTC date are required.");
       const placeholders = uniqueSymbols.map(() => "?").join(", ");
       const result = await sqliteConnection.query(
-        `SELECT h.symbol,h.open_time AS last_candle_open_time,h.ha_close,h.candle_close,h.previous_candle_close,v.vwap_daily
+        `SELECT h.symbol,h.open_time AS last_candle_open_time,h.ha_close,v.vwap_daily
          FROM mexc_harsi_ram h
          LEFT JOIN mexc_daily_vwap v ON v.symbol=h.symbol AND v.utc_date=?
          WHERE h.timeframe=? AND h.symbol IN (${placeholders})
