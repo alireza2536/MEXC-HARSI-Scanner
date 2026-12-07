@@ -99,7 +99,7 @@ test("HARSI produces a provisional value from the first candle", () => {
   assert.equal(rows[0].calculation_version, "jayrogers-pine-v4-length-210-smoothing-1-partial-output");
 });
 
-test("RSI open follows the previous close RSI with Pine nz fallback on the first valid bar", () => {
+test("RSI open follows the previous close RSI from the first candle", () => {
   const rows = calculateHarsi(makeCandles(288));
   assert.equal(rows.length, 288);
 
@@ -110,7 +110,7 @@ test("RSI open follows the previous close RSI with Pine nz fallback on the first
   assert.ok(Math.abs(rows[1].rsi_open - rows[0].rsi_close) < 1e-10);
   assert.ok(Math.abs(rows[2].rsi_open - rows[1].rsi_close) < 1e-10);
 });
-test("HARSI outputs finite RSI and Heikin Ashi values after warm-up", () => {
+test("HARSI outputs finite RSI and Heikin Ashi values for every candle", () => {
   const rows = calculateHarsi(makeCandles(288));
   for (const row of rows) {
     for (const field of [
@@ -176,7 +176,7 @@ test("HARSI single-candle calculation exactly matches the full series result", (
 });
 
 test("scanner chronological fast path exactly matches the defensive single-candle calculation", () => {
-  for (const count of [211, 212, 288, 500, 550]) {
+  for (const count of [1, 30, 211, 212, 288, 500, 550]) {
     const candles = makeCandles(count);
     const targetOpenTime = candles.at(-1).open_time;
     assert.deepEqual(
@@ -247,6 +247,18 @@ test("persistable HARSI state: 4800-candle history plus updates exactly matches 
   const updated = calculateHarsiWithState(candles.slice(4800), initial.state);
   assert.equal(updated.state.processedCandles, 4877);
   assert.deepEqual([...initial.rows, ...updated.rows], fullRows);
+});
+
+test("30-candle HARSI state produces rows immediately and continues at candle 31", () => {
+  const candles = makeCandles(31, "THIRTY_CANDLE_USDT");
+  const first = calculateHarsiWithState(candles.slice(0, 30));
+  assert.equal(first.rows.length, 30);
+  assert.equal(first.state.processedCandles, 30);
+  const next = calculateHarsiWithState(candles.slice(30), first.state);
+  assert.equal(next.rows.length, 1);
+  assert.equal(next.rows[0].open_time, candles[30].open_time);
+  assert.equal(next.state.processedCandles, 31);
+  assert.deepEqual([...first.rows, ...next.rows], calculateHarsi(candles));
 });
 
 test("persistable HARSI state continues RSI warm-up for a newly listed symbol with short history", () => {
