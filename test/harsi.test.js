@@ -211,9 +211,9 @@ test("HARSI single-candle calculation matches full result for out-of-order input
   assert.deepEqual(reversed.map((candle) => candle.open_time), candles.slice().reverse().map((candle) => candle.open_time));
 });
 
-test("HARSI single-candle calculation returns its row and null for an unavailable target", () => {
+test("HARSI single-candle calculation returns null before Wilder warm-up and for an unavailable target", () => {
   const candles = makeCandles(1);
-  assert.ok(calculateHarsiForCandle(candles, candles.at(-1).open_time));
+  assert.equal(calculateHarsiForCandle(candles, candles.at(-1).open_time), null);
   assert.equal(calculateHarsiForCandle(makeCandles(288), "not-a-candle"), null);
 });
 
