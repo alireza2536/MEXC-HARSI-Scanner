@@ -908,7 +908,7 @@ export function createLocalSqliteStore(sqliteConnection) {
     async getDailyVwapStatesBatch(symbols, utcDate) {
       await initialize();
       if (!Array.isArray(symbols)
-          || typeof utcDate !== "string" || !/^\\d{4}-\\d{2}-\\d{2}$/.test(utcDate)) {
+          || typeof utcDate !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(utcDate)) {
         throw new TypeError("A symbol list and UTC date are required to read daily VWAP states.");
       }
       const uniqueSymbols = [...new Set(symbols.filter((symbol) =>
