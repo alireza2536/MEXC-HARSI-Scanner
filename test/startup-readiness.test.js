@@ -12,9 +12,10 @@ test("startup retries MEXC server time after 3 seconds when Android internet is 
     androidApp,
     /deviceNetworkStatus\?\.connected === true && deviceNetworkStatus\?\.validated === true/
   );
+  assert.match(androidApp, /const startupClockRetryDelayMs = 3_000/);
   assert.match(
     androidApp,
-    /startupClockRetryTimer = setTimeout\(\(\) => \{\s*startupClockRetryTimer = null;\s*void syncStartupClock\(\);\s*\},\s*3_000\)/
+    /startupClockRetryTimer = setTimeout\(\(\) => \{\s*startupClockRetryTimer = null;\s*void syncStartupClock\(\);\s*\},\s*startupClockRetryDelayMs\)/
   );
 });
 
