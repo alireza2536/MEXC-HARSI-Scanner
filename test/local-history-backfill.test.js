@@ -56,6 +56,23 @@ test("initial HARSI history fetch uses only the latest two candles on non-15m ti
   }
 });
 
+test("one available closed candle is accepted as an initial HARSI seed", async () => {
+  const symbol = "ONE_CANDLE_USDT";
+  const intervalSeconds = 300;
+  const currentOpen = 1_800_000_000;
+  const latest = makeCandles(symbol, currentOpen - intervalSeconds, 1, intervalSeconds)[0];
+
+  const result = await getLocalHistoricalCandles(
+    createStore([]),
+    { async getCandles() { return [latest]; } },
+    symbol, currentOpen, undefined, "Min5", intervalSeconds
+  );
+
+  assert.equal(result.candles.length, 1);
+  assert.equal(result.candles[0].open_time, latest.open_time);
+  assert.equal(result.newCandles.length, 1);
+});
+
 test("15m initial backfill covers the current UTC day, not a 4800-candle HARSI warm-up", async () => {
   const symbol = "MIN15_INITIAL_USDT";
   const intervalSeconds = 900;
