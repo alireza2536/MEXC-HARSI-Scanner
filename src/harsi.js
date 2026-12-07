@@ -1,6 +1,5 @@
-export const HARSI_LENGTH = 210;
 const OPEN_SMOOTHING = 1;
-export const HARSI_CALCULATION_VERSION = "jayrogers-pine-v4-length-210-smoothing-1-partial-output";
+export const HARSI_CALCULATION_VERSION = "jayrogers-pine-v5-cumulative-available-history-min-2-candles";
 
 function createRsiState() {
   return {
@@ -12,48 +11,30 @@ function createRsiState() {
   };
 }
 
-function updateRsiState(state, value, index, length) {
+function updateRsiState(state, value, index) {
   if (index === 0) {
     state.previousValue = value;
-    // No prior price exists yet; use neutral RSI so HARSI is available
-    // from the first stored closed candle rather than waiting for 210 bars.
-    return 50;
+    return null;
   }
 
   const change = value - state.previousValue;
   state.previousValue = value;
-  const gain = Math.max(change, 0);
-  const loss = Math.max(-change, 0);
+  state.initialGainTotal += Math.max(change, 0);
+  state.initialLossTotal += Math.max(-change, 0);
 
-  if (index <= length) {
-    state.initialGainTotal += gain;
-    state.initialLossTotal += loss;
-  }
-  if (index <= length) {
-    // Before the full RSI period exists, calculate a provisional RSI from
-    // every price change available so far. At index===length this is the
-    // standard Wilder seed; after that, use Wilder's recursive smoothing.
-    const sampleCount = index;
-    state.previousAverageGain = state.initialGainTotal / sampleCount;
-    state.previousAverageLoss = state.initialLossTotal / sampleCount;
-  } else {
-    state.previousAverageGain = (
-      (state.previousAverageGain * (length - 1)) + gain
-    ) / length;
-    state.previousAverageLoss = (
-      (state.previousAverageLoss * (length - 1)) + loss
-    ) / length;
-  }
+  // No fixed RSI period: use every price change available in the history.
+  const sampleCount = index;
+  state.previousAverageGain = state.initialGainTotal / sampleCount;
+  state.previousAverageLoss = state.initialLossTotal / sampleCount;
 
-  if (state.previousAverageGain === 0 && state.previousAverageLoss === 0) {
-    return 50;
-  }
+  if (state.previousAverageGain === 0 && state.previousAverageLoss === 0) return 50;
   if (state.previousAverageLoss === 0) return 100;
   if (state.previousAverageGain === 0) return 0;
 
   const relativeStrength = state.previousAverageGain / state.previousAverageLoss;
   return 100 - (100 / (1 + relativeStrength));
 }
+
 function toFiniteNumber(value, field, symbol) {
   const number = Number(value);
   if (!Number.isFinite(number)) {
@@ -63,9 +44,8 @@ function toFiniteNumber(value, field, symbol) {
 }
 
 /**
- * Calculates HARSI with a provisional RSI from the first available candle,
- * converging to Wilder RSI(210) after 210 price changes. Inputs are chronological,
- * closed OHLCV candles.
+ * Calculates HARSI using all available historical price changes, with a minimum
+ * of two candles for the first RSI value. No fixed RSI period is applied.
  */
 function calculateHarsiInternal(candles, targetOpenTime = null, onlyTarget = false, assumeChronological = false, initialState = null, indexOffset = 0, returnState = false) {
   if (!Array.isArray(candles)) throw new TypeError("Candles must be an array.");
@@ -108,19 +88,19 @@ function calculateHarsiInternal(candles, targetOpenTime = null, onlyTarget = fal
       closeState,
       toFiniteNumber(candle.close_price, "close_price", candle.symbol),
       index + indexOffset,
-      HARSI_LENGTH
+      
     );
     const highRsiRaw = updateRsiState(
       highState,
       toFiniteNumber(candle.high_price, "high_price", candle.symbol),
       index + indexOffset,
-      HARSI_LENGTH
+      
     );
     const lowRsiRaw = updateRsiState(
       lowState,
       toFiniteNumber(candle.low_price, "low_price", candle.symbol),
       index + indexOffset,
-      HARSI_LENGTH
+      
     );
 
     if (closeRsiRaw === null || highRsiRaw === null || lowRsiRaw === null) {
