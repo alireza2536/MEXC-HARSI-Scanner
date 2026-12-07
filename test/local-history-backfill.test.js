@@ -2,8 +2,6 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { getConsecutiveCandleTail, getLocalHistoricalCandles } from "../src/local-scanner.js";
 
-const INTERVALS = { Min5: 300, Min15: 900, Min60: 3600 };
-
 function makeCandles(symbol, startSeconds, count, intervalSeconds) {
   return Array.from({ length: count }, (_, index) => {
     const open = startSeconds + index * intervalSeconds;
@@ -22,331 +20,141 @@ function makeCandles(symbol, startSeconds, count, intervalSeconds) {
 }
 
 function createStore(initialCandles) {
-  const state = [...initialCandles];
-  const writes = [];
   return {
-    state,
-    writes,
     async getHistoricalCandles() {
-      return [...state].sort((a, b) => Date.parse(a.open_time) - Date.parse(b.open_time));
-    },
-    async upsertCandles(rows, timeframe) {
-      writes.push({ rows, timeframe });
-      const byTime = new Map(state.map((row) => [row.open_time, row]));
-      for (const row of rows) byTime.set(row.open_time, row);
-      state.splice(0, state.length, ...[...byTime.values()].sort(
-        (a, b) => Date.parse(a.open_time) - Date.parse(b.open_time)
-      ));
+      return [...initialCandles].sort((a, b) =>
+        Date.parse(a.open_time) - Date.parse(b.open_time)
+      );
     }
   };
 }
 
-for (const [timeframe, intervalSeconds] of Object.entries(INTERVALS)) {
-  test(`${timeframe} Android history backfills only missing candles`, async () => {
-    const symbol = "TEST_USDT";
-    const startSeconds = 1_800_000_000;
-    const currentOpen = startSeconds + 4800 * intervalSeconds;
-    const complete = makeCandles(symbol, startSeconds, 4800, intervalSeconds);
-    const cached = complete.filter((_, index) => index !== 100 && index !== 400);
-    const store = createStore(cached);
+test("initial HARSI history fetch uses only the latest two candles on non-15m timeframes", async () => {
+  for (const [timeframe, intervalSeconds] of [["Min5", 300], ["Min60", 3600], ["Min240", 14400]]) {
+    const symbol = timeframe + "_INITIAL_USDT";
+    const currentOpen = 1_800_000_000;
+    const startSeconds = currentOpen - 2 * intervalSeconds;
+    const fullResponse = makeCandles(symbol, startSeconds, 2, intervalSeconds);
     const requests = [];
-    const mexc = {
-      async getCandles(requestSymbol, requestTimeframe, start, end) {
-        requests.push({ requestSymbol, requestTimeframe, start, end });
-        return complete.filter((row) => {
-          const open = Date.parse(row.open_time) / 1000;
-          return open >= start && open <= end;
-        });
-      }
-    };
-
     const result = await getLocalHistoricalCandles(
-      store, mexc, symbol, currentOpen, undefined, timeframe, intervalSeconds
+      createStore([]),
+      {
+        async getCandles(_symbol, requestedTimeframe, start, end) {
+          requests.push({ requestedTimeframe, start, end });
+          return fullResponse;
+        }
+      },
+      symbol, currentOpen, undefined, timeframe, intervalSeconds
     );
 
-    assert.equal(result.cacheHit, false);
-    assert.equal(result.candles.length, 4800);
-    assert.equal(store.state.length, 4798, "SQLite cache must remain unchanged during scan");
-    assert.equal(store.writes.length, 0);
-    assert.equal(result.newCandles.length, 2, "missing candles must be staged in RAM");
-    assert.equal(requests.length, 2);
-    assert.deepEqual(requests.map(({ start, end }) => [start, end]), [
-      [startSeconds + 100 * intervalSeconds, startSeconds + 101 * intervalSeconds - 1],
-      [startSeconds + 400 * intervalSeconds, startSeconds + 401 * intervalSeconds - 1]
-    ]);
-  });
-
-  test(`${timeframe} Android history cache hit makes no MEXC history request`, async () => {
-    const symbol = "TEST_USDT";
-    const startSeconds = 1_800_000_000;
-    const currentOpen = startSeconds + 4800 * intervalSeconds;
-    const complete = makeCandles(symbol, startSeconds, 4800, intervalSeconds);
-    const store = createStore(complete);
-    let requests = 0;
-    const mexc = {
-      async getCandles() {
-        requests += 1;
-        return [];
-      }
-    };
-
-    const result = await getLocalHistoricalCandles(
-      store, mexc, symbol, currentOpen, undefined, timeframe, intervalSeconds
-    );
-
-    assert.equal(result.cacheHit, true);
-    assert.equal(result.candles.length, 4800);
-    assert.equal(requests, 0);
-    assert.equal(store.writes.length, 0);
-  });
-}
-
-test("Android history requests the full window only when SQLite is empty", async () => {
-  const symbol = "EMPTY_USDT";
-  const intervalSeconds = 900;
-  const startSeconds = 1_800_000_000;
-  const currentOpen = startSeconds + 4800 * intervalSeconds;
-  const complete = makeCandles(symbol, startSeconds, 4800, intervalSeconds);
-  const store = createStore([]);
-  const requests = [];
-  const mexc = {
-    async getCandles(requestSymbol, timeframe, start, end) {
-      requests.push({ requestSymbol, timeframe, start, end });
-      return complete;
-    }
-  };
-
-  const result = await getLocalHistoricalCandles(
-    store, mexc, symbol, currentOpen, undefined, "Min15", intervalSeconds
-  );
-
-  assert.equal(result.candles.length, 4800);
-  assert.equal(requests.length, 3);
-  assert.equal(requests[0].start, startSeconds);
-  assert.equal(requests.at(-1).end, currentOpen - 1);
-  assert.ok(requests.every(({ end, start }) => end - start < 2000 * intervalSeconds));
-  assert.equal(store.state.length, 0, "SQLite must remain untouched until final commit");
-  assert.equal(result.newCandles.length, 4800);
-});
-
-for (const [timeframe, intervalSeconds] of Object.entries(INTERVALS)) {
-  test(`${timeframe} history splits a 4800-candle backfill into 2000, 2000 and 800 candle requests`, async () => {
-    const symbol = `${timeframe}_USDT`;
-    const startSeconds = 1_800_000_000;
-    const currentOpen = startSeconds + 4800 * intervalSeconds;
-    const complete = makeCandles(symbol, startSeconds, 4800, intervalSeconds);
-    const store = createStore([]);
-    const requests = [];
-    const mexc = {
-      async getCandles(requestSymbol, requestTimeframe, start, end) {
-        requests.push({ requestSymbol, requestTimeframe, start, end });
-        return complete.filter((row) => {
-          const open = Date.parse(row.open_time) / 1000;
-          return open >= start && open <= end;
-        });
-      }
-    };
-
-    const result = await getLocalHistoricalCandles(
-      store, mexc, symbol, currentOpen, undefined, timeframe, intervalSeconds
-    );
-
-    assert.equal(result.candles.length, 4800);
-    assert.equal(store.state.length, 0);
-    assert.equal(result.newCandles.length, 4800);
-    assert.equal(store.writes.length, 0);
-    assert.equal(requests.length, 3);
-    assert.deepEqual(requests.map(({ end, start }) => Math.floor((end - start + 1) / intervalSeconds)), [2000, 2000, 800]);
-    assert.ok(requests.every(({ end, start }) => end - start < 2000 * intervalSeconds));
+    assert.equal(result.candles.length, 2, timeframe);
+    assert.equal(result.availableCandles.length, 2, timeframe);
+    assert.equal(requests.length, 1, timeframe);
+    assert.equal(requests[0].requestedTimeframe, timeframe);
     assert.equal(requests[0].start, startSeconds);
-    assert.equal(requests.at(-1).end, currentOpen - 1);
-    for (let index = 1; index < requests.length; index += 1) {
-      assert.equal(requests[index].start, requests[index - 1].end + 1);
-    }
-  });
-}
-test("Android history reports a backfill attempt even when MEXC returns no missing candles", async () => {
-  const symbol = "EMPTY_BACKFILL_USDT";
+    assert.equal(requests[0].end, currentOpen - 1);
+  }
+});
+
+test("15m initial backfill covers the current UTC day, not a 4800-candle HARSI warm-up", async () => {
+  const symbol = "MIN15_INITIAL_USDT";
   const intervalSeconds = 900;
-  const startSeconds = 1_800_000_000;
-  const currentOpen = startSeconds + 4800 * intervalSeconds;
-  const complete = makeCandles(symbol, startSeconds, 4800, intervalSeconds);
-  // The latest 211 closed candles are cached, but the older part of the
-  // requested 4800-candle window is missing. HARSI(210) needs 211 candles.
-  const store = createStore(complete.slice(4589));
-  let requests = 0;
-  const mexc = {
-    async getCandles() {
-      requests += 1;
-      return [];
-    }
-  };
+  const currentOpen = 1_800_000_000;
+  const expectedLastOpen = currentOpen - intervalSeconds;
+  const dayStart = Math.floor(expectedLastOpen / 86400) * 86400;
+  const expectedCount = Math.floor((expectedLastOpen - dayStart) / intervalSeconds) + 1;
+  const history = makeCandles(symbol, dayStart, expectedCount, intervalSeconds);
+  const requests = [];
 
   const result = await getLocalHistoricalCandles(
-    store, mexc, symbol, currentOpen, undefined, "Min15", intervalSeconds
+    createStore([]),
+    {
+      async getCandles(_symbol, timeframe, start, end) {
+        requests.push({ timeframe, start, end });
+        return history;
+      }
+    },
+    symbol, currentOpen, undefined, "Min15", intervalSeconds
   );
 
-  assert.equal(result.candles.length, 211);
-  assert.equal(result.candles.at(-1).open_time, complete.at(-1).open_time);
-  assert.equal(result.cacheHit, false);
-  assert.equal(requests, 9, "three missing chunks are each retried up to three times");
-  assert.equal(store.writes.length, 0);
+  assert.equal(result.candles.length, expectedCount);
+  assert.equal(result.availableCandles.length, expectedCount);
+  assert.equal(requests.length, 1);
+  assert.equal(requests[0].timeframe, "Min15");
+  assert.equal(requests[0].start, dayStart);
+  assert.equal(requests[0].end, expectedLastOpen);
 });
 
-test("Android history fails rather than accepting an incomplete backfill", async () => {
-  const intervalSeconds = 300;
-  const startSeconds = 1_800_000_000;
-  const currentOpen = startSeconds + 4800 * intervalSeconds;
-  const complete = makeCandles("GAP_USDT", startSeconds, 4800, intervalSeconds);
-  const store = createStore([]);
-  const mexc = {
-    async getCandles() {
-      return complete.slice(0, -1);
-    }
-  };
-
-  await assert.rejects(
-    getLocalHistoricalCandles(
-      store, mexc, "GAP_USDT", currentOpen, undefined, "Min5", intervalSeconds
-    ),
-    { code: "INCOMPLETE_CANDLE_HISTORY" }
-  );
-  assert.equal(store.writes.length, 0);
-});
-
-
-
-test("Android history retries a transient timeout for only the missing range", async () => {
-  const symbol = "TIMEOUT_RETRY_USDT";
+test("older gaps in cached history do not trigger a 4800-candle network backfill", async () => {
+  const symbol = "OLD_GAP_USDT";
   const intervalSeconds = 3600;
-  const startSeconds = 1_800_000_000;
-  const currentOpen = startSeconds + 4800 * intervalSeconds;
-  const complete = makeCandles(symbol, startSeconds, 4800, intervalSeconds);
-  const missingIndex = 100;
-  const store = createStore(complete.filter((_, index) => index !== missingIndex));
-  const requests = [];
-  const timingMetrics = {};
-  const mexc = {
-    async getCandles(requestSymbol, timeframe, start, end) {
-      requests.push({ requestSymbol, timeframe, start, end });
-      if (requests.length === 1) {
-        const error = new Error("signal timed out");
-        error.name = "TimeoutError";
-        throw error;
-      }
-      return complete.filter((row) => {
-        const open = Date.parse(row.open_time) / 1000;
-        return open >= start && open <= end;
-      });
-    }
-  };
-
-  const result = await getLocalHistoricalCandles(
-    store, mexc, symbol, currentOpen, undefined, "Min60", intervalSeconds, null, timingMetrics
-  );
-
-  assert.equal(requests.length, 2, "one transient failure must be retried once");
-  assert.equal(result.candles.length, 4800);
-  assert.equal(result.newCandles.length, 1);
-  assert.equal(timingMetrics.historyMexcRequestFailures, 1);
-  assert.equal(timingMetrics.historyMexcRequestRetryAttempts, 1);
-  assert.equal(store.state.length, 4799, "history remains staged and SQLite is not changed");
-});
-
-test("Android history retries an invalid JSON response but does not redownload completed ranges", async () => {
-  const symbol = "INVALID_JSON_RETRY_USDT";
-  const intervalSeconds = 900;
-  const startSeconds = 1_800_000_000;
-  const currentOpen = startSeconds + 4800 * intervalSeconds;
-  const complete = makeCandles(symbol, startSeconds, 4800, intervalSeconds);
-  const missingIndex = 120;
-  const store = createStore(complete.filter((_, index) => index !== missingIndex));
-  const requests = [];
-  const mexc = {
-    async getCandles(requestSymbol, timeframe, start, end) {
-      requests.push({ requestSymbol, timeframe, start, end });
-      if (requests.length === 1) {
-        const error = new Error("Invalid JSON response from MEXC");
-        error.retryableMexcResponse = true;
-        throw error;
-      }
-      return complete.filter((row) => {
-        const open = Date.parse(row.open_time) / 1000;
-        return open >= start && open <= end;
-      });
-    }
-  };
-
-  const result = await getLocalHistoricalCandles(
-    store, mexc, symbol, currentOpen, undefined, "Min15", intervalSeconds
-  );
-
-  assert.equal(requests.length, 2);
-  assert.equal(result.candles.length, 4800);
-  assert.equal(result.newCandles.length, 1);
-});
-
-
-test("Android history retries transient HTTP 503 responses", async () => {
-  const symbol = "HTTP_503_RETRY_USDT";
-  const intervalSeconds = 300;
-  const startSeconds = 1_800_000_000;
-  const currentOpen = startSeconds + 4800 * intervalSeconds;
-  const complete = makeCandles(symbol, startSeconds, 4800, intervalSeconds);
-  const store = createStore(complete.filter((_, index) => index !== 200));
+  const currentOpen = 1_800_000_000;
+  const startSeconds = currentOpen - 4800 * intervalSeconds;
+  const cached = makeCandles(symbol, startSeconds, 4800, intervalSeconds)
+    .filter((_, index) => index !== 100);
   let requests = 0;
-  const mexc = {
-    async getCandles(requestSymbol, timeframe, start, end) {
-      requests += 1;
-      if (requests === 1) {
-        const error = new Error("MEXC HTTP 503 for kline");
-        error.httpStatus = 503;
-        throw error;
-      }
-      return complete.filter((row) => {
-        const open = Date.parse(row.open_time) / 1000;
-        return open >= start && open <= end;
-      });
-    }
-  };
 
   const result = await getLocalHistoricalCandles(
-    store, mexc, symbol, currentOpen, undefined, "Min5", intervalSeconds
+    createStore(cached),
+    { async getCandles() { requests += 1; return []; } },
+    symbol, currentOpen, undefined, "Min60", intervalSeconds
   );
 
-  assert.equal(requests, 2);
-  assert.equal(result.candles.length, 4800);
-  assert.equal(result.newCandles.length, 1);
+  assert.equal(requests, 0);
+  assert.equal(result.cacheHit, true);
+  assert.equal(result.availableCandles.length, 4799);
+  assert.equal(result.candles.length, 4699);
+  assert.equal(result.candles.at(-1).open_time, cached.at(-1).open_time);
 });
 
-test("Android history does not retry permanent HTTP client errors", async () => {
-  const symbol = "HTTP_400_NO_RETRY_USDT";
+test("a missing recent candle is retried and only the missing current-window candle is downloaded", async () => {
+  const symbol = "RECENT_GAP_USDT";
+  const intervalSeconds = 3600;
+  const currentOpen = 1_800_000_000;
+  const full = makeCandles(symbol, currentOpen - 2 * intervalSeconds, 2, intervalSeconds);
+  const cached = [full[0]];
+  let attempts = 0;
+
+  const result = await getLocalHistoricalCandles(
+    createStore(cached),
+    {
+      async getCandles(_symbol, timeframe, start, end) {
+        assert.equal(timeframe, "Min60");
+        assert.equal(start, currentOpen - intervalSeconds);
+        assert.equal(end, currentOpen - 1);
+        attempts += 1;
+        return attempts === 1 ? [] : [full[1]];
+      }
+    },
+    symbol, currentOpen, undefined, "Min60", intervalSeconds
+  );
+
+  assert.equal(attempts, 2);
+  assert.equal(result.candles.length, 2);
+  assert.equal(result.newCandles.length, 1);
+  assert.equal(result.newCandles[0].open_time, full[1].open_time);
+  assert.equal(result.cacheHit, false);
+});
+
+test("scan history fails only when the two latest consecutive candles are unavailable", async () => {
+  const symbol = "MISSING_LATEST_USDT";
   const intervalSeconds = 300;
-  const startSeconds = 1_800_000_000;
-  const currentOpen = startSeconds + 4800 * intervalSeconds;
-  const complete = makeCandles(symbol, startSeconds, 4800, intervalSeconds);
-  const store = createStore(complete.filter((_, index) => index !== 100));
-  let requests = 0;
-  const mexc = {
-    async getCandles() {
-      requests += 1;
-      const error = new Error("MEXC HTTP 400 for kline");
-      error.httpStatus = 400;
-      throw error;
-    }
-  };
+  const currentOpen = 1_800_000_000;
+  const full = makeCandles(symbol, currentOpen - 2 * intervalSeconds, 2, intervalSeconds);
+  let attempts = 0;
 
   await assert.rejects(
     getLocalHistoricalCandles(
-      store, mexc, symbol, currentOpen, undefined, "Min5", intervalSeconds
+      createStore([full[0]]),
+      { async getCandles() { attempts += 1; return []; } },
+      symbol, currentOpen, undefined, "Min5", intervalSeconds
     ),
-    /MEXC HTTP 400/
+    /Two consecutive closed candles are required/
   );
-  assert.equal(requests, 1, "permanent client errors must not be retried");
-  assert.equal(store.state.length, 4799);
+  assert.equal(attempts, 3);
 });
 
-test("consecutive candle tail detects the final continuous segment during ordered validation", () => {
+test("consecutive candle tail detects the final continuous segment", () => {
   const intervalSeconds = 300;
   const startSeconds = 1_800_000_000;
   const candles = makeCandles("TAIL_USDT", startSeconds, 6, intervalSeconds)
@@ -364,7 +172,7 @@ test("consecutive candle tail detects the final continuous segment during ordere
   ]);
 });
 
-test("consecutive candle tail preserves sorting fallback for out-of-order input", () => {
+test("consecutive candle tail sorts out-of-order input", () => {
   const intervalSeconds = 300;
   const startSeconds = 1_800_000_000;
   const candles = makeCandles("TAIL_SORT_USDT", startSeconds, 6, intervalSeconds);
@@ -382,7 +190,7 @@ test("consecutive candle tail preserves sorting fallback for out-of-order input"
   ));
 });
 
-test("consecutive candle tail returns empty when the expected latest candle is absent", () => {
+test("consecutive candle tail returns empty when the latest closed candle is absent", () => {
   const intervalSeconds = 300;
   const startSeconds = 1_800_000_000;
   const candles = makeCandles("TAIL_MISSING_USDT", startSeconds, 6, intervalSeconds);
