@@ -998,7 +998,7 @@ test("compact incremental HARSI state stores calculation state and only two filt
   assert.equal(vwapRows, 1);
   const vwapWrite = db.sets.at(-1).set[0];
   assert.match(vwapWrite.statement, /INSERT INTO mexc_daily_vwap_state/);
-  assert.equal(vwapWrite.values[4], "2026-12-05T09:45:00.000Z");
+  assert.equal(vwapWrite.values[6], "2026-12-05T09:45:00.000Z");
   await store.rollbackScanTransaction();
   assert.deepEqual(db.events, ["begin", "rollback"]);
 });
