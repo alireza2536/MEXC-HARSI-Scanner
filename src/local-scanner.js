@@ -474,6 +474,7 @@ export async function runLocalHarsiScan({ mexc, store, maxPrice, nowMs, eligible
         const harsiStartedAt = scanTimer();
         let harsiRows;
         try {
+          // Min5 alone uses the 210-period Wilder RSI; other timeframes retain the default 14.
           harsiRows = calculateHarsi(history.candles, timeframe === "Min5" ? HARSI_MIN5_RSI_LENGTH : undefined);
         } finally {
           addScanTiming(timingMetrics, "harsiCalculationMs", scanTimer() - harsiStartedAt);
