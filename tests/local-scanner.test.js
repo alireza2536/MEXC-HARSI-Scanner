@@ -303,6 +303,16 @@ test("local scanner fetches and persists 4h candles directly from MEXC", async (
   assert.equal(summary.updatedContracts, 1);
   assert.equal(summary.failedContracts, 0);
   assert.equal(summary.skippedContracts, 0);
+  assert.equal(persistedStates.length, 1);
+  const state18 = persistedStates[0].state.harsiState;
+  assert.equal(
+    Object.keys(state18.closeState).length
+      + Object.keys(state18.highState).length
+      + Object.keys(state18.lowState).length
+      + 3,
+    18
+  );
+  assert.equal(persistedStates[0].state.processedCandles, 2);
   assert.equal(summary.results.length, 1);
   assert.equal(summary.results[0].timeframe, "Min240");
   assert.equal(summary.results[0].candleOpenTime, lastClosed.open_time);
@@ -544,7 +554,7 @@ test("historical backfill retries a missing candle and completes the window", as
   );
   assert.equal(attempts, 2);
   assert.equal(result.candles.length, 4800);
-  assert.equal(result.candles[1161].open_time, missing.open_time);
+  assert.equal(result.candles[4798].open_time, missing.open_time);
   assert.ok(result.newCandles.some((item) => item.open_time === missing.open_time));
   assert.equal(timingMetrics.historyExpectedCandles, 32);
   assert.equal(timingMetrics.historyCachedCandles, 31);
