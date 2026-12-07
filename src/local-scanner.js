@@ -1,7 +1,4 @@
-import {
-  calculateHarsiWithState,
-  HARSI_CALCULATION_VERSION
-} from "./harsi.js";
+import { calculateHarsi } from "./harsi.js";
 import { getLiveCandleWindow } from "./live-candle-window.js";
 import {
   getMissingCandleRanges,
@@ -284,240 +281,36 @@ export async function getLocalHistoricalCandles(store, mexc, symbol, currentOpen
   const intervalMs = candleSeconds * 1000;
   const historyLimit = getHistoryCandleLimit(timeframe);
   const expectedLastOpen = (currentOpen - candleSeconds) * 1000;
-  // Only backfill the data window needed by the current scan: the current UTC
-  // day for 15m VWAP, and the latest two closed candles for price comparisons.
-  // Existing older cached candles remain available to seed a missing HARSI state.
-  let requiredStartOpen;
-  let requiredHistoryCandles;
-  if (timeframe === "Min15") {
-    const currentUtcDayStartMs = Math.floor((currentOpen * 1000) / 86400000) * 86400000;
-    const dayCandles = expectedLastOpen >= currentUtcDayStartMs
-      ? Math.floor((expectedLastOpen - currentUtcDayStartMs) / intervalMs) + 1
-      : 0;
-    requiredHistoryCandles = Math.max(2, dayCandles);
-    requiredStartOpen = expectedLastOpen - (requiredHistoryCandles - 1) * intervalMs;
-  } else {
-    requiredHistoryCandles = 2;
-    requiredStartOpen = expectedLastOpen - (requiredHistoryCandles - 1) * intervalMs;
-  }
-  const cachedRaw = historicalLoader
-    ? await historicalLoader(symbol)
-    : await store.getHistoricalCandles(
-      symbol,
-      new Date(currentOpen * 1000).toISOString(),
-      historyLimit,
-      timeframe
-    );
-  if (signal?.aborted) throw new DOMException("Scan was stopped.", "AbortError");
-  // A local cache may also contain the currently-forming candle. It is never
-  // part of HARSI history or the two-candle price-filter window.
-  const cached = (Array.isArray(cachedRaw) ? cachedRaw : []).filter((candle) =>
-    Number.isFinite(Date.parse(candle?.open_time))
-    && Date.parse(candle.open_time) <= expectedLastOpen
-  );
-
-  if (hasCompleteCandleWindow(cached, requiredHistoryCandles, expectedLastOpen, intervalMs)) {
-    addScanCount(timingMetrics, "historyExpectedCandles", requiredHistoryCandles);
-    addScanCount(timingMetrics, "historyCachedCandles", requiredHistoryCandles);
-    addScanCount(timingMetrics, "historyMissingCandles", 0);
-    addScanCount(timingMetrics, "historyMissingRanges", 0);
-    addScanCount(timingMetrics, "historyRemainingMissingCandles", 0);
-    addScanCount(timingMetrics, "historyRemainingMissingRanges", 0);
-    addScanCount(timingMetrics, "historyCompleteCacheSymbols");
-    return {
-      candles: getConsecutiveCandleTail(cached, expectedLastOpen, intervalMs),
-      availableCandles: cached,
-      newCandles: [],
-      cacheHit: true
-    };
-  }
-
-  // Backfill only absent candles in the required current window; never
-  // download a 4800-candle HARSI warm-up merely to initialize continuation state.
-  const missingRanges = getMissingCandleRanges(
-    cached,
-    requiredStartOpen,
-    requiredHistoryCandles,
-    intervalMs
-  );
-  const missingCandleCount = missingRanges.reduce((sum, range) =>
-    sum + Math.floor((range.endOpenTime - range.startOpenTime) / intervalMs) + 1, 0);
-  const cachedExpectedCount = requiredHistoryCandles - missingCandleCount;
-  addScanCount(timingMetrics, "historyExpectedCandles", requiredHistoryCandles);
-  addScanCount(timingMetrics, "historyCachedCandles", cachedExpectedCount);
-  addScanCount(timingMetrics, "historyMissingCandles", missingCandleCount);
-  addScanCount(timingMetrics, "historyMissingRanges", missingRanges.length);
-  if (cachedExpectedCount === 0) addScanCount(timingMetrics, "historyEmptyCacheSymbols");
-  else addScanCount(timingMetrics, "historyPartialCacheSymbols");
+  const requiredStartOpen = expectedLastOpen - (historyLimit - 1) * intervalMs;
   const downloaded = [];
-  let historyRequestMade = false;
-  let symbolHistoryRequestCount = 0;
-
-  // MEXC allows up to 2000 candles per kline request. Keep every
-  // chunk aligned to candle opens so adjacent chunks neither overlap nor gap.
-  for (const range of missingRanges) {
-    const chunks = splitCandleRangeIntoChunks(
-      range.startOpenTime,
-      range.endOpenTime,
-      intervalMs
-    );
-    for (const chunk of chunks) {
-      let chunkStartOpen = chunk.startOpenTime;
-      const chunkEndOpen = chunk.endOpenTime;
-      if (signal?.aborted) throw new DOMException("Scan was stopped.", "AbortError");
-      const startSeconds = Math.floor(chunkStartOpen / 1000);
-      const endSeconds = Math.floor((chunkEndOpen + intervalMs - 1000) / 1000);
-      const expectedChunkCount = Math.floor((chunkEndOpen - chunkStartOpen) / intervalMs) + 1;
-      let chunkCandles = [];
-      // One shared budget spans the scanner's retries and MexcClient's retries,
-      // including a possible direct/proxy fallback. Each missing range is capped
-      // at three actual HTTP attempts in total.
-      const requestBudget = { remaining: 3, used: 0 };
-      let accountedNetworkAttempts = 0;
-      for (let attempt = 0; attempt < 3 && requestBudget.remaining > 0; attempt += 1) {
-        if (signal?.aborted) throw new DOMException("Scan was stopped.", "AbortError");
-        const missing = getMissingCandleRanges(
-          chunkCandles, chunkStartOpen, expectedChunkCount, intervalMs
-        );
-        if (missing.length === 0) break;
-        if (attempt > 0) addScanCount(timingMetrics, "historyRetryAttempts");
-        let invalidResponse = false;
-        for (const missingRange of missing) {
-          const retryStartSeconds = Math.floor(missingRange.startOpenTime / 1000);
-          const retryEndSeconds = Math.floor((missingRange.endOpenTime + intervalMs - 1000) / 1000);
-          try {
-            historyRequestMade = true;
-            symbolHistoryRequestCount += 1;
-            addScanCount(timingMetrics, "historyMexcRequests");
-            if (symbolHistoryRequestCount === 1) {
-              addScanCount(timingMetrics, "historySymbolsWithMexcRequest");
-            }
-            if (timingMetrics) {
-              timingMetrics.historyMaxRequestsPerSymbol = Math.max(
-                timingMetrics.historyMaxRequestsPerSymbol || 0,
-                symbolHistoryRequestCount
-              );
-            }
-            const requestStartedAt = scanTimer();
-            let response;
-            try {
-              response = await mexc.getCandles(
-                symbol, timeframe, retryStartSeconds, retryEndSeconds,
-                { attemptBudget: requestBudget }
-              );
-            } catch (error) {
-              addScanCount(timingMetrics, "historyMexcRequestFailures");
-              throw error;
-            } finally {
-              addScanTiming(timingMetrics, "mexcCandleRequestMs", scanTimer() - requestStartedAt);
-              const networkAttempts = Math.max(0, (Number(requestBudget.used) || 0) - accountedNetworkAttempts);
-              if (networkAttempts > 0) {
-                addScanCount(timingMetrics, "historyMexcNetworkAttempts", networkAttempts);
-                timingMetrics.historyMaxNetworkAttemptsPerChunk = Math.max(
-                  timingMetrics.historyMaxNetworkAttemptsPerChunk || 0,
-                  requestBudget.used
-                );
-                accountedNetworkAttempts = requestBudget.used;
-              }
-            }
-            if (signal?.aborted) throw new DOMException("Scan was stopped.", "AbortError");
-            const validResponseCandles = response.filter((candle) => {
-              const openTime = Date.parse(candle.open_time);
-              return openTime >= chunkStartOpen && openTime <= chunkEndOpen
-                && hasValidCandleOhlc(candle);
-            });
-            addScanCount(timingMetrics, "historyDownloadedCandles", validResponseCandles.length);
-            chunkCandles = mergeCandleHistory(chunkCandles, validResponseCandles, expectedChunkCount);
-          } catch (error) {
-            if (signal?.aborted || error?.name === "AbortError") throw error;
-            if (isRetryableHistoryRequestError(error)) {
-              const retryScheduled = attempt < 2 && requestBudget.remaining > 0;
-              if (retryScheduled) {
-                addScanCount(timingMetrics, "historyMexcRequestRetryAttempts");
-              }
-              log(retryScheduled ? "candle_history_request_retry" : "candle_history_request_failed", {
-                symbol,
-                timeframe,
-                attempt: attempt + 1,
-                maxAttempts: 3,
-                retryScheduled,
-                chunkStartOpenTime: chunkStartOpen,
-                chunkEndOpenTime: chunkEndOpen,
-                missingStartOpenTime: missingRange.startOpenTime,
-                missingEndOpenTime: missingRange.endOpenTime,
-                httpStatus: Number.isFinite(Number(error?.httpStatus)) ? Number(error.httpStatus) : null,
-                errorName: error?.name || "Error",
-                error: error?.message || String(error)
-              });
-              // The next bounded chunk attempt recomputes missing ranges from
-              // candles already received, so successful ranges are never
-              // downloaded again.
-              if (requestBudget.remaining <= 0) break;
-              continue;
-            }
-            if (!/invalid|malformed|non-numeric|missing .*candle|OHLC/i.test(String(error?.message || ""))) throw error;
-            invalidResponse = true;
-            log("invalid_candle_history_response", {
-              symbol, timeframe, attempt: attempt + 1, error: error.message
-            });
-            break;
-          }
-        }
-        if (invalidResponse) break;
-        const stillMissing = getMissingCandleRanges(
-          chunkCandles, chunkStartOpen, expectedChunkCount, intervalMs
-        );
-        if (stillMissing.length > 0 && attempt < 2) {
-          log("candle_history_retry", {
-            symbol, timeframe, attempt: attempt + 1, missingCandles: stillMissing
-              .reduce((sum, range) => sum + Math.floor((range.endOpenTime - range.startOpenTime) / intervalMs) + 1, 0)
-          });
-        }
-      }
-      downloaded.push(...chunkCandles);
+  const chunks = splitCandleRangeIntoChunks(requiredStartOpen, expectedLastOpen, intervalMs);
+  for (const chunk of chunks) {
+    if (signal?.aborted) throw new DOMException("Scan was stopped.", "AbortError");
+    const startSeconds = Math.floor(chunk.startOpenTime / 1000);
+    const endSeconds = Math.floor(chunk.endOpenTime / 1000);
+    const startedAt = scanTimer();
+    let response;
+    try {
+      response = await mexc.getCandles(symbol, timeframe, startSeconds, endSeconds);
+    } finally {
+      addScanTiming(timingMetrics, "mexcCandleRequestMs", scanTimer() - startedAt);
+    }
+    if (signal?.aborted) throw new DOMException("Scan was stopped.", "AbortError");
+    for (const candle of response || []) {
+      const openTime = Date.parse(candle?.open_time);
+      if (Number.isFinite(openTime) && openTime >= requiredStartOpen
+          && openTime <= expectedLastOpen && hasValidCandleOhlc(candle)) downloaded.push(candle);
     }
   }
-
-  const merged = mergeCandleHistory(cached, downloaded, historyLimit);
-  const remainingMissingRanges = getMissingCandleRanges(
-    merged, requiredStartOpen, requiredHistoryCandles, intervalMs
-  );
-  const remainingMissingCandleCount = remainingMissingRanges.reduce((sum, range) =>
-    sum + Math.floor((range.endOpenTime - range.startOpenTime) / intervalMs) + 1, 0);
-  const cachedOpenTimes = new Set(cached.map((candle) => candle.open_time));
-  const newCandles = merged.filter((candle) => !cachedOpenTimes.has(candle.open_time));
-  if (timingMetrics) {
-    timingMetrics.historyUniqueDownloadedCandles =
-      (timingMetrics.historyUniqueDownloadedCandles || 0) + newCandles.length;
-    timingMetrics.historyRemainingMissingCandles =
-      (timingMetrics.historyRemainingMissingCandles || 0) + remainingMissingCandleCount;
-    timingMetrics.historyRemainingMissingRanges =
-      (timingMetrics.historyRemainingMissingRanges || 0) + remainingMissingRanges.length;
-    if (remainingMissingCandleCount > 0) {
-      timingMetrics.historySymbolsWithRemainingMissingCandles =
-        (timingMetrics.historySymbolsWithRemainingMissingCandles || 0) + 1;
-    }
-  }
-  // HARSI can start from any available consecutive history length. Its compact
-  // RSI/HA state is persisted and the remaining RSI warm-up continues on later scans.
-  const consecutiveHistory = getConsecutiveCandleTail(merged, expectedLastOpen, intervalMs);
-  if (consecutiveHistory.length < 2) {
-    throw new Error("At least two consecutive closed candles are required to initialize HARSI state.");
-  }
-
+  const availableCandles = mergeCandleHistory([], downloaded, historyLimit);
+  const candles = getConsecutiveCandleTail(availableCandles, expectedLastOpen, intervalMs);
+  if (!candles.length) throw new Error("No consecutive closed candle history is available for HARSI.");
   if (signal?.aborted) throw new DOMException("Scan was stopped.", "AbortError");
-
-  // Newly downloaded history is returned with its symbol's pending batch and
-  // written inside the scan-wide SQLite transaction. It remains uncommitted
-  // until the full scan succeeds, so cancellation or failure rolls it back.
-  return {
-    candles: consecutiveHistory,
-    availableCandles: merged,
-    newCandles,
-    cacheHit: !historyRequestMade
-  };
+  addScanCount(timingMetrics, "historyDownloadedCandles", availableCandles.length);
+  addScanCount(timingMetrics, "historyExpectedCandles", historyLimit);
+  addScanCount(timingMetrics, "historyMissingCandles", Math.max(0, historyLimit - availableCandles.length));
+  return { candles, availableCandles, newCandles: [], cacheHit: false };
 }
-
 /**
  * Local scanner. The Android caller owns scan lifecycle and keeps a native
  * foreground service active for the duration of each user-started scan.
@@ -578,31 +371,7 @@ export async function runLocalHarsiScan({ mexc, store, maxPrice, nowMs, eligible
     currentCandleOpen: currentOpen
   });
 
-  const historicalLoader = createHistoricalCandleBatchLoader(
-    store,
-    new Date(currentOpen * 1000).toISOString(),
-    getHistoryCandleLimit(timeframe),
-    timeframe,
-    timingMetrics
-  );
-
-  // Load compact continuation states once before workers start.
-  const incrementalStates = Object.create(null);
-  const supportsIncrementalState =
-    typeof store.getIncrementalHarsiStatesBatch === "function"
-    && typeof store.persistIncrementalHarsiStates === "function";
-  if (supportsIncrementalState) {
-    const stateReadStartedAt = scanTimer();
-    for (let offset = 0; offset < contracts.length; offset += 400) {
-      throwIfAborted();
-      const symbols = contracts.slice(offset, offset + 400).map((contract) => contract.symbol);
-      const states = await store.getIncrementalHarsiStatesBatch(symbols, timeframe);
-      Object.assign(incrementalStates, states);
-    }
-    addScanTiming(timingMetrics, "incrementalHarsiStateReadMs", scanTimer() - stateReadStartedAt, contracts.length);
-  }
-
-  let nextIndex = 0;
+    let nextIndex = 0;
   let historyCacheHits = 0;
   let historyBackfills = 0;
   let failedContracts = 0;
@@ -678,23 +447,13 @@ export async function runLocalHarsiScan({ mexc, store, maxPrice, nowMs, eligible
       try {
         const persistenceStartedAt = scanTimer();
         try {
-          await store.persistCurrentBatch(batch, timeframe, signal);
-          if (supportsIncrementalState) {
-            await store.persistIncrementalHarsiStates(
-              batch.map((item) => item.incrementalState),
-              signal
-            );
-          }
-          if (typeof store.persistPriceFilterCandles === "function") {
-            await store.persistPriceFilterCandles(
-              batch.map((item) => ({
-                symbol: item.contract.symbol,
-                timeframe,
-                candles: item.priceFilterCandles
-              })),
-              signal
-            );
-          }
+          await store.persistHarsiRamBatch(batch.map((item) => ({
+            symbol: item.contract.symbol,
+            timeframe,
+            rows: item.harsiRamRows,
+            candleClose: item.current.close_price,
+            previousCandleClose: item.previous?.close_price ?? null
+          })), signal);
         } finally {
           addScanTiming(timingMetrics, "sqlitePersistenceMs", scanTimer() - persistenceStartedAt, batch.length);
         }
@@ -770,109 +529,15 @@ export async function runLocalHarsiScan({ mexc, store, maxPrice, nowMs, eligible
           throw new Error("The latest closed candle is unavailable.");
         }
 
-        const savedState = incrementalStates[contract.symbol] || null;
-        let candlesToProcess = history.candles;
-        let continuationState = null;
-        if (savedState) {
-          const storedCalculation = savedState.state;
-          const harsiState = storedCalculation?.harsiState;
-          const validRsiState = (state) => Boolean(state
-            && Number.isFinite(state.previousValue)
-            && Number.isFinite(state.previousAverageGain)
-            && Number.isFinite(state.previousAverageLoss)
-            && Number.isFinite(state.initialGainTotal)
-            && Number.isFinite(state.initialLossTotal));
-          let rebuildReason = null;
-          if (!storedCalculation
-              || storedCalculation.calculationVersion !== HARSI_CALCULATION_VERSION
-              || savedState.calculationVersion !== HARSI_CALCULATION_VERSION
-              || storedCalculation.calculationVersion !== savedState.calculationVersion) {
-            rebuildReason = "calculation_version_mismatch";
-          } else if (!Number.isSafeInteger(storedCalculation.processedCandles)
-              || storedCalculation.processedCandles < 2
-              || storedCalculation.processedCandles !== savedState.processedCandles) {
-            rebuildReason = "processed_candle_count_invalid";
-          } else if (savedState.symbol !== contract.symbol || savedState.timeframe !== timeframe) {
-            rebuildReason = "symbol_or_timeframe_mismatch";
-          } else if (!harsiState
-              || !validRsiState(harsiState.closeState)
-              || !validRsiState(harsiState.highState)
-              || !validRsiState(harsiState.lowState)
-              || !Number.isFinite(harsiState.previousCloseRsi)
-              || !Number.isFinite(harsiState.previousHaOpen)
-              || !Number.isFinite(harsiState.previousHaClose)) {
-            rebuildReason = "calculation_state_missing_or_malformed";
-          }
-
-          const savedOpenMs = Date.parse(savedState.lastCandleOpenTime || "");
-          const intervalMs = candleSeconds * 1000;
-          const currentOpenMs = Date.parse(current.open_time);
-          if (!rebuildReason && (!Number.isFinite(savedOpenMs)
-              || savedOpenMs % intervalMs !== 0
-              || savedOpenMs > currentOpenMs)) {
-            rebuildReason = "checkpoint_time_invalid";
-          }
-
-          let newerCandles = [];
-          if (!rebuildReason) {
-            newerCandles = history.candles.filter(
-              (candle) => Date.parse(candle.open_time) > savedOpenMs
-            );
-            if (newerCandles.length > 0) {
-              if (Date.parse(newerCandles[0].open_time) !== savedOpenMs + intervalMs) {
-                rebuildReason = "candle_gap_after_checkpoint";
-              }
-            } else if (savedOpenMs !== currentOpenMs) {
-              rebuildReason = "checkpoint_not_at_latest_closed_candle";
-            }
-          }
-
-          if (rebuildReason) {
-            // Discard only the invalid checkpoint. Recalculate from the
-            // complete consecutive history already loaded for this symbol.
-            // This uses the current cumulative HARSI algorithm and its
-            // two-candle minimum; no legacy fixed-length warm-up is applied.
-            addScanCount(timingMetrics, "harsiCheckpointRebuilds");
-            log("harsi_checkpoint_rebuilt", {
-              symbol: contract.symbol,
-              timeframe,
-              reason: rebuildReason,
-              availableCandles: history.candles.length
-            });
-          } else {
-            continuationState = storedCalculation;
-            if (newerCandles.length > 0) {
-              // The compact state is sufficient even when its checkpoint has
-              // moved outside the rolling OHLCV window; process only newer bars.
-              candlesToProcess = newerCandles;
-            } else {
-              // No new closed candle: preserve the saved checkpoint unchanged.
-              candlesToProcess = [];
-            }
-          }
-        }
-
         const harsiStartedAt = scanTimer();
-        let incrementalCalculation;
+        let harsiRows;
         try {
-          incrementalCalculation = calculateHarsiWithState(
-            candlesToProcess,
-            continuationState
-          );
+          harsiRows = calculateHarsi(history.candles);
         } finally {
           addScanTiming(timingMetrics, "harsiCalculationMs", scanTimer() - harsiStartedAt);
         }
-        currentHarsi = incrementalCalculation.rows.at(-1) || null;
-        if (!incrementalCalculation.state?.harsiState) {
-          throw new Error("HARSI continuation state could not be created from the available closed candles.");
-        }
-        const incrementalState = {
-          symbol: contract.symbol,
-          timeframe,
-          state: incrementalCalculation.state,
-          lastCandleOpenTime: current.open_time,
-          pendingHourlyCandle: null
-        };
+        const currentHarsi = harsiRows.at(-1) || null;
+        const harsiRamRows = harsiRows.slice(-18);
 
         validCurrentCandles += 1;
         if (timeframe === "Min15") {
@@ -890,9 +555,7 @@ export async function runLocalHarsiScan({ mexc, store, maxPrice, nowMs, eligible
         throwIfAborted();
 
         pending.push({
-          contract, current, previous, currentHarsi, incrementalState,
-          priceFilterCandles: history.candles.slice(-2),
-          historicalCandles: history.newCandles || []
+          contract, current, previous, currentHarsi, harsiRamRows
         });
         if (pending.length >= PERSISTENCE_BATCH_SIZE) {
           const batch = pending.splice(0, PERSISTENCE_BATCH_SIZE);
