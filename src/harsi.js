@@ -1,34 +1,50 @@
 const OPEN_SMOOTHING = 1;
-export const HARSI_CALCULATION_VERSION = "jayrogers-pine-v5-cumulative-available-history-single-candle-open-seeded";
+// JayRogers' HARSI candle RSI defaults to length 14. RSI averages use
+// Wilder's RMA: an SMA seed over the first 14 changes, then alpha = 1 / 14.
+export const HARSI_RSI_LENGTH = 14;
+export const HARSI_CALCULATION_VERSION = "jayrogers-harsi-wilder-rsi-14-v1";
 
 function createRsiState() {
   return {
     previousValue: null,
     previousAverageGain: null,
     previousAverageLoss: null,
+    changeCount: 0,
     initialGainTotal: 0,
     initialLossTotal: 0
   };
 }
 
-function updateRsiState(state, value, index) {
-  // HARSI intentionally requires at least 2 candles: with only the first
-  // candle there is no price change, so RSI/HARSI must remain unavailable.
-  // The first valid RSI value is calculated from the change at index 1.
-  if (index === 0) {
+function updateRsiState(state, value) {
+  if (state.previousValue === null) {
     state.previousValue = value;
     return null;
   }
 
   const change = value - state.previousValue;
   state.previousValue = value;
-  state.initialGainTotal += Math.max(change, 0);
-  state.initialLossTotal += Math.max(-change, 0);
+  const gain = Math.max(change, 0);
+  const loss = Math.max(-change, 0);
+  state.changeCount += 1;
 
-  // No fixed RSI period: use every price change available in the history.
-  const sampleCount = index;
-  state.previousAverageGain = state.initialGainTotal / sampleCount;
-  state.previousAverageLoss = state.initialLossTotal / sampleCount;
+  // Wilder RSI is unavailable until a complete period is available.
+  // Seed the RMA with the arithmetic mean of the first N changes.
+  if (state.changeCount <= HARSI_RSI_LENGTH) {
+    state.initialGainTotal += gain;
+    state.initialLossTotal += loss;
+    if (state.changeCount < HARSI_RSI_LENGTH) return null;
+    state.previousAverageGain = state.initialGainTotal / HARSI_RSI_LENGTH;
+    state.previousAverageLoss = state.initialLossTotal / HARSI_RSI_LENGTH;
+  } else {
+    // Wilder smoothing (RMA), not a cumulative/simple moving average.
+    const period = HARSI_RSI_LENGTH;
+    state.previousAverageGain = (
+      state.previousAverageGain * (period - 1) + gain
+    ) / period;
+    state.previousAverageLoss = (
+      state.previousAverageLoss * (period - 1) + loss
+    ) / period;
+  }
 
   if (state.previousAverageGain === 0 && state.previousAverageLoss === 0) return 50;
   if (state.previousAverageLoss === 0) return 100;
@@ -74,22 +90,13 @@ function calculateHarsiInternal(candles, targetOpenTime = null, onlyTarget = fal
   }
   if (ordered.length === 0) return [];
 
-  // Keep compact cumulative RSI state for close/high/low. This removes
-  // three 2323-element RSI arrays and lets HARSI consume each bar immediately.
+  // Keep compact Wilder RSI state for close/high/low. This removes
+  // three full-length RSI arrays and lets HARSI consume each bar immediately.
   const cloneRsiState = (state) => state ? { ...state } : createRsiState();
   const closeState = cloneRsiState(initialState?.closeState);
   const highState = cloneRsiState(initialState?.highState);
   const lowState = cloneRsiState(initialState?.lowState);
-  // A single available candle still produces a usable HARSI row: use its open
-  // as the baseline for close/high/low RSI changes. Multi-candle history keeps
-  // the normal previous-close calculation unchanged.
-  const singleCandleBootstrap = ordered.length === 1 && !initialState && indexOffset === 0 && !returnState;
-  if (singleCandleBootstrap) {
-    const baseline = toFiniteNumber(ordered[0].open_price, "open_price", ordered[0].symbol);
-    closeState.previousValue = baseline;
-    highState.previousValue = baseline;
-    lowState.previousValue = baseline;
-  }
+
   const output = onlyTarget ? null : [];
   let previousCloseRsi = initialState?.previousCloseRsi ?? null;
   let previousHaOpen = initialState?.previousHaOpen ?? null;
@@ -97,21 +104,17 @@ function calculateHarsiInternal(candles, targetOpenTime = null, onlyTarget = fal
 
   for (let index = 0; index < ordered.length; index += 1) {
     const candle = ordered[index];
-    const calculationIndex = singleCandleBootstrap ? 1 : index + indexOffset;
     const closeRsiRaw = updateRsiState(
       closeState,
-      toFiniteNumber(candle.close_price, "close_price", candle.symbol),
-      calculationIndex
+      toFiniteNumber(candle.close_price, "close_price", candle.symbol)
     );
     const highRsiRaw = updateRsiState(
       highState,
-      toFiniteNumber(candle.high_price, "high_price", candle.symbol),
-      calculationIndex
+      toFiniteNumber(candle.high_price, "high_price", candle.symbol)
     );
     const lowRsiRaw = updateRsiState(
       lowState,
-      toFiniteNumber(candle.low_price, "low_price", candle.symbol),
-      calculationIndex
+      toFiniteNumber(candle.low_price, "low_price", candle.symbol)
     );
 
     if (closeRsiRaw === null || highRsiRaw === null || lowRsiRaw === null) {
