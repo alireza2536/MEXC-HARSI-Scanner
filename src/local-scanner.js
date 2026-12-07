@@ -8,7 +8,8 @@ import {
   hasCompleteCandleWindow,
   hasValidCandleOhlc,
   mergeCandleHistory,
-  splitCandleRangeIntoChunks
+  splitCandleRangeIntoChunks,
+  getHistoryCandleLimit
 } from "./candle-history-cache.js";
 import { calculateDailyVwap, calculateDailyVwapBatch } from "./vwap.js";
 
@@ -110,9 +111,6 @@ export async function getSharedDailyVwap({ mexc, symbol, serverNowMs, nowSeconds
 }
 
 const TIMEFRAME_SECONDS = Object.freeze({ Min5: 300, Min15: 900, Min60: 3600, Min240: 14400 });
-// Retain up to 4800 locally available candles for history-dependent features.
-// This is a cache limit, not a minimum HARSI warm-up requirement.
-const HISTORY_CANDLES = 4800;
 const PERSISTENCE_BATCH_SIZE = 50;
 
 export function getConsecutiveCandleTail(candles, expectedLastOpenTime, intervalMs) {
@@ -227,7 +225,8 @@ function isRetryableHistoryRequestError(error) {
 
 // Coalesce the active workers' history reads into bounded multi-symbol queries.
 // Each returned symbol keeps its own latest N candles; groups never mix histories.
-export function createHistoricalCandleBatchLoader(store, beforeOpenTime, limit = HISTORY_CANDLES, timeframe = "Min15", timingMetrics = null) {
+export function createHistoricalCandleBatchLoader(store, beforeOpenTime, limit = null, timeframe = "Min15", timingMetrics = null) {
+  const historyLimit = limit ?? getHistoryCandleLimit(timeframe);
   const pending = [];
   let scheduled = false;
 
@@ -243,7 +242,7 @@ export function createHistoricalCandleBatchLoader(store, beforeOpenTime, limit =
           const readStartedAt = scanTimer();
           try {
             histories = await store.getHistoricalCandlesBatch(
-              symbols, beforeOpenTime, limit, timeframe
+              symbols, beforeOpenTime, historyLimit, timeframe
             );
           } finally {
             addScanTiming(timingMetrics, "sqliteHistoryReadMs", scanTimer() - readStartedAt, symbols.length);
@@ -253,7 +252,7 @@ export function createHistoricalCandleBatchLoader(store, beforeOpenTime, limit =
           const readStartedAt = scanTimer();
           try {
             const values = await Promise.all(symbols.map((symbol) =>
-              store.getHistoricalCandles(symbol, beforeOpenTime, limit, timeframe)
+              store.getHistoricalCandles(symbol, beforeOpenTime, historyLimit, timeframe)
             ));
             for (let index = 0; index < symbols.length; index += 1) {
               histories[symbols[index]] = values[index];
@@ -283,6 +282,7 @@ export function createHistoricalCandleBatchLoader(store, beforeOpenTime, limit =
 export async function getLocalHistoricalCandles(store, mexc, symbol, currentOpen, signal, timeframe, candleSeconds, historicalLoader = null, timingMetrics = null) {
   if (signal?.aborted) throw new DOMException("Scan was stopped.", "AbortError");
   const intervalMs = candleSeconds * 1000;
+  const historyLimit = getHistoryCandleLimit(timeframe);
   const expectedLastOpen = (currentOpen - candleSeconds) * 1000;
   // Only backfill the data window needed by the current scan: the current UTC
   // day for 15m VWAP, and the latest two closed candles for price comparisons.
@@ -305,7 +305,7 @@ export async function getLocalHistoricalCandles(store, mexc, symbol, currentOpen
     : await store.getHistoricalCandles(
       symbol,
       new Date(currentOpen * 1000).toISOString(),
-      HISTORY_CANDLES,
+      historyLimit,
       timeframe
     );
   if (signal?.aborted) throw new DOMException("Scan was stopped.", "AbortError");
@@ -478,7 +478,7 @@ export async function getLocalHistoricalCandles(store, mexc, symbol, currentOpen
     }
   }
 
-  const merged = mergeCandleHistory(cached, downloaded, HISTORY_CANDLES);
+  const merged = mergeCandleHistory(cached, downloaded, historyLimit);
   const remainingMissingRanges = getMissingCandleRanges(
     merged, requiredStartOpen, requiredHistoryCandles, intervalMs
   );
@@ -574,14 +574,14 @@ export async function runLocalHarsiScan({ mexc, store, maxPrice, nowMs, eligible
   log("local_scan_started", {
     timeframe,
     eligibleContracts: contracts.length,
-    cachedHistoryLimit: HISTORY_CANDLES,
+    cachedHistoryLimit: getHistoryCandleLimit(timeframe),
     currentCandleOpen: currentOpen
   });
 
   const historicalLoader = createHistoricalCandleBatchLoader(
     store,
     new Date(currentOpen * 1000).toISOString(),
-    HISTORY_CANDLES,
+    getHistoryCandleLimit(timeframe),
     timeframe,
     timingMetrics
   );
