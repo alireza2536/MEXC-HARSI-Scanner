@@ -1025,3 +1025,29 @@ test("HARSI state and price-filter candles validate independently", async () => 
   }]), /Invalid price-filter candle row/);
   await store.rollbackScanTransaction();
 });
+
+
+test("batch HARSI state read returns malformed JSON as an invalid checkpoint", async () => {
+  const connection = fakeConnection();
+  connection.query = async (statement) => {
+    if (statement.includes("FROM mexc_incremental_harsi_state")) {
+      return {
+        values: [{
+          symbol: "BROKEN_STATE_USDT",
+          timeframe: "Min5",
+          state_json: "{not-valid-json",
+          processed_candles: 25,
+          calculation_version: "old-version",
+          last_candle_open_time: "2026-12-01T12:00:00.000Z",
+          pending_1h_candle_json: null
+        }]
+      };
+    }
+    return { values: [] };
+  };
+  const store = createLocalSqliteStore(connection);
+  const states = await store.getIncrementalHarsiStatesBatch(["BROKEN_STATE_USDT"], "Min5");
+  assert.equal(states.BROKEN_STATE_USDT.state, null);
+  assert.equal(states.BROKEN_STATE_USDT.processedCandles, 25);
+  assert.equal(states.BROKEN_STATE_USDT.calculationVersion, "old-version");
+});
