@@ -22,7 +22,7 @@ test("scanner calculates complete available history in RAM and persists up to th
   const timeframe = "Min5";
   const nowMs = Date.parse("2026-12-01T12:05:00.000Z");
   const currentOpen = Math.floor(nowMs / 1000 / 300) * 300;
-  const closed = candles(symbol, timeframe, currentOpen - 300, 2323);
+  const closed = candles(symbol, timeframe, currentOpen - 300, 4000);
   const requestedRanges = [];
   const writes = [];
   const priceWrites = [];
@@ -54,7 +54,7 @@ test("scanner calculates complete available history in RAM and persists up to th
   });
   assert.equal(summary.updatedContracts,1);
   assert.equal(summary.failedContracts,0);
-  const historyStart = currentOpen - 300 - (2323 - 1) * 300;
+  const historyStart = currentOpen - 300 - (4000 - 1) * 300;
   assert.equal(requestedRanges.length, 2);
   assert.deepEqual(requestedRanges.map((range) => [range.start, range.end]), [
     [historyStart, historyStart + (2000 - 1) * 300],
@@ -66,7 +66,7 @@ test("scanner calculates complete available history in RAM and persists up to th
   assert.equal(writes[0].rows.at(-1).calculation_version, "jayrogers-harsi-wilder-rsi-210-v1");
   assert.equal(stateWrites.length, 1);
   assert.equal(stateWrites[0].state.calculationVersion, "jayrogers-harsi-wilder-rsi-210-v1");
-  assert.equal(stateWrites[0].state.processedCandles, 2323);
+  assert.equal(stateWrites[0].state.processedCandles, 4000);
   assert.equal(stateWrites[0].lastOpenTime, closed.at(-1).open_time);
   assert.equal(priceWrites.length,1,"5m persists its two latest candles for the price-cross filter");
   assert.equal(priceWrites[0].timeframe,"Min5");
@@ -79,7 +79,7 @@ test("Min5 follow-up scan fetches only newly closed candles and appends the last
   const timeframe = "Min5";
   const firstNow = Date.parse("2026-12-01T12:05:00.000Z");
   const firstOpen = Math.floor(firstNow / 1000 / 300) * 300;
-  const initialCandles = candles(symbol, timeframe, firstOpen - 300, 2323);
+  const initialCandles = candles(symbol, timeframe, firstOpen - 300, 4000);
   const initial = calculateHarsiWithState(initialCandles, null, HARSI_MIN5_RSI_LENGTH);
   const savedRows = initial.rows.slice(-18);
   const savedPriceCandles = initialCandles.slice(-2);
@@ -131,7 +131,7 @@ test("Min5 scan with no newly closed candle makes no MEXC candle request or SQLi
   const symbol = "UNCHANGED_MIN5_USDT";
   const nowMs = Date.parse("2026-12-01T12:05:00.000Z");
   const currentOpen = Math.floor(nowMs / 1000 / 300) * 300;
-  const history = candles(symbol,"Min5",currentOpen-300,2323);
+  const history = candles(symbol,"Min5",currentOpen-300,4000);
   const initial = calculateHarsiWithState(history,null,HARSI_MIN5_RSI_LENGTH);
   const lastTwo = history.slice(-2);
   let requests=0, writes=0, stateWrites=0, priceWrites=0;

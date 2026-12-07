@@ -281,7 +281,7 @@ async function getMin5IncrementalHistory(mexc, store, symbol, currentOpen, signa
           state, existingRows: savedRows, backfill: false, unchanged: true };
       }
       const updateCount = Math.round((expectedLastOpenMs - lastOpenMs) / intervalMs);
-      if (updateCount > 0 && updateCount <= 2323
+      if (updateCount > 0 && updateCount <= getHistoryCandleLimit("Min5")
           && lastOpenMs + updateCount * intervalMs === expectedLastOpenMs) {
         const startOpenMs = lastOpenMs + intervalMs;
         const chunks = splitCandleRangeIntoChunks(startOpenMs, expectedLastOpenMs, intervalMs);

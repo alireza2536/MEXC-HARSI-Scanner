@@ -57,3 +57,19 @@ test("MEXC proxy rejects unsupported intervals and invalid time ranges", () => {
   assert.equal(validateKlineRange("Min5", 1.5, 300), "Invalid kline time range");
   assert.equal(validateKlineRange("Min5", 0, 300), "Kline range exceeds the 2000-candle request limit");
 });
+
+
+test("4000 Min5 history candles are split into two MEXC-safe requests of 2000", () => {
+  const start = 1_800_000_000 * 1000;
+  const intervalMs = 300_000;
+  const end = start + (4000 - 1) * intervalMs;
+  const chunks = splitCandleRangeIntoChunks(start, end, intervalMs);
+  assert.deepEqual(chunks.map(({startOpenTime,endOpenTime}) =>
+    Math.floor((endOpenTime-startOpenTime)/intervalMs)+1
+  ), [2000,2000]);
+  for (const chunk of chunks) {
+    assert.equal(validateKlineRange("Min5", chunk.startOpenTime/1000,
+      (chunk.endOpenTime+intervalMs-1000)/1000), null);
+  }
+  assert.equal(chunks[1].startOpenTime, chunks[0].endOpenTime + intervalMs);
+});

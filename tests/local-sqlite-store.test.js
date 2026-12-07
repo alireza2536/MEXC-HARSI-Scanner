@@ -39,7 +39,7 @@ function outputRow(index) {
 
 test("timeframe history caps are maximums and do not imply database candle retention", () => {
   assert.deepEqual(LOCAL_STORE_LIMITS.historyCandlesByTimeframe, {
-    Min5: 2323, Min15: 2000, Min60: 1000, Min240: 1000
+    Min5: 4000, Min15: 2000, Min60: 1000, Min240: 1000
   });
   assert.equal(LOCAL_STORE_LIMITS.historyCandles, 2000);
 });
@@ -128,7 +128,7 @@ test("Min5 calculation state is persisted transactionally and can be restored", 
   const db=fakeConnection();
   const state={
     calculationVersion:"jayrogers-harsi-wilder-rsi-210-v1",
-    processedCandles:2323,
+    processedCandles:4000,
     harsiState:{
       closeState:{previousValue:100,previousAverageGain:1,previousAverageLoss:1,changeCount:2322,initialGainTotal:0,initialLossTotal:0},
       highState:{previousValue:101,previousAverageGain:1,previousAverageLoss:1,changeCount:2322,initialGainTotal:0,initialLossTotal:0},
