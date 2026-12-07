@@ -199,7 +199,17 @@ export async function getSharedDailyVwap({
             .sort((left, right) => Date.parse(left.open_time) - Date.parse(right.open_time));
         }
         if (!validateDailyVwapCandles(candles, dayStartMs, lastClosedOpenMs)) {
-          throw new Error(`Incomplete 15m history for daily VWAP: ${symbol}.`);
+          // A newly listed symbol may not have a candle for every slot since
+          // 00:00 UTC. Do not invent a partial VWAP or fail the entire market
+          // scan; leave its checkpoint unadvanced so the next scan can retry.
+          return {
+            utc_date: utcDate,
+            vwap_daily: null,
+            price_volume_sum: 0,
+            volume_sum: 0,
+            daily_candle_count: candles.length,
+            last_closed_candle_open_time: null
+          };
         }
         const sums = dailyVwapSums(candles);
         priceVolumeSum = sums.price_volume_sum;
