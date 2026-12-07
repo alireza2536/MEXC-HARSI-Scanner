@@ -43,7 +43,7 @@ const SCHEMA = [
     ON mexc_harsi_ram(timeframe, symbol, open_time DESC)`,
   `CREATE TABLE IF NOT EXISTS mexc_price_filter_candles (
     symbol TEXT NOT NULL,
-    timeframe TEXT NOT NULL CHECK(timeframe IN ('Min5','Min15','Min60','Min240')),
+    timeframe TEXT NOT NULL CHECK(timeframe IN ('Min15','Min60','Min240')),
     open_time TEXT NOT NULL,
     close_time TEXT NOT NULL,
     open_price REAL NOT NULL,
@@ -381,7 +381,7 @@ export function createLocalSqliteStore(sqliteConnection) {
         const operations = [];
         for (const item of items) {
           if (!item || typeof item.symbol !== "string" || !item.symbol.trim()
-              || !["Min5","Min15","Min60","Min240"].includes(item.timeframe)
+              || !["Min15","Min60","Min240"].includes(item.timeframe)
               || !Array.isArray(item.candles) || item.candles.length < 1 || item.candles.length > 2) {
             throw new TypeError("Each price-filter result must contain one or two candles.");
           }
@@ -409,7 +409,7 @@ export function createLocalSqliteStore(sqliteConnection) {
       await initialize();
       const uniqueSymbols=[...new Set((symbols||[]).filter((value)=>typeof value==="string"&&value.trim()))];
       if(!uniqueSymbols.length)return Object.create(null);
-      if(!["Min5","Min15","Min60","Min240"].includes(timeframe))throw new TypeError("A supported timeframe is required.");
+      if(!["Min15","Min60","Min240"].includes(timeframe))throw new TypeError("A price-cross timeframe (15m, 1h or 4h) is required.");
       const placeholders=uniqueSymbols.map(()=>"?").join(", ");
       const result=await sqliteConnection.query(
         `SELECT symbols.symbol,
@@ -435,14 +435,19 @@ export function createLocalSqliteStore(sqliteConnection) {
       if (!["Min5", "Min15", "Min60", "Min240"].includes(timeframe)
           || typeof utcDate !== "string" || !/^\\d{4}-\\d{2}-\\d{2}$/.test(utcDate)) throw new TypeError("A supported timeframe and UTC date are required.");
       const placeholders = uniqueSymbols.map(() => "?").join(", ");
+      const vwapSelect = timeframe === "Min5" ? "NULL AS vwap_daily" : "v.vwap_daily";
+      const vwapJoin = timeframe === "Min5" ? "" : "LEFT JOIN mexc_daily_vwap v ON v.symbol=h.symbol AND v.utc_date=?";
+      const queryValues = timeframe === "Min5"
+        ? [timeframe,...uniqueSymbols]
+        : [utcDate,timeframe,...uniqueSymbols];
       const result = await sqliteConnection.query(
-        `SELECT h.symbol,h.open_time AS last_candle_open_time,h.ha_close,v.vwap_daily
+        `SELECT h.symbol,h.open_time AS last_candle_open_time,h.ha_close,${vwapSelect}
          FROM mexc_harsi_ram h
-         LEFT JOIN mexc_daily_vwap v ON v.symbol=h.symbol AND v.utc_date=?
+         ${vwapJoin}
          WHERE h.timeframe=? AND h.symbol IN (${placeholders})
            AND h.open_time=(SELECT MAX(latest.open_time) FROM mexc_harsi_ram latest
              WHERE latest.symbol=h.symbol AND latest.timeframe=h.timeframe)`,
-        [utcDate,timeframe,...uniqueSymbols]
+        queryValues
       );
       const rows = Object.create(null);
       for (const row of result.values || []) rows[row.symbol] = {
