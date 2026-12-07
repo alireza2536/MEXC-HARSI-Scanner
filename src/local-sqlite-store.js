@@ -669,16 +669,29 @@ export function createLocalSqliteStore(sqliteConnection) {
       const states = Object.create(null);
       for (const row of result.values || []) {
         const lastCandleOpenTime = row.last_candle_open_time || null;
+        let state = null;
+        let pendingHourlyCandle = null;
+        try {
+          state = JSON.parse(row.state_json || "null");
+        } catch {
+          // A malformed checkpoint is returned as invalid so the scanner can
+          // rebuild it from the available consecutive OHLCV history.
+        }
+        try {
+          pendingHourlyCandle = row.pending_1h_candle_json
+            ? JSON.parse(row.pending_1h_candle_json)
+            : null;
+        } catch {
+          // Pending legacy data is not used by the current HARSI calculation.
+        }
         states[row.symbol] = {
           symbol: row.symbol,
           timeframe: row.timeframe,
-          state: JSON.parse(row.state_json),
+          state,
           processedCandles: Number(row.processed_candles) || 0,
           calculationVersion: row.calculation_version,
           lastCandleOpenTime,
-          pendingHourlyCandle: row.pending_1h_candle_json
-            ? JSON.parse(row.pending_1h_candle_json)
-            : null
+          pendingHourlyCandle
         };
       }
       return states;
