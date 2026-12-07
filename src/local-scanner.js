@@ -319,6 +319,10 @@ export async function getLocalHistoricalCandles(store, mexc, symbol, currentOpen
   if (hasCompleteCandleWindow(cached, requiredHistoryCandles, expectedLastOpen, intervalMs)) {
     addScanCount(timingMetrics, "historyExpectedCandles", requiredHistoryCandles);
     addScanCount(timingMetrics, "historyCachedCandles", requiredHistoryCandles);
+    addScanCount(timingMetrics, "historyMissingCandles", 0);
+    addScanCount(timingMetrics, "historyMissingRanges", 0);
+    addScanCount(timingMetrics, "historyRemainingMissingCandles", 0);
+    addScanCount(timingMetrics, "historyRemainingMissingRanges", 0);
     addScanCount(timingMetrics, "historyCompleteCacheSymbols");
     return {
       candles: getConsecutiveCandleTail(cached, expectedLastOpen, intervalMs),
