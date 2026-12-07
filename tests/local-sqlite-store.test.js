@@ -48,12 +48,13 @@ test("schema creates mexc_harsi_ram and removes legacy raw-candle and checkpoint
   for (const oldTable of [
     "mexc_futures_ohlcv_5m", "mexc_futures_ohlcv_15m",
     "mexc_futures_ohlcv_1h", "mexc_futures_ohlcv_4h",
-    "mexc_incremental_harsi_state", "mexc_price_filter_candles"
+    "mexc_incremental_harsi_state"
   ]) {
     assert.match(sql, new RegExp("DROP TABLE IF EXISTS " + oldTable));
     assert.doesNotMatch(sql, new RegExp("CREATE TABLE IF NOT EXISTS " + oldTable));
   }
   assert.match(sql, /CREATE TABLE IF NOT EXISTS mexc_daily_vwap/);
+  assert.match(sql, /CREATE TABLE IF NOT EXISTS mexc_price_filter_candles/);
 });
 
 test("HARSI RAM persistence replaces prior values with the latest eighteen calculated outputs", async () => {
@@ -63,8 +64,7 @@ test("HARSI RAM persistence replaces prior values with the latest eighteen calcu
   await store.beginScanTransaction();
   const rows = Array.from({ length: 18 }, (_, i) => outputRow(i));
   const count = await store.persistHarsiRamBatch([{
-    symbol: "BTC_USDT", timeframe: "Min5", rows,
-    candleClose: 123.45, previousCandleClose: 122.5
+    symbol: "BTC_USDT", timeframe: "Min5", rows
   }]);
   assert.equal(count, 1);
   assert.equal(db.sets.length, 1);
@@ -77,8 +77,7 @@ test("HARSI RAM persistence replaces prior values with the latest eighteen calcu
   assert.ok(inserts.every((op) => /INSERT INTO mexc_harsi_ram/.test(op.statement)));
   assert.deepEqual(inserts[0].values.slice(0, 4), ["BTC_USDT", "Min5", rows[0].open_time, rows[0].close_time]);
   assert.equal(inserts.at(-1).values[11], 69);
-  assert.equal(inserts.at(-1).values[12], 123.45);
-  assert.equal(inserts.at(-1).values[13], 122.5);
+  assert.equal(inserts.at(-1).values.length, 12);
   await store.rollbackScanTransaction();
   assert.deepEqual(db.events, ["begin", "rollback"]);
 });
@@ -89,8 +88,7 @@ test("HARSI RAM accepts fewer than eighteen rows for newly listed symbols", asyn
   await store.initialize();
   await store.beginScanTransaction();
   await store.persistHarsiRamBatch([{
-    symbol: "NEW_USDT", timeframe: "Min240", rows: [outputRow(0), outputRow(1)],
-    candleClose: 10, previousCandleClose: 9
+    symbol: "NEW_USDT", timeframe: "Min240", rows: [outputRow(0), outputRow(1)]
   }]);
   assert.equal(db.sets[0].set.length, 3);
   await store.rollbackScanTransaction();
@@ -112,21 +110,44 @@ test("HARSI RAM rejects invalid timeframes, empty rows and more than eighteen ro
   await store.rollbackScanTransaction();
 });
 
-test("HARSI RAM result lookup returns saved HA close, candle prices and shared daily VWAP", async () => {
+test("HARSI RAM result lookup returns only HARSI output and shared daily VWAP", async () => {
   const db = fakeConnection();
   db.queryRows = [{
     symbol: "BTC_USDT", last_candle_open_time: "2026-12-01T00:00:00.000Z",
-    ha_close: 51.2, candle_close: 123, previous_candle_close: 122, vwap_daily: 120
+    ha_close: 51.2, vwap_daily: 120
   }];
   const store = createLocalSqliteStore(db);
   const rows = await store.getHarsiRamResultsBatch(["BTC_USDT"], "Min60", "2026-12-01");
   assert.deepEqual(rows.BTC_USDT, {
     symbol: "BTC_USDT", timeframe: "Min60",
     candleOpenTime: "2026-12-01T00:00:00.000Z",
-    haClose: 51.2, candleClose: 123, previousCandleClose: 122, vwapDaily: 120
+    haClose: 51.2, vwapDaily: 120
   });
   assert.match(db.queries[0].statement, /FROM mexc_harsi_ram/);
   assert.match(db.queries[0].statement, /LEFT JOIN mexc_daily_vwap/);
+});
+
+test("price filter stores and reads exactly the latest two raw candles separately", async () => {
+  const db = fakeConnection();
+  const store = createLocalSqliteStore(db);
+  await store.initialize();
+  await store.beginScanTransaction();
+  const candles = [outputRow(0), outputRow(1)].map((row, index) => ({
+    ...row, open_price: 10 + index, high_price: 12 + index,
+    low_price: 9 + index, close_price: 11 + index
+  }));
+  await store.persistPriceFilterCandles([{
+    symbol: "BTC_USDT", timeframe: "Min15", candles
+  }]);
+  const ops = db.sets[0].set;
+  assert.equal(ops.length, 3);
+  assert.match(ops[0].statement, /DELETE FROM mexc_price_filter_candles/);
+  assert.ok(ops.slice(1).every((op) => /INSERT INTO mexc_price_filter_candles/.test(op.statement)));
+  db.queryRows = [{ symbol: "BTC_USDT", candle_close: 12, previous_candle_close: 11 }];
+  const prices = await store.getPriceFilterResultsBatch(["BTC_USDT"], "Min15");
+  assert.deepEqual(prices.BTC_USDT, { candleClose: 12, previousCandleClose: 11 });
+  assert.match(db.queries.at(-1).statement, /FROM mexc_price_filter_candles/);
+  await store.rollbackScanTransaction();
 });
 
 test("Daily VWAP and timeframe refresh metadata remain persisted independently", async () => {
