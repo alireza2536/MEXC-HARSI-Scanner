@@ -48,6 +48,7 @@ function loadRender() {
     renderRows() {},
     renderNewCoins() {},
     renderScanErrors() {},
+    renderConnectionDiagnostics() {},
     addDisplayError() {},
     toEnglishDigits: value => String(value)
   };
