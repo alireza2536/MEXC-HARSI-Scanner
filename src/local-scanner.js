@@ -220,63 +220,7 @@ function isRetryableHistoryRequestError(error) {
   return false;
 }
 
-// Coalesce the active workers' history reads into bounded multi-symbol queries.
-// Each returned symbol keeps its own latest N candles; groups never mix histories.
-export function createHistoricalCandleBatchLoader(store, beforeOpenTime, limit = null, timeframe = "Min15", timingMetrics = null) {
-  const historyLimit = limit ?? getHistoryCandleLimit(timeframe);
-  const pending = [];
-  let scheduled = false;
-
-  async function flush() {
-    scheduled = false;
-    const requests = pending.splice(0);
-    for (let offset = 0; offset < requests.length; offset += HISTORICAL_READ_BATCH_SIZE) {
-      const group = requests.slice(offset, offset + HISTORICAL_READ_BATCH_SIZE);
-      const symbols = group.map((request) => request.symbol);
-      try {
-        let histories;
-        if (typeof store.getHistoricalCandlesBatch === "function") {
-          const readStartedAt = scanTimer();
-          try {
-            histories = await store.getHistoricalCandlesBatch(
-              symbols, beforeOpenTime, historyLimit, timeframe
-            );
-          } finally {
-            addScanTiming(timingMetrics, "sqliteHistoryReadMs", scanTimer() - readStartedAt, symbols.length);
-          }
-        } else {
-          histories = Object.create(null);
-          const readStartedAt = scanTimer();
-          try {
-            const values = await Promise.all(symbols.map((symbol) =>
-              store.getHistoricalCandles(symbol, beforeOpenTime, historyLimit, timeframe)
-            ));
-            for (let index = 0; index < symbols.length; index += 1) {
-              histories[symbols[index]] = values[index];
-            }
-          } finally {
-            addScanTiming(timingMetrics, "sqliteHistoryReadMs", scanTimer() - readStartedAt, symbols.length);
-          }
-        }
-        for (const request of group) {
-          request.resolve(histories?.[request.symbol] || []);
-        }
-      } catch (error) {
-        for (const request of group) request.reject(error);
-      }
-    }
-  }
-
-  return (symbol) => new Promise((resolve, reject) => {
-    pending.push({ symbol, resolve, reject });
-    if (!scheduled) {
-      scheduled = true;
-      queueMicrotask(() => { void flush(); });
-    }
-  });
-}
-
-export async function getLocalHistoricalCandles(store, mexc, symbol, currentOpen, signal, timeframe, candleSeconds, historicalLoader = null, timingMetrics = null) {
+export async function getLocalHistoricalCandles(mexc, symbol, currentOpen, signal, timeframe, candleSeconds, timingMetrics = null) {
   if (signal?.aborted) throw new DOMException("Scan was stopped.", "AbortError");
   const intervalMs = candleSeconds * 1000;
   const historyLimit = getHistoryCandleLimit(timeframe);
@@ -508,8 +452,7 @@ export async function runLocalHarsiScan({ mexc, store, maxPrice, nowMs, eligible
       const contract = contracts[index];
       try {
         const history = await getLocalHistoricalCandles(
-          store, mexc, contract.symbol, currentOpen, signal, timeframe, candleSeconds,
-          historicalLoader,
+          mexc, contract.symbol, currentOpen, signal, timeframe, candleSeconds,
           timingMetrics
         );
         throwIfAborted();
