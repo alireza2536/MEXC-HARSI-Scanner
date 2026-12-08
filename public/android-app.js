@@ -177,6 +177,9 @@ async function startAndroidLocalAppOnce({ onStatus } = {}) {
   let finalizationWatchdog = null;
   let cancelRequested = false;
   let commitStarted = false;
+  // A failed rollback keeps the SQLite transaction active. Require a successful
+  // retry before allowing another scan to begin.
+  let rollbackRecoveryRequired = false;
   // Only persisted successful-refresh state is authoritative at startup.
   // If SQLite failed, scanning remains blocked and no refresh time is inferred.
   let startupClockRetryTimer = null;
@@ -825,8 +828,9 @@ async function startAndroidLocalAppOnce({ onStatus } = {}) {
         }
       }
       if (rollbackError) {
+        rollbackRecoveryRequired = true;
         activeJob = "failed";
-        lastError = "بازگردانی تراکنش SQLite ناموفق بود: " + (rollbackError?.message || String(rollbackError));
+        lastError = "بازگردانی تراکنش SQLite ناموفق بود؛ پیش از اسکن بعدی دوباره تلاش می‌شود: " + (rollbackError?.message || String(rollbackError));
         currentProgress = null;
       } else if (error.name === "MexcNetworkError") {
         activeJob = "paused";
@@ -920,6 +924,20 @@ async function startAndroidLocalAppOnce({ onStatus } = {}) {
       }
       if (startupReadiness.mexcClock !== "ready" || !Number.isFinite(serverNowMs) || serverNowMs <= 0) {
         throw new Error("ساعت سرور MEXC هنوز دریافت نشده است؛ تا دریافت ساعت معتبر، اسکن شروع نمی‌شود.");
+      }
+
+      if (rollbackRecoveryRequired) {
+        console.warn("[Harsi SQLite] previous rollback was not confirmed; retrying before new scan");
+        try {
+          await store.rollbackScanTransaction();
+          rollbackRecoveryRequired = false;
+          console.info("[Harsi SQLite] previous scan transaction rollback confirmed");
+        } catch (error) {
+          throw new Error(
+            "تراکنش قبلی SQLite هنوز بسته نشده است؛ اسکن جدید آغاز نشد. دوباره «بروزرسانی» را بزنید تا بازگردانی مجدداً تلاش شود. جزئیات: " +
+            (error?.message || String(error))
+          );
+        }
       }
 
       if (serviceStopUnconfirmed) {
