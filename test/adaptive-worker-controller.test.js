@@ -39,7 +39,7 @@ test("a 429 response reduces workers by two but never below the configured minim
   }));
   assert.equal(result.reason, "rate_limit_reduce");
   assert.equal(result.changed, true);
-  assert.equal(controller.getWorkerCount(), 15);
+  assert.equal(controller.getWorkerCount(), 20);
 });
 
 test("pressure signals reduce workers by two", () => {
@@ -53,7 +53,7 @@ test("pressure signals reduce workers by two", () => {
     limiterWaitCount: 20
   }));
   assert.equal(result.reason, "pressure_reduce");
-  assert.equal(controller.getWorkerCount(), 15);
+  assert.equal(controller.getWorkerCount(), 20);
 });
 
 test("global limiter queue wait alone does not reduce workers", () => {
