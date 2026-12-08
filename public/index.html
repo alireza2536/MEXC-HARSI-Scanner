@@ -1406,11 +1406,20 @@ function render(job){
     latestProgress=null;
   }
   const showUpdateStats=scanActive;
-  document.querySelector(".progress-details").style.display=showUpdateStats?"flex":"none";
-  if(showUpdateStats&&Number.isFinite(Number(job.startedAt))){
-    elapsedStartedAt=Number(job.startedAt);
+  const progressDetails=document.querySelector(".progress-details");
+  if(progressDetails) progressDetails.style.display=showUpdateStats?"flex":"none";
+  if(showUpdateStats){
+    // Some native status snapshots may omit startedAt during startup. Start a
+    // local fallback clock once, then keep it stable across all timeframe updates.
+    const reportedStart=Number(job.startedAt);
+    if(elapsedStartedAt===null){
+      elapsedStartedAt=Number.isFinite(reportedStart)&&reportedStart>0?reportedStart:Date.now();
+    }else if(Number.isFinite(reportedStart)&&reportedStart>0&&reportedStart<elapsedStartedAt){
+      // Prefer the authoritative scan start if it arrives after an early snapshot.
+      elapsedStartedAt=reportedStart;
+    }
     updateElapsedTime();
-  }else if(!showUpdateStats){
+  }else{
     elapsedStartedAt=null;
   }
   const timeframeProgressEl=document.getElementById?.("timeframeProgress");
