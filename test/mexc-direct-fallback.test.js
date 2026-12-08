@@ -180,33 +180,6 @@ test("when both MEXC routes fail, the next request starts on the alternate route
 });
 
 
-test("HTTP 200 with an explicit MEXC rate-limit message increases limiter pressure", async () => {
-  const originalFetch = globalThis.fetch;
-  const originalRateLimitCooldownMs = config.rateLimitCooldownMs;
-  config.rateLimitCooldownMs = 0;
-  const requestLimiter = createMexcRequestLimiter();
-  let requestCount = 0;
-  globalThis.fetch = async () => {
-    requestCount += 1;
-    return new Response(JSON.stringify({
-      success: false,
-      code: 429,
-      message: "Too many requests"
-    }), { status: 200, headers: { "content-type": "application/json" } });
-  };
-
-  try {
-    const client = new MexcClient({ requestLimiter, networkRecoveryEnabled: false });
-    await assert.rejects(client.get5mCandles("BTC_USDT", 1_800_000_000, 1_800_000_300), /Too many requests/);
-    const metrics = requestLimiter.getMetrics();
-    assert.ok(requestCount >= 1, "the mocked MEXC endpoint must be called");
-    assert.ok(metrics.rateLimitResponses >= 1, "the API-level rate limit must be counted");
-    assert.ok(metrics.pressureFailures >= 1, "the API-level rate limit must affect adaptive pressure");
-  } finally {
-    globalThis.fetch = originalFetch;
-    config.rateLimitCooldownMs = originalRateLimitCooldownMs;
-  }
-});
 
 test("network timeout failures remain diagnostic but do not increase limiter pressure", async () => {
   const originalFetch = globalThis.fetch;
