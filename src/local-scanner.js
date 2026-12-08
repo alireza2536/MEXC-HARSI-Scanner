@@ -435,6 +435,7 @@ export async function runLocalHarsiScan({ mexc, store, maxPrice, nowMs, eligible
   // Keep only today's closed 15m candle references until every symbol has
   // completed its main fetch/scan phase; VWAP is calculated in one later pass.
   const dailyVwapRowsBySymbol = timeframe === "Min15" ? new Map() : null;
+  const dailyVwapValuesBySymbol = timeframe === "Min15" ? new Map() : null;
   let persistQueue = Promise.resolve();
   let persistenceError = null;
 
@@ -584,16 +585,25 @@ export async function runLocalHarsiScan({ mexc, store, maxPrice, nowMs, eligible
         }
 
         if (timeframe === "Min15") {
-          const vwap = await getSharedDailyVwap({
-            mexc, symbol: contract.symbol, serverNowMs, nowSeconds,
-            cache: dailyVwapCache,
-            cachedCandles: incrementalHistory.availableCandles,
-            timingMetrics
-          });
-          dailyVwapRowsBySymbol.set(contract.symbol, {
-            symbol: contract.symbol, utc_date: vwap.utc_date,
-            vwap_daily: vwap.vwap_daily, daily_candle_count: vwap.daily_candle_count
-          });
+          const utcDate = new Date(serverNowMs).toISOString().slice(0, 10);
+          let vwap = incrementalHistory.unchanged && typeof store.getDailyVwap === "function"
+            ? await store.getDailyVwap(contract.symbol, utcDate)
+            : null;
+          if (!vwap) {
+            const vwapStartedAt = scanTimer();
+            vwap = await getSharedDailyVwap({
+              mexc, symbol: contract.symbol, serverNowMs, nowSeconds,
+              cache: dailyVwapCache,
+              cachedCandles: incrementalHistory.availableCandles,
+              timingMetrics
+            });
+            addScanTiming(timingMetrics, "dailyVwapCalculationMs", scanTimer() - vwapStartedAt);
+            dailyVwapRowsBySymbol.set(contract.symbol, {
+              symbol: contract.symbol, utc_date: vwap.utc_date,
+              vwap_daily: vwap.vwap_daily, daily_candle_count: vwap.daily_candle_count
+            });
+          }
+          dailyVwapValuesBySymbol.set(contract.symbol, vwap.vwap_daily ?? null);
         }
 
         if (incrementalHistory.unchanged) {
@@ -719,7 +729,7 @@ export async function runLocalHarsiScan({ mexc, store, maxPrice, nowMs, eligible
     publishProgress(null, "calculating_vwap");
     const calculationStartedAt = scanTimer();
     const dailyVwapRows = [...dailyVwapRowsBySymbol.values()];
-    addScanTiming(timingMetrics, "dailyVwapCalculationMs", scanTimer() - calculationStartedAt, dailyVwapRows.length);
+    addScanTiming(timingMetrics, "dailyVwapRowsPreparedMs", scanTimer() - calculationStartedAt, dailyVwapRows.length);
     throwIfAborted();
 
     publishProgress(null, "saving_vwap");
@@ -733,7 +743,7 @@ export async function runLocalHarsiScan({ mexc, store, maxPrice, nowMs, eligible
     }
     throwIfAborted();
 
-    const vwapBySymbol = new Map(dailyVwapRows.map((row) => [row.symbol, row.vwap_daily]));
+    const vwapBySymbol = dailyVwapValuesBySymbol;
     for (const result of results) {
       if (result.timeframe !== "Min15") continue;
       result.vwapDaily = vwapBySymbol.get(result.symbol) ?? null;
