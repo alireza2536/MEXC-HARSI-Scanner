@@ -558,21 +558,39 @@ export function createLocalSqliteStore(sqliteConnection) {
               || !Array.isArray(item.candles) || item.candles.length < 1 || item.candles.length > 2) {
             throw new TypeError("Each price-filter result must contain one or two candles.");
           }
-          operations.push({statement:"DELETE FROM mexc_price_filter_candles WHERE symbol=? AND timeframe=?",
-            values:[item.symbol,item.timeframe]});
+          const candleValues = [];
+          const openTimes = [];
           for (const candle of item.candles) {
-            const openTime=candle?.open_time, closeTime=candle?.close_time;
-            const fields=["open_price","high_price","low_price","close_price"];
-            if (typeof openTime!=="string" || !Number.isFinite(Date.parse(openTime))
-                || typeof closeTime!=="string" || !Number.isFinite(Date.parse(closeTime))
-                || !fields.every((field)=>Number.isFinite(Number(candle[field])))) {
+            const openTime = candle?.open_time, closeTime = candle?.close_time;
+            const fields = ["open_price", "high_price", "low_price", "close_price"];
+            if (typeof openTime !== "string" || !Number.isFinite(Date.parse(openTime))
+                || typeof closeTime !== "string" || !Number.isFinite(Date.parse(closeTime))
+                || !fields.every((field) => Number.isFinite(Number(candle[field])))) {
               throw new TypeError("Invalid price-filter candle.");
             }
-            operations.push({statement:`INSERT INTO mexc_price_filter_candles
-              (symbol,timeframe,open_time,close_time,open_price,high_price,low_price,close_price)
-              VALUES (?,?,?,?,?,?,?,?)`,
-              values:[item.symbol,item.timeframe,openTime,closeTime,candle.open_price,candle.high_price,candle.low_price,candle.close_price]});
+            openTimes.push(openTime);
+            candleValues.push(
+              item.symbol, item.timeframe, openTime, closeTime,
+              candle.open_price, candle.high_price, candle.low_price, candle.close_price
+            );
           }
+          const rowPlaceholders = item.candles.map(() => "(?,?,?,?,?,?,?,?)").join(",");
+          operations.push({
+            statement: `INSERT INTO mexc_price_filter_candles
+              (symbol,timeframe,open_time,close_time,open_price,high_price,low_price,close_price)
+              VALUES ${rowPlaceholders}
+              ON CONFLICT(symbol,timeframe,open_time) DO UPDATE SET
+                close_time=excluded.close_time, open_price=excluded.open_price,
+                high_price=excluded.high_price, low_price=excluded.low_price,
+                close_price=excluded.close_price, updated_at=CURRENT_TIMESTAMP`,
+            values: candleValues
+          });
+          const deletePlaceholders = openTimes.map(() => "?").join(",");
+          operations.push({
+            statement: `DELETE FROM mexc_price_filter_candles
+              WHERE symbol=? AND timeframe=? AND open_time NOT IN (${deletePlaceholders})`,
+            values: [item.symbol, item.timeframe, ...openTimes]
+          });
         }
         await executeScanOperations(operations,signal);
         return items.length;
