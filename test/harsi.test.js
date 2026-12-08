@@ -89,7 +89,7 @@ function legacyArrayHarsi(candles, rsiLength = RSI_LENGTH) {
       ha_low: Math.min(lowValueRsi, haOpenValue, haCloseValue),
       ha_close: haCloseValue,
       scan_match: null,
-      calculation_version: `jayrogers-harsi-wilder-rsi-${rsiLength}-v1`
+      calculation_version: `jayrogers-harsi-wilder-rsi-${rsiLength}-${rsiLength === HARSI_MIN5_RSI_LENGTH ? "v2" : "v1"}`
     });
   }
   return rows;
