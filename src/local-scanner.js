@@ -162,8 +162,8 @@ function log(event, details = {}) {
 function classifyScanError(error) {
   const message = String(error?.message || error || "Unknown error");
   const code = String(error?.code || "");
-  if (/HTTP\s*(?:429|510)|rate.?limit|too many requests|频率/i.test(message)) return "mexc_limit";
-  if (/timed?\s*out|timeout|ETIMEDOUT/i.test(message)) return "timeout";
+  if (/HTTP\\s*(?:429|510)|rate.?limit|too many requests|频率/i.test(message)) return "mexc_limit";
+  if (/timed?\\s*out|timeout|ETIMEDOUT/i.test(message)) return "timeout";
   if (/network|fetch failed|failed to fetch|ECONN|ENOTFOUND|socket|internet/i.test(message)) return "network";
   if (/INVALID_ROLLING_4H_WINDOW|did not return|not ready|OHLC|invalid response/i.test(code + " " + message)) return "invalid_data";
   if (/database|sqlite|SQLITE|storage|persist/i.test(message)) return "storage";
@@ -207,8 +207,8 @@ function isRetryableHistoryRequestError(error) {
     if (/device is offline|device offline|aborted by shared network pause|internet .*disconnected/i.test(message)) {
       return false;
     }
-    if (/\bMEXC HTTP 5\d\d\b/i.test(message)
-        || /timed?\s*out|timeout|ETIMEDOUT|signal timed out/i.test(message)
+    if (/\\bMEXC HTTP 5\\d\\d\\b/i.test(message)
+        || /timed?\\s*out|timeout|ETIMEDOUT|signal timed out/i.test(message)
         || /failed to fetch|network request failed|load failed|ECONN(?:RESET|REFUSED|ABORTED)?|ENOTFOUND|EAI_AGAIN|socket hang up|network error/i.test(message)) {
       return true;
     }
@@ -402,7 +402,7 @@ export async function runLocalHarsiScan({ mexc, store, maxPrice, nowMs, eligible
     currentCandleOpen: currentOpen
   });
 
-    let nextIndex = 0;
+  let nextIndex = 0;
   let historyCacheHits = 0;
   let historyBackfills = 0;
   let failedContracts = 0;
@@ -510,8 +510,7 @@ export async function runLocalHarsiScan({ mexc, store, maxPrice, nowMs, eligible
             candleClose: item.current.close_price,
             previousCandleClose: item.previous?.close_price ?? null,
             haClose: item.currentHarsi?.ha_close ?? null,
-            ...(timeframe !== "Min15" ? { vwapDaily: item.dailyVwapForResult ?? null } : {}),
-            ...(timeframe === "Min15" ? { vwapDaily: null } : {}),
+            vwapDaily: timeframe === "Min15" ? null : item.dailyVwapForResult ?? null,
             candleOpenTime: item.current.open_time
           });
           pendingProgressResults.push(results[results.length - 1]);
@@ -622,8 +621,7 @@ export async function runLocalHarsiScan({ mexc, store, maxPrice, nowMs, eligible
           results.push({ timeframe, symbol: contract.symbol, lastPrice: contract.lastPrice,
             candleClose: current.close_price, previousCandleClose: previous?.close_price ?? null,
             haClose: currentHarsi?.ha_close ?? null,
-            ...(timeframe !== "Min15" ? { vwapDaily: dailyVwapForResult } : {}),
-            ...(timeframe === "Min15" ? { vwapDaily: null } : {}),
+            vwapDaily: timeframe === "Min15" ? null : dailyVwapForResult ?? null,
             candleOpenTime: current.open_time });
           pendingProgressResults.push(results.at(-1));
           processedContracts += 1;
