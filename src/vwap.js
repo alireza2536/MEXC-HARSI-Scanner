@@ -25,7 +25,7 @@ export function buildDailyVwapAccumulator(candles, utcDate, expectedCount) {
     utc_date: utcDate, sum_price_volume: sumPriceVolume, sum_volume: sumVolume,
     daily_candle_count: count, last_open_time: lastOpenTime,
     is_valid: isValid,
-    vwap_daily: isValid ? sumPriceVolume / sumVolume : null
+    vwap_daily: sumVolume > 0 ? sumPriceVolume / sumVolume : null
   };
 }
 
