@@ -165,7 +165,7 @@ test("Min15 builds and persists shared daily VWAP separately from HARSI RAM resu
   const timeframe = "Min15";
   const nowMs = Date.parse("2026-12-02T03:05:00.000Z");
   const currentOpen = Math.floor(nowMs/1000/900)*900;
-  const history = candles(symbol,timeframe,currentOpen-900,20);
+  const history = candles(symbol,timeframe,currentOpen-900,400);
   const harsiWrites = [];
   const vwapWrites = [];
   const priceWrites = [];
@@ -186,7 +186,7 @@ test("Min15 builds and persists shared daily VWAP separately from HARSI RAM resu
     workerCount:1,minWorkerCount:1,maxWorkerCount:1
   });
   assert.equal(summary.updatedContracts,1);
-  assert.equal(harsiWrites[0].rows.length,6);
+  assert.equal(harsiWrites[0].rows.length,18);
   assert.equal(priceWrites[0].candles.length,2);
   assert.equal(vwapWrites.length,1);
   assert.equal(vwapWrites[0].symbol,symbol);
@@ -248,8 +248,8 @@ test("Min15, Min60 and Min240 scans incrementally process only newly closed cand
     const symbol = `INCREMENTAL_${timeframe}_USDT`;
     const firstNow = Date.parse("2026-12-01T12:05:00.000Z");
     const firstOpen = Math.floor(firstNow / 1000 / interval) * interval;
-    const initialCandles = candles(symbol, timeframe, firstOpen - interval, 40);
-    const initial = calculateHarsiWithState(initialCandles, null, 14);
+    const initialCandles = candles(symbol, timeframe, firstOpen - interval, 400);
+    const initial = calculateHarsiWithState(initialCandles, null, HARSI_MIN5_RSI_LENGTH);
     const savedCandles = initialCandles.slice(-2);
     const savedRows = initial.rows.slice(-18);
     const nextNow = firstNow + 2 * interval * 1000;
@@ -307,7 +307,7 @@ test("Min15, Min60 and Min240 scans incrementally process only newly closed cand
     assert.equal(states.length, 1, timeframe);
     assert.equal(states[0].timeframe, timeframe);
     assert.equal(states[0].state.calculationVersion, "jayrogers-harsi-wilder-rsi-210-v2", timeframe);
-    assert.equal(states[0].state.processedCandles, 42, timeframe);
+    assert.equal(states[0].state.processedCandles, 402, timeframe);
     assert.equal(priceWrites.length, 1, timeframe);
     assert.equal(priceWrites[0].timeframe, timeframe);
     assert.equal(priceWrites[0].candles.length, 2, timeframe);
@@ -321,8 +321,8 @@ test("unchanged Min15, Min60 and Min240 scans avoid candle requests and HARSI wr
     const symbol = `UNCHANGED_${timeframe}_USDT`;
     const nowMs = Date.parse("2026-12-01T12:05:00.000Z");
     const currentOpen = Math.floor(nowMs / 1000 / interval) * interval;
-    const history = candles(symbol, timeframe, currentOpen - interval, 40);
-    const calculated = calculateHarsiWithState(history, null, 14);
+    const history = candles(symbol, timeframe, currentOpen - interval, 400);
+    const calculated = calculateHarsiWithState(history, null, HARSI_MIN5_RSI_LENGTH);
     const savedCandles = history.slice(-2);
     let requests = 0, harsiWrites = 0, stateWrites = 0, priceWrites = 0, vwapWrites = 0;
     const store = {
