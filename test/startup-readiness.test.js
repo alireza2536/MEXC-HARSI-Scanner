@@ -97,6 +97,6 @@ test("HARSI batch persistence uses one multi-row INSERT per symbol and keeps sca
   assert.match(body, /item\.rows\.map\(\(\) => "\(\?,\?,\?,\?,\?,\?,\?,\?,\?,\?,\?,\?\)"\)/);
   assert.match(body, /VALUES \$\{rowPlaceholders\}/);
   assert.match(body, /rowValues\.push\(item\.symbol,item\.timeframe/);
-  assert.doesNotMatch(body, /for\s*\(const row of item\.rows\)\s*\{[\s\S]*?operations\.push\(\s*\{\s*statement:\s*\x60INSERT INTO mexc_harsi_ram/);
+  assert.equal((body.match(/operations\.push\(/g) || []).length, 2, "one delete and one insert operation per symbol");
   assert.match(body, /executeScanOperations\(operations, signal\)/);
 });
