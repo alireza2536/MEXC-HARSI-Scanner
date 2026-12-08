@@ -8,55 +8,106 @@ import {
 } from "./candle-history-cache.js";
 import { buildDailyVwapAccumulator } from "./vwap.js";
 
-export async function getSharedDailyVwap({ mexc, symbol, serverNowMs, nowSeconds, cache = new Map(), cachedCandles = null, timingMetrics = null }) {
+export async function getSharedDailyVwap({
+  mexc, symbol, serverNowMs, nowSeconds, cache = new Map(),
+  cachedCandles = null, existingAccumulator = null, timingMetrics = null
+}) {
   const utcDayStart = new Date(serverNowMs);
   utcDayStart.setUTCHours(0, 0, 0, 0);
   const utcDate = utcDayStart.toISOString().slice(0, 10);
   const dayStartSeconds = Math.floor(utcDayStart.getTime() / 1000);
   const effectiveNowSeconds = Number.isFinite(nowSeconds)
-    ? nowSeconds
-    : Math.floor(serverNowMs / 1000);
-  // MEXC timestamps 15m candles by their open time. At 12:30 UTC,
-  // 12:15 is the latest fully closed candle; 12:30 is still forming.
+    ? nowSeconds : Math.floor(serverNowMs / 1000);
   const lastClosed15mOpen = Math.floor(effectiveNowSeconds / 900) * 900 - 900;
   const cacheKey = `${symbol}|${utcDate}`;
 
   if (!cache.has(cacheKey)) {
     const request = (async () => {
-      // Before 00:15 UTC, no 15m candle from the current UTC day is closed.
       if (lastClosed15mOpen < dayStartSeconds) {
-        return { utc_date: utcDate, vwap_daily: null, daily_candle_count: 0 };
+        return { utc_date: utcDate, vwap_daily: null, daily_candle_count: 0,
+          sum_price_volume: 0, sum_volume: 0, last_open_time: null, is_valid: false };
       }
 
-      // Reuse the already loaded 15m history only when every expected closed
-      // candle for the UTC day is present and valid. Otherwise fall back to
-      // the dedicated daily request so a gap can never silently skew VWAP.
       const expectedCount = Math.floor((lastClosed15mOpen - dayStartSeconds) / 900) + 1;
-      const dayStartMs = dayStartSeconds * 1000;
+      const lastClosedIso = new Date(lastClosed15mOpen * 1000).toISOString();
       const intervalMs = 900000;
-      // The 15m history is normally chronological, but place candles by their
-      // expected slot so gaps, duplicates, and out-of-order rows are handled
-      // without building temporary Sets or filtered arrays.
+
+      // Reuse a validated SQLite accumulator and request only candles after
+      // its last committed 15m candle. Any mismatch triggers a full-day rebuild.
+      if (existingAccumulator?.is_valid === true
+          && Number.isFinite(existingAccumulator.sum_price_volume)
+          && Number.isFinite(existingAccumulator.sum_volume)
+          && existingAccumulator.sum_volume > 0
+          && Number.isInteger(existingAccumulator.daily_candle_count)) {
+        const previousCount = existingAccumulator.daily_candle_count;
+        const previousLastMs = Date.parse(existingAccumulator.last_open_time || "");
+        const expectedPreviousCount = Math.max(0, expectedCount - 1);
+        if (previousCount === expectedCount && previousLastMs === lastClosed15mOpen * 1000) {
+          return {
+            utc_date: utcDate,
+            sum_price_volume: existingAccumulator.sum_price_volume,
+            sum_volume: existingAccumulator.sum_volume,
+            daily_candle_count: previousCount,
+            last_open_time: lastClosedIso,
+            is_valid: true,
+            vwap_daily: existingAccumulator.sum_price_volume / existingAccumulator.sum_volume
+          };
+        }
+
+        const nextCount = expectedCount - previousCount;
+        const expectedPreviousLast = nextCount > 0
+          ? lastClosed15mOpen * 1000 - nextCount * intervalMs
+          : lastClosed15mOpen * 1000;
+        if (nextCount > 0 && previousCount === expectedCount - nextCount
+            && previousCount === Math.floor((previousLastMs - dayStartSeconds * 1000) / intervalMs) + 1
+            && previousLastMs === expectedPreviousLast) {
+          const startSeconds = Math.floor(previousLastMs / 1000) + 900;
+          const requestStartedAt = scanTimer();
+          let response;
+          try {
+            response = await mexc.getCandles(symbol, "Min15", startSeconds, lastClosed15mOpen);
+          } finally {
+            addScanTiming(timingMetrics, "mexcCandleRequestMs", scanTimer() - requestStartedAt);
+          }
+          const delta = (response || []).filter((candle) => {
+            const open = Date.parse(candle?.open_time);
+            return Number.isFinite(open) && open >= startSeconds * 1000
+              && open <= lastClosed15mOpen * 1000;
+          });
+          const deltaAccumulator = buildDailyVwapAccumulator(delta, utcDate, nextCount);
+          const expectedFirstOpen = previousLastMs + intervalMs;
+          if (deltaAccumulator.is_valid && delta.length === nextCount
+              && Date.parse(delta[0]?.open_time) === expectedFirstOpen
+              && Date.parse(delta.at(-1)?.open_time) === lastClosed15mOpen * 1000) {
+            const sumPriceVolume = existingAccumulator.sum_price_volume + deltaAccumulator.sum_price_volume;
+            const sumVolume = existingAccumulator.sum_volume + deltaAccumulator.sum_volume;
+            return {
+              utc_date: utcDate,
+              sum_price_volume: sumPriceVolume,
+              sum_volume: sumVolume,
+              daily_candle_count: expectedCount,
+              last_open_time: lastClosedIso,
+              is_valid: sumVolume > 0,
+              vwap_daily: sumVolume > 0 ? sumPriceVolume / sumVolume : null
+            };
+          }
+        }
+      }
+
+      // Initial build or any gap/corrupt accumulator: verify the whole UTC day.
+      const dayStartMs = dayStartSeconds * 1000;
       const dayCandles = new Array(expectedCount);
       let cachedDayCount = 0;
       let completeCachedDay = Array.isArray(cachedCandles);
       if (completeCachedDay) {
         for (const candle of cachedCandles) {
           const openTime = Date.parse(candle?.open_time);
-          if (!Number.isFinite(openTime)
-              || openTime < dayStartMs
+          if (!Number.isFinite(openTime) || openTime < dayStartMs
               || openTime > lastClosed15mOpen * 1000) continue;
-
           const offset = openTime - dayStartMs;
-          if (offset % intervalMs !== 0) {
-            completeCachedDay = false;
-            break;
-          }
+          if (offset % intervalMs !== 0) { completeCachedDay = false; break; }
           const index = offset / intervalMs;
-          if (dayCandles[index] !== undefined) {
-            completeCachedDay = false;
-            break;
-          }
+          if (dayCandles[index] !== undefined) { completeCachedDay = false; break; }
           dayCandles[index] = candle;
           cachedDayCount += 1;
         }
@@ -64,35 +115,25 @@ export async function getSharedDailyVwap({ mexc, symbol, serverNowMs, nowSeconds
       completeCachedDay = completeCachedDay && cachedDayCount === expectedCount;
       if (completeCachedDay) {
         for (let index = 0; index < expectedCount; index += 1) {
-          if (!dayCandles[index] || !hasValidCandleOhlc(dayCandles[index])) {
+          if (!dayCandles[index] || !hasValidCandleOhlc(dayCandles[index])
+              || !(Number(candleVolume(dayCandles[index])) > 0)) {
             completeCachedDay = false;
             break;
           }
         }
       }
-
-      if (completeCachedDay) {
-        return buildDailyVwapAccumulator(dayCandles, utcDate, expectedCount);
-      }
+      if (completeCachedDay) return buildDailyVwapAccumulator(dayCandles, utcDate, expectedCount);
 
       const requestStartedAt = scanTimer();
       let response;
       try {
-        response = await mexc.getCandles(
-          symbol,
-          "Min15",
-          dayStartSeconds,
-          lastClosed15mOpen
-        );
+        response = await mexc.getCandles(symbol, "Min15", dayStartSeconds, lastClosed15mOpen);
       } finally {
         addScanTiming(timingMetrics, "mexcCandleRequestMs", scanTimer() - requestStartedAt);
       }
-      // Apply the closed-candle cutoff locally too, even if the API returns
-      // a forming candle despite the requested end timestamp.
-      const closedCandles = response.filter((candle) => {
+      const closedCandles = (response || []).filter((candle) => {
         const openTime = Date.parse(candle?.open_time);
-        return Number.isFinite(openTime)
-          && openTime >= dayStartSeconds * 1000
+        return Number.isFinite(openTime) && openTime >= dayStartMs
           && openTime <= lastClosed15mOpen * 1000;
       });
       return buildDailyVwapAccumulator(closedCandles, utcDate, expectedCount);
@@ -104,6 +145,8 @@ export async function getSharedDailyVwap({ mexc, symbol, serverNowMs, nowSeconds
   }
   return cache.get(cacheKey);
 }
+
+function candleVolume(candle) { return Number(candle?.volume); }
 
 const TIMEFRAME_SECONDS = Object.freeze({ Min5: 300, Min15: 900, Min60: 3600, Min240: 14400 });
 const PERSISTENCE_BATCH_SIZE = 50;
@@ -582,10 +625,14 @@ export async function runLocalHarsiScan({ mexc, store, maxPrice, nowMs, eligible
             : null;
           if (!vwap) {
             const vwapStartedAt = scanTimer();
+            const existingAccumulator = typeof store.getDailyVwapAccumulator === "function"
+              ? await store.getDailyVwapAccumulator(contract.symbol, utcDate)
+              : null;
             vwap = await getSharedDailyVwap({
               mexc, symbol: contract.symbol, serverNowMs, nowSeconds,
               cache: dailyVwapCache,
               cachedCandles: incrementalHistory.availableCandles,
+              existingAccumulator,
               timingMetrics
             });
             addScanTiming(timingMetrics, "dailyVwapCalculationMs", scanTimer() - vwapStartedAt);
