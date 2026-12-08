@@ -6,7 +6,7 @@ import {
   splitCandleRangeIntoChunks,
   getHistoryCandleLimit
 } from "./candle-history-cache.js";
-import { calculateDailyVwap, calculateDailyVwapBatch } from "./vwap.js";
+import { calculateDailyVwap } from "./vwap.js";
 
 export async function getSharedDailyVwap({ mexc, symbol, serverNowMs, nowSeconds, cache = new Map(), cachedCandles = null, timingMetrics = null }) {
   const utcDayStart = new Date(serverNowMs);
@@ -485,16 +485,13 @@ export async function runLocalHarsiScan({ mexc, store, maxPrice, nowMs, eligible
             rows: item.harsiRamRows
           }));
           if (harsiItems.length) await store.persistHarsiRamBatch(harsiItems, signal);
-          const stateItems = batch.filter((item) => item.harsiCalculationState).map((item) => ({
-            symbol: item.contract.symbol, timeframe, lastOpenTime: item.current.open_time,
-            state: item.harsiCalculationState
-          }));
-          if (stateItems.length) {
-            if (typeof store.persistHarsiCalculationStates !== "function") {
-              throw new Error("The local store does not support persistent HARSI calculation state.");
-            }
-            await store.persistHarsiCalculationStates(stateItems, signal);
-          }
+          const stateItems = typeof store.persistHarsiCalculationStates === "function"
+            ? batch.filter((item) => item.harsiCalculationState).map((item) => ({
+              symbol: item.contract.symbol, timeframe, lastOpenTime: item.current.open_time,
+              state: item.harsiCalculationState
+            }))
+            : [];
+          if (stateItems.length) await store.persistHarsiCalculationStates(stateItems, signal);
           await store.persistPriceFilterCandles(batch.map((item) => ({
             symbol: item.contract.symbol,
             timeframe,
