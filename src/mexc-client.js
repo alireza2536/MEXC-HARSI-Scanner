@@ -987,7 +987,9 @@ export class MexcClient {
         return result;
       } catch (error) {
         attemptError = error?.message || String(error);
-        this.#reportRequest(path, "failed", { attempt: attempt + 1, durationMs: Date.now() - attemptTotalStartedAt, error: attemptError });
+        this.#reportRequest(path, error?.emptyCandleResponse === true ? "empty" : "failed", {
+          attempt: attempt + 1, durationMs: Date.now() - attemptTotalStartedAt, error: attemptError
+        });
         if (requestStage === "fetch" && fetchElapsedMs === 0) {
           fetchElapsedMs = Math.max(0, Date.now() - attemptStartedAt);
         }
@@ -1005,18 +1007,29 @@ export class MexcClient {
           if (!responseTimeRecorded) {
             this.waitForRequestSlot.recordResponseTime?.(Date.now() - attemptStartedAt);
           }
-          if (!failureRecorded && !this.signal?.aborted) this.waitForRequestSlot.recordFailure?.({
-            pressure: Number(httpStatus) === 429 || (Number(httpStatus) >= 500 && Number(httpStatus) <= 599),
-            category: classifyMexcRequestFailure(error, {
-              stage: requestStage, httpStatus, timeoutSignal, scanSignal: this.signal, pauseSignal: requestPauseSignal
-            }),
-            details: {
+          if (!failureRecorded && !this.signal?.aborted) {
+            const details = {
               route: requestRoute, path, symbol: path.includes("/kline/") ? decodeURIComponent(path.split("/").at(-1) || "") : null,
               timeframe: params.interval || null, attempt: attempt + 1, stage: requestStage,
               httpStatus, durationMs: Math.max(0, Date.now() - attemptStartedAt),
               timeoutMs, message: String(error?.message || error).slice(0, 180)
+            };
+            if (error?.emptyCandleResponse === true) {
+              // Empty history is a symbol classification, not a failed
+              // transport/API attempt and must not affect worker pressure.
+              this.waitForRequestSlot.recordDiagnosticFailure?.({
+                category: "empty_candle_response", details
+              });
+            } else {
+              this.waitForRequestSlot.recordFailure?.({
+                pressure: Number(httpStatus) === 429 || (Number(httpStatus) >= 500 && Number(httpStatus) <= 599),
+                category: classifyMexcRequestFailure(error, {
+                  stage: requestStage, httpStatus, timeoutSignal, scanSignal: this.signal, pauseSignal: requestPauseSignal
+                }),
+                details
+              });
             }
-          });
+          }
         }
         if (requestStage === "response_json" && /Invalid JSON response/.test(String(error?.message || ""))) {
           // A malformed response is a failed attempt, but not a MEXC rate-limit event.
