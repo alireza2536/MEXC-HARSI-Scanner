@@ -77,29 +77,6 @@ export function splitCandleRangeIntoChunks(startOpenTime, endOpenTime, intervalM
   return chunks;
 }
 
-export function hasCompleteCandleWindow(candles, expectedCount, expectedLastOpenTime, intervalMs) {
-  if (!Array.isArray(candles) || candles.length !== expectedCount || candles.length === 0) return false;
-  if (!Number.isFinite(expectedLastOpenTime) || !Number.isFinite(intervalMs) || intervalMs <= 0) {
-    return false;
-  }
-
-  let previousOpenTime = null;
-  for (let index = 0; index < candles.length; index += 1) {
-    const candle = candles[index];
-    if (!hasValidCandleOhlc(candle)) return false;
-
-    const openTime = Date.parse(candle?.open_time);
-    if (!Number.isFinite(openTime)) return false;
-    if (index > 0 && openTime - previousOpenTime !== intervalMs) return false;
-    if (index === candles.length - 1 && openTime !== expectedLastOpenTime) return false;
-
-    previousOpenTime = openTime;
-  }
-
-  return true;
-}
-
-
 // Maximum locally retained OHLCV history per scanner timeframe.
 export const HISTORY_CANDLES_BY_TIMEFRAME = Object.freeze({
   Min5: 4000,
