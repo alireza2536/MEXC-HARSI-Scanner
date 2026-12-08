@@ -212,14 +212,6 @@ export function createLocalSqliteStore(sqliteConnection) {
     await initializationPromise;
   }
 
-  async function upsertMany(statement, rows, columns, batchSize = 500, signal) {
-    for (let offset = 0; offset < rows.length; offset += batchSize) {
-      throwIfAborted(signal);
-      const batch = rows.slice(offset, offset + batchSize);
-      const operations = batch.map((row) => ({ statement, values: valuesFor(row, columns) }));
-      if (operations.length) await sqliteConnection.executeSet(operations, true);
-    }
-  }
 
   async function executeScanOperations(operations, signal) {
     throwIfAborted(signal);
