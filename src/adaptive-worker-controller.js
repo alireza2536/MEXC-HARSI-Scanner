@@ -119,7 +119,6 @@ export function createAdaptiveWorkerController({
   return Object.freeze({
     getWorkerCount: () => workerCount,
     getBounds: () => ({ min: minimum, max: maximum }),
-    getState: () => ({ workerCount, stableWindows, lastDecision: { ...lastDecision } }),
     observe
   });
 }
