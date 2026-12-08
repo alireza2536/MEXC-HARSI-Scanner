@@ -458,9 +458,7 @@ export function createLocalSqliteStore(sqliteConnection) {
           if (!item || typeof item.symbol !== "string" || !item.symbol.trim()
               || !["Min5", "Min15", "Min60", "Min240"].includes(item.timeframe)
               || typeof item.lastOpenTime !== "string" || !Number.isFinite(Date.parse(item.lastOpenTime))
-              || item.state?.calculationVersion !== (item.timeframe === "Min5"
-                ? "jayrogers-harsi-wilder-rsi-210-v2"
-                : "jayrogers-harsi-wilder-rsi-14-v1")
+              || item.state?.calculationVersion !== "jayrogers-harsi-wilder-rsi-210-v2"
               || !Number.isSafeInteger(item.state?.processedCandles) || item.state.processedCandles < 1
               || !item.state.harsiState || typeof item.state.harsiState !== "object") {
             throw new TypeError("Invalid HARSI calculation state.");
