@@ -674,8 +674,8 @@ function vwapConditionMatches(item){
     if(price===null||price===undefined||previousPrice===null||previousPrice===undefined||vwap===null||vwap===undefined) return false;
     const current=Number(price),previous=Number(previousPrice),level=Number(vwap);
     if(![current,previous,level].every(Number.isFinite)) return false;
-    if(condition==="crossUp") return previous<level&&current>level;
-    if(condition==="crossDown") return previous>level&&current<level;
+    if(condition==="crossUp") return previous<=level&&current>level;
+    if(condition==="crossDown") return previous>=level&&current<level;
     return false;
   });
 }
