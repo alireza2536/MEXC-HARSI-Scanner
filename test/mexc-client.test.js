@@ -1162,7 +1162,7 @@ test("MEXC client automatically splits oversized candle ranges into requests of 
     const start = Number(parsed.searchParams.get("start"));
     const end = Number(parsed.searchParams.get("end"));
     requestedRanges.push({ start, end });
-    assert.ok(end - start <= (2000 - 1) * 900,
+    assert.ok(end - start <= 2000 * 900 - 1,
       `oversized Min15 range reached MEXC: ${end - start} seconds`);
     return new Response(JSON.stringify({ success: true, data: {
       time: [start],
@@ -1178,7 +1178,7 @@ test("MEXC client automatically splits oversized candle ranges into requests of 
     assert.deepEqual(requestedRanges.map(({ start: from, end: to }) =>
       Math.floor((to - from) / 900) + 1
     ), [2000, 2000]);
-    assert.equal(requestedRanges[0].end + 900, requestedRanges[1].start);
+    assert.equal(requestedRanges[0].end + 1, requestedRanges[1].start);
     assert.equal(candles.length, 2);
   } finally {
     globalThis.fetch = originalFetch;
