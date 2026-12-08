@@ -41,7 +41,6 @@ export async function getSharedDailyVwap({
           && Number.isInteger(existingAccumulator.daily_candle_count)) {
         const previousCount = existingAccumulator.daily_candle_count;
         const previousLastMs = Date.parse(existingAccumulator.last_open_time || "");
-        const expectedPreviousCount = Math.max(0, expectedCount - 1);
         if (previousCount === expectedCount && previousLastMs === lastClosed15mOpen * 1000) {
           return {
             utc_date: utcDate,
