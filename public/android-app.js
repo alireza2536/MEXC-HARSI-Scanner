@@ -366,8 +366,8 @@ async function startAndroidLocalAppOnce({ onStatus } = {}) {
     let progressPublishTimer = null;
 
     try {
-      const initialWorkerCount = 24;
-      const minWorkerCount = 20;
+      const initialWorkerCount = 18;
+      const minWorkerCount = 15;
       const maxWorkerCount = 30;
       requestLimiter.resetMetrics?.();
       const dailyVwapCache = new Map();
@@ -581,7 +581,24 @@ async function startAndroidLocalAppOnce({ onStatus } = {}) {
             ? Number((delta.responseTimeTotalMs / responseCount).toFixed(1)) : 0,
           responseTimeMaxMs: after.responseTimeMaxMs,
           limiterWaitMaxMs: after.limiterWaitMaxMs,
-          currentGlobalSpacingMs: after.currentGlobalSpacingMs
+          currentGlobalSpacingMs: after.currentGlobalSpacingMs,
+          initialGlobalSpacingMs: after.initialGlobalSpacingMs,
+          minObservedGlobalSpacingMs: after.minObservedGlobalSpacingMs,
+          maxObservedGlobalSpacingMs: after.maxObservedGlobalSpacingMs,
+          spacingChangeCount: Math.max(0, (after.spacingChangeCount || 0) - (before.spacingChangeCount || 0)),
+          spacingChanges: (after.spacingChanges || []).filter((item) =>
+            !(before.spacingChanges || []).some((prior) =>
+              prior.fromMs === item.fromMs && prior.toMs === item.toMs
+              && prior.reason === item.reason && prior.afterRequestAttempts === item.afterRequestAttempts
+            )
+          ),
+          scheduledSlotsBySpacingMs: Object.fromEntries(Object.entries(after.scheduledSlotsBySpacingMs || {}).map(([spacing, count]) => [
+            spacing, Math.max(0, count - (before.scheduledSlotsBySpacingMs?.[spacing] || 0))
+          ]).filter(([, count]) => count > 0)),
+          requestStartIntervalCount: Math.max(0, (after.requestStartIntervalCount || 0) - (before.requestStartIntervalCount || 0)),
+          requestStartIntervalMinMs: after.requestStartIntervalMinMs,
+          requestStartIntervalMaxMs: after.requestStartIntervalMaxMs,
+          requestStartIntervalAverageMs: after.requestStartIntervalAverageMs
         };
       };
       for (const timeframe of scanOrder) {
