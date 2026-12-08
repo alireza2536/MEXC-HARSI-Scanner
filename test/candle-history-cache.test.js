@@ -197,21 +197,21 @@ test("consecutive candle tail returns empty when the expected latest candle is a
 });
 
 
-test("2323 Min60 history candles split into exactly 2000 and 323 without gaps or duplicates", () => {
+test("4000 Min60 history candles split into exactly two 2000 candle requests", () => {
   const intervalMs = 60 * 60 * 1000;
   const start = Date.UTC(2026, 0, 1, 0, 0);
-  const end = start + (2323 - 1) * intervalMs;
+  const end = start + (4000 - 1) * intervalMs;
   const chunks = splitCandleRangeIntoChunks(start, end, intervalMs);
 
   assert.deepEqual(
     chunks.map((chunk) => Math.floor((chunk.endOpenTime - chunk.startOpenTime) / intervalMs) + 1),
-    [2000, 323]
+    [2000, 2000]
   );
   assert.equal(chunks[0].startOpenTime, start);
   assert.equal(chunks[0].endOpenTime + intervalMs, chunks[1].startOpenTime);
   assert.equal(chunks[1].endOpenTime, end);
   assert.equal(
     chunks.reduce((sum, chunk) => sum + Math.floor((chunk.endOpenTime - chunk.startOpenTime) / intervalMs) + 1, 0),
-    2323
+    4000
   );
 });
