@@ -1,7 +1,7 @@
 const OPEN_SMOOTHING = 1;
 // JayRogers' HARSI candle RSI defaults to length 14. RSI averages use
 // Wilder's RMA: an SMA seed over the first 14 changes, then alpha = 1 / 14.
-export const HARSI_RSI_LENGTH = 210;
+export const HARSI_RSI_LENGTH = 14;
 export const HARSI_MIN5_RSI_LENGTH = 210;
 export function getHarsiCalculationVersion(rsiLength = HARSI_RSI_LENGTH) {
   return `jayrogers-harsi-wilder-rsi-${rsiLength}-${rsiLength === HARSI_MIN5_RSI_LENGTH ? "v2" : "v1"}`;
