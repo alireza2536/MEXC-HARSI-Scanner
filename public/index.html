@@ -1204,8 +1204,15 @@ function openSaveNameDialog(){
   const pad=value=>String(value).padStart(2,"0");
   const stamp=now.getFullYear()+"-"+pad(now.getMonth()+1)+"-"+pad(now.getDate())+"-"+pad(now.getHours())+"-"+pad(now.getMinutes())+"-"+pad(now.getSeconds());
   saveFileName.value=stamp;
+  const scrollX=window.scrollX;
+  const scrollY=window.scrollY;
   saveNameBackdrop.hidden=false;
-  setTimeout(()=>{saveFileName.focus();saveFileName.select();},0);
+  // Focus the filename field without allowing mobile WebView to scroll the page.
+  setTimeout(()=>{
+    saveFileName.focus({preventScroll:true});
+    saveFileName.select();
+    window.scrollTo(scrollX,scrollY);
+  },0);
 }
 function closeSaveNameDialog(){saveNameBackdrop.hidden=true;}
 document.getElementById("exportFiltered").addEventListener("click",()=>{closeExportMenu();openSaveNameDialog();});
