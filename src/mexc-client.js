@@ -1331,7 +1331,7 @@ export class MexcClient {
     for (const chunk of chunks) {
       if (this.signal?.aborted) throw new DOMException("Scan was stopped.", "AbortError");
       const chunkStartSeconds = Math.floor(chunk.startOpenTime / 1000);
-      const chunkEndSeconds = Math.floor(chunk.endOpenTime / 1000);
+      const chunkEndSeconds = Math.floor(chunk.endOpenTime / 1000) + intervalSeconds - 1;
       const data = await this.#get(
         `/api/v1/contract/kline/${encodeURIComponent(symbol)}`,
         { interval: apiInterval, start: chunkStartSeconds, end: chunkEndSeconds },
