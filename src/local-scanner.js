@@ -225,6 +225,9 @@ export async function getLocalHistoricalCandles(mexc, symbol, currentOpen, signa
     throw error;
   }
   const availableCandles = mergeCandleHistory([], downloaded, historyLimit);
+  addScanCount(timingMetrics, "historyDuplicateDownloadedCandles",
+    Math.max(0, downloaded.length - availableCandles.length));
+  addScanCount(timingMetrics, "historyUniqueDownloadedCandles", availableCandles.length);
   const candles = getConsecutiveCandleTail(availableCandles, expectedLastOpen, intervalMs);
   if (candles.length < 1) throw new Error("No closed candles are available for this symbol and timeframe.");
   if (signal?.aborted) throw new DOMException("Scan was stopped.", "AbortError");
@@ -298,6 +301,9 @@ async function getIncrementalHistory(mexc, store, symbol, currentOpen, signal, t
             && Date.parse(updates[0].open_time) === startOpenMs) {
           addScanCount(timingMetrics, "historyDownloadedCandles", updates.length);
           addScanCount(timingMetrics, "historyIncrementalCandles", updates.length);
+          addScanCount(timingMetrics, "historyUniqueDownloadedCandles", updates.length);
+          addScanCount(timingMetrics, "historyDuplicateDownloadedCandles",
+            Math.max(0, downloaded.length - updates.length));
           return { candles: updates, current: updates.at(-1),
             previous: updates.at(-2) || lastCandle, state, existingRows: savedRows,
             backfill: false, unchanged: false, availableCandles: updates };
@@ -333,6 +339,8 @@ export async function runLocalHarsiScan({ mexc, store, maxPrice, nowMs, eligible
   const timingMetrics = {
     startedAt: scanTimer(),
     historyUniqueDownloadedCandles: 0,
+    historyDuplicateDownloadedCandles: 0,
+    historyIncrementalSymbols: 0,
     historyRemainingMissingCandles: 0,
     historyRemainingMissingRanges: 0,
     historySymbolsWithRemainingMissingCandles: 0
@@ -523,8 +531,13 @@ export async function runLocalHarsiScan({ mexc, store, maxPrice, nowMs, eligible
           mexc, store, contract.symbol, currentOpen, signal, timeframe, candleSeconds, timingMetrics
         );
         throwIfAborted();
-        if (incrementalHistory.backfill) historyBackfills += 1;
-        else historyCacheHits += 1;
+        if (incrementalHistory.backfill) {
+          historyBackfills += 1;
+        } else if (incrementalHistory.unchanged) {
+          historyCacheHits += 1;
+        } else {
+          addScanCount(timingMetrics, "historyIncrementalSymbols");
+        }
 
         const calculationCandles = incrementalHistory.candles;
         const current = incrementalHistory.current;
@@ -743,6 +756,7 @@ export async function runLocalHarsiScan({ mexc, store, maxPrice, nowMs, eligible
     errors,
     errorCounts: { ...errorCounts },
     historyCacheHits,
+    historyIncrementalSymbols: timingMetrics.historyIncrementalSymbols,
     historyBackfills,
     candleOpenTime: new Date((currentOpen - candleSeconds) * 1000).toISOString(),
     candleCloseTime: new Date(currentOpen * 1000).toISOString(),
@@ -759,6 +773,7 @@ export async function runLocalHarsiScan({ mexc, store, maxPrice, nowMs, eligible
     updatedContracts: summary.updatedContracts,
     failedContracts: summary.failedContracts,
     historyCacheHits: summary.historyCacheHits,
+    historyIncrementalSymbols: summary.historyIncrementalSymbols,
     historyBackfills: summary.historyBackfills,
     candleOpenTime: summary.candleOpenTime,
     candleCloseTime: summary.candleCloseTime,
