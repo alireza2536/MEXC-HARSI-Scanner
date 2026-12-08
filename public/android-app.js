@@ -173,6 +173,7 @@ async function startAndroidLocalAppOnce({ onStatus } = {}) {
   // Keep the latest live progress in the authoritative status snapshot. Without
   // this, the 3-second UI poll replaces fresh progress with the previous summary.
   let currentProgress = null;
+  let scanStartedAt = null;
   let finalizationWatchdog = null;
   let cancelRequested = false;
   let commitStarted = false;
@@ -289,7 +290,7 @@ async function startAndroidLocalAppOnce({ onStatus } = {}) {
     return {
       revision: statusRevision,
       status: activeJob,
-      startedAt: null,
+      startedAt: scanStartedAt,
       finishedAt: completedAt,
       error: lastError,
       summary: lastSummary,
@@ -310,6 +311,7 @@ async function startAndroidLocalAppOnce({ onStatus } = {}) {
   async function runScan(timeframes) {
     if (running) return;
     running = true;
+    scanStartedAt = Date.now();
     controller = new AbortController();
     activeJob = "running";
     lastError = null;
