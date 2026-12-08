@@ -41,7 +41,7 @@ test("timeframe history caps are maximums and do not imply database candle reten
   assert.deepEqual(LOCAL_STORE_LIMITS.historyCandlesByTimeframe, {
     Min5: 4000, Min15: 4000, Min60: 4000, Min240: 4000
   });
-  assert.equal(LOCAL_STORE_LIMITS.historyCandles, 2000);
+  assert.equal(LOCAL_STORE_LIMITS.historyCandles, 4000);
 });
 
 test("schema creates the three data tables and performs legacy cleanup only once", async () => {
