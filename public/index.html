@@ -462,7 +462,7 @@
           requestParts.push("تلاش " + numberOrDash(requests.requestAttempts));
           requestParts.push("موفق " + numberOrDash(requests.successfulRequests));
           requestParts.push("ناموفق " + numberOrDash(requests.failedAttempts));
-          requestParts.push("محدودیت 429 " + numberOrDash(requests.rateLimitResponses));
+          requestParts.push("محدودیت نرخ API " + numberOrDash(requests.rateLimitResponses));
         }
         const failureLabels = {
           timeout: "Timeout", transport: "Network", http_429: "HTTP 429",
@@ -562,6 +562,24 @@
           " | تلاش " + numberOrDash(requests.requestAttempts) +
           " | موفق " + numberOrDash(requests.successfulRequests) +
           " | ناموفق " + numberOrDash(requests.failedAttempts));
+        const timeframeRequestTotals = allRuns.reduce((sum, entry) => {
+          const timeframeRequests = entry.data.requestMetrics || {};
+          for (const key of ["requestAttempts", "successfulRequests", "failedAttempts"]) {
+            sum[key] += Number(timeframeRequests[key]) || 0;
+          }
+          return sum;
+        }, { requestAttempts: 0, successfulRequests: 0, failedAttempts: 0 });
+        const preparationRequests = Object.fromEntries(
+          ["requestAttempts", "successfulRequests", "failedAttempts"].map(key => [
+            key, Math.max(0, (Number(requests[key]) || 0) - timeframeRequestTotals[key])
+          ])
+        );
+        if (preparationRequests.requestAttempts || preparationRequests.successfulRequests || preparationRequests.failedAttempts) {
+          lines.push("درخواست‌های آماده‌سازی پیش از تایم‌فریم‌ها: تلاش " +
+            numberOrDash(preparationRequests.requestAttempts) +
+            " | موفق " + numberOrDash(preparationRequests.successfulRequests) +
+            " | ناموفق " + numberOrDash(preparationRequests.failedAttempts));
+        }
       }
     } else {
       lines.push("", "هنوز اطلاعات عملکرد اسکن ثبت نشده است.");
