@@ -994,7 +994,9 @@ test("final HTTP 429 still activates the shared cooldown and does not Proxy-fall
     limiter.markDirectRouteHealthy("candles");
     const client = new MexcClient({ requestLimiter: limiter, networkRecoveryEnabled: false });
     await assert.rejects(
-      client.getCandles("TEST_USDT", "Min5", 1_800_000_000, 1_800_000_300),
+      client.getCandles("TEST_USDT", "Min5", 1_800_000_000, 1_800_000_300, {
+        attemptBudget: { remaining: 1, used: 0 }
+      }),
       /MEXC HTTP 429/
     );
     assert.deepEqual(routes, [config.mexcDirectBaseUrl]);
