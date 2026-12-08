@@ -380,6 +380,23 @@ export function createLocalSqliteStore(sqliteConnection) {
       );
       return Object.fromEntries((result.values || []).map((row) => [row.timeframe, row.refreshed_at]));
     },
+    async getDailyVwap(symbol, utcDate) {
+      await initialize();
+      if (typeof symbol !== "string" || !symbol.trim()
+          || typeof utcDate !== "string" || !/^\\d{4}-\\d{2}-\\d{2}$/.test(utcDate)) return null;
+      const result = await sqliteConnection.query(
+        `SELECT utc_date, vwap_daily, daily_candle_count
+         FROM mexc_daily_vwap WHERE symbol = ? AND utc_date = ?`,
+        [symbol, utcDate]
+      );
+      const row = result.values?.[0];
+      if (!row) return null;
+      return {
+        utc_date: row.utc_date,
+        vwap_daily: row.vwap_daily == null ? null : Number(row.vwap_daily),
+        daily_candle_count: Number(row.daily_candle_count) || 0
+      };
+    },
     async getHarsiCalculationState(symbol, timeframe) {
       await initialize();
       if (!["Min5", "Min15", "Min60", "Min240"].includes(timeframe)
