@@ -380,6 +380,41 @@ export function createLocalSqliteStore(sqliteConnection) {
       );
       return Object.fromEntries((result.values || []).map((row) => [row.timeframe, row.refreshed_at]));
     },
+
+    async getAllLatestHarsiResults(utcDate = new Date().toISOString().slice(0, 10)) {
+      await initialize();
+      if (typeof utcDate !== "string" || !/^\\d{4}-\\d{2}-\\d{2}$/.test(utcDate)) {
+        throw new TypeError("A valid UTC date is required to restore saved HARSI results.");
+      }
+      const result = await sqliteConnection.query(
+        `SELECT h.symbol, h.timeframe, h.open_time AS candle_open_time,
+          h.ha_close,
+          (SELECT c.close_price FROM mexc_price_filter_candles c
+           WHERE c.symbol=h.symbol AND c.timeframe=h.timeframe AND c.open_time=h.open_time
+           LIMIT 1) AS candle_close,
+          (SELECT p.close_price FROM mexc_price_filter_candles p
+           WHERE p.symbol=h.symbol AND p.timeframe=h.timeframe AND p.open_time<h.open_time
+           ORDER BY p.open_time DESC LIMIT 1) AS previous_candle_close,
+          (SELECT v.vwap_daily FROM mexc_daily_vwap v
+           WHERE v.symbol=h.symbol AND v.utc_date=? LIMIT 1) AS vwap_daily
+         FROM mexc_harsi_ram h
+         WHERE h.open_time=(
+           SELECT MAX(latest.open_time) FROM mexc_harsi_ram latest
+           WHERE latest.symbol=h.symbol AND latest.timeframe=h.timeframe
+         )
+         ORDER BY h.symbol, h.timeframe`,
+        [utcDate]
+      );
+      return (result.values || []).map((row) => ({
+        symbol: row.symbol,
+        timeframe: row.timeframe,
+        candleOpenTime: row.candle_open_time || null,
+        haClose: row.ha_close == null ? null : Number(row.ha_close),
+        candleClose: row.candle_close == null ? null : Number(row.candle_close),
+        previousCandleClose: row.previous_candle_close == null ? null : Number(row.previous_candle_close),
+        vwapDaily: row.timeframe === "Min5" || row.vwap_daily == null ? null : Number(row.vwap_daily)
+      }));
+    },
     async getDailyVwap(symbol, utcDate) {
       await initialize();
       if (typeof symbol !== "string" || !symbol.trim()
