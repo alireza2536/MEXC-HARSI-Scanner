@@ -302,7 +302,8 @@
     console[level] = (...args) => {
       const line = args.map(formatDiagnosticValue).join(" ");
       const importantPerformance = /\[Harsi performance\] (timeframe completed|timeframe failed|finalization completed|scan finished)/i.test(line);
-      if (level === "warn" || level === "error" || importantPerformance) {
+      const timeframeEligibility = /\[Harsi timeframe eligibility\]/i.test(line);
+      if (level === "warn" || level === "error" || importantPerformance || timeframeEligibility) {
         diagnosticLogs.push({ at: new Date().toISOString(), level, line: line.slice(0, 5000) });
         if (diagnosticLogs.length > maxDiagnosticLogs) diagnosticLogs.splice(0, diagnosticLogs.length - maxDiagnosticLogs);
         persistDiagnosticLogs();
@@ -354,6 +355,26 @@
       /\[Harsi performance\] scan finished/i.test(entry.item.line)
     ).at(-1);
     const lines = ["گزارش فنی اسکن"];
+    const fourHourEligibilityChecks = diagnosticLogs
+      .filter(item => item && item.level === "info" && /\[Harsi timeframe eligibility\]/i.test(item.line))
+      .map(item => ({ item, data: parseDiagnostic(item) }))
+      .filter(entry => entry.data.timeframe === "Min240")
+      .slice(-5);
+    if (fourHourEligibilityChecks.length) {
+      lines.push("", "بررسی انتخاب تایم‌فریم ۴ ساعته (آخرین ۵ بار):");
+      for (const entry of fourHourEligibilityChecks) {
+        const data = entry.data;
+        const localTime = data.checkedAtLocal || entry.item.at || "نامشخص";
+        lines.push("زمان بررسی: " + localTime);
+        lines.push("زمان ثبت‌شده جدول: " + (data.savedRefreshValue || "ندارد") +
+          " | زمان قابل‌مقایسه: " + (data.savedRefreshIso || "نامعتبر"));
+        lines.push("ساعت تخمینی MEXC: " + (data.serverNowIso || "دریافت‌نشده"));
+        lines.push("شروع بازه فعلی ۴ساعته: " + (data.currentBucketStartIso || "نامشخص") +
+          " | شروع بازه زمان ثبت‌شده: " + (data.savedRefreshBucketStartIso || "نامشخص"));
+        lines.push("نتیجه بررسی: " + (data.isUpToDate ? "به‌روز تشخیص داده شد" : "نیازمند به‌روزرسانی"));
+        if (data.serverClockAnchorIso) lines.push("مبنای ساعت سرور: " + data.serverClockAnchorIso);
+      }
+    }
     if (timeframeRuns.length || timeframeFailures.length || finalization || scanFinished) {
       lines.push("", "خلاصه عملکرد:");
       const allRuns = [...timeframeRuns, ...timeframeFailures];
@@ -745,6 +766,30 @@ function toggleTimeframe(value){
   const removing=selectedTimeframes.has(value);
   // Wait for the MEXC server clock before allowing timeframe selection.
   if(!removing&&getCurrentServerTimeMs()===null) return;
+  if(!removing&&value==="Min240"){
+    const interval=timeframeIntervalsMs[value];
+    const refreshedAt=getSuccessfulRefreshTimeMs(value);
+    const serverNowMs=getCurrentServerTimeMs();
+    const currentBucket=Number.isFinite(serverNowMs)?Math.floor(serverNowMs/interval):null;
+    const refreshedBucket=Number.isFinite(refreshedAt)?Math.floor(refreshedAt/interval):null;
+    const isUpToDate=interval!==undefined&&refreshedAt!==null&&serverNowMs!==null
+      ?refreshedBucket>=currentBucket:false;
+    console.info("[Harsi timeframe eligibility]",JSON.stringify({
+      timeframe:value,
+      checkedAtLocal:new Date().toString(),
+      savedRefreshValue:successfulRefreshTimes[value]??null,
+      savedRefreshIso:refreshedAt===null?null:new Date(refreshedAt).toISOString(),
+      serverNowIso:serverNowMs===null?null:new Date(serverNowMs).toISOString(),
+      serverClockAnchorIso:Number.isFinite(serverTimeAnchorMs)?new Date(serverTimeAnchorMs).toISOString():null,
+      serverClockAnchorObservedAtLocal:Number.isFinite(serverTimeAnchorObservedAtMs)?new Date(serverTimeAnchorObservedAtMs).toString():null,
+      elapsedSinceServerClockObservationMs:Number.isFinite(serverTimeAnchorObservedAtMs)?Date.now()-serverTimeAnchorObservedAtMs:null,
+      intervalMs:interval,
+      currentBucketStartIso:currentBucket===null?null:new Date(currentBucket*interval).toISOString(),
+      savedRefreshBucket:refreshedBucket,
+      savedRefreshBucketStartIso:refreshedBucket===null?null:new Date(refreshedBucket*interval).toISOString(),
+      isUpToDate
+    }));
+  }
   if(!removing&&isTimeframeUpToDate(value)){
     showUpToDate(value);
     return;
