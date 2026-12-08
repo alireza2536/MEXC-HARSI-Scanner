@@ -598,7 +598,11 @@ export async function runLocalHarsiScan({ mexc, store, maxPrice, nowMs, eligible
               });
             }
           }
-          dailyVwapValuesBySymbol.set(contract.symbol, vwap.is_valid ? vwap.vwap_daily ?? null : null);
+          // A persisted row is returned only when its accumulator passed validation;
+          // freshly built rows carry is_valid explicitly.
+          dailyVwapValuesBySymbol.set(contract.symbol,
+            vwap.is_valid === undefined ? vwap.vwap_daily ?? null
+              : (vwap.is_valid ? vwap.vwap_daily ?? null : null));
         }
 
         if (incrementalHistory.unchanged) {
