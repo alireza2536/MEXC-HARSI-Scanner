@@ -210,3 +210,33 @@ test("daily VWAP is computed only from valid fully closed 15m candles", async ()
   assert.equal(result.daily_candle_count,12);
   assert.ok(Number.isFinite(result.vwap_daily));
 });
+
+
+test("empty Min5 history is reported as a new coin, not a failed contract", async () => {
+  const nowMs = Date.parse("2026-12-01T12:05:00.000Z");
+  const calls = [];
+  const store = { async initialize() {} };
+  const mexc = {
+    async getServerTimeMs() { return nowMs; },
+    async getEligibleUsdtContracts() { return [{ symbol: "RITUAL_USDT", lastPrice: 1 }]; },
+    async getCandles(symbol, timeframe, start, end) {
+      calls.push({ symbol, timeframe, start, end });
+      const error = new Error(`Empty candle response for ${symbol}`);
+      error.emptyCandleResponse = true;
+      throw error;
+    }
+  };
+  const summary = await runLocalHarsiScan({
+    mexc, store, maxPrice: 30, nowMs, timeframe: "Min5",
+    eligibleContracts: [{ symbol: "RITUAL_USDT", lastPrice: 1 }],
+    workerCount: 1, minWorkerCount: 1, maxWorkerCount: 1
+  });
+  assert.equal(calls.length, 2, "all history chunks must be checked before classifying a new coin");
+  assert.equal(summary.updatedContracts, 0);
+  assert.equal(summary.failedContracts, 0);
+  assert.equal(summary.skippedContracts, 1);
+  assert.equal(summary.errors.length, 1);
+  assert.equal(summary.errors[0].category, "insufficient_history");
+  assert.equal(summary.errors[0].symbol, "RITUAL_USDT");
+  assert.equal(summary.errorCounts.insufficient_history, 1);
+});
