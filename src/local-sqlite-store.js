@@ -383,7 +383,7 @@ export function createLocalSqliteStore(sqliteConnection) {
 
     async getAllLatestHarsiResults(utcDate = new Date().toISOString().slice(0, 10)) {
       await initialize();
-      if (typeof utcDate !== "string" || !/^\\d{4}-\\d{2}-\\d{2}$/.test(utcDate)) {
+      if (typeof utcDate !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(utcDate)) {
         throw new TypeError("A valid UTC date is required to restore saved HARSI results.");
       }
       const result = await sqliteConnection.query(
