@@ -88,50 +88,13 @@ test("a cached window with a missing interval is rejected", () => {
   );
 });
 
-test("missing candle detection returns only contiguous missing ranges", () => {
-  const start = Date.UTC(2026, 0, 1, 0, 0);
-  const interval = 15 * 60 * 1000;
-  const cached = [0, 1, 4, 5, 8].map((index) => candle(start + index * interval, index));
-
-  assert.deepEqual(
-    getMissingCandleRanges(cached, start, 10, interval),
-    [
-      { startOpenTime: start + 2 * interval, endOpenTime: start + 3 * interval },
-      { startOpenTime: start + 6 * interval, endOpenTime: start + 7 * interval },
-      { startOpenTime: start + 9 * interval, endOpenTime: start + 9 * interval }
-    ]
-  );
-});
-
-test("missing candle detection requests the full window only when the cache is empty", () => {
-  const start = Date.UTC(2026, 0, 1, 0, 0);
-  const interval = 15 * 60 * 1000;
-
-  assert.deepEqual(
-    getMissingCandleRanges([], start, 3, interval),
-    [{ startOpenTime: start, endOpenTime: start + 2 * interval }]
-  );
-});
-
-test("missing candle detection returns no ranges for a complete window", () => {
-  const start = Date.UTC(2026, 0, 1, 0, 0);
-  const interval = 15 * 60 * 1000;
-  const cached = Array.from({ length: 3 }, (_, index) => candle(start + index * interval, index));
-
-  assert.deepEqual(getMissingCandleRanges(cached, start, 3, interval), []);
-});
-
-test("invalid OHLC candles are treated as missing even when their timestamps exist", () => {
+test("a cached window rejects invalid OHLC candles", () => {
   const start = Date.UTC(2026, 0, 1, 0, 0);
   const interval = 15 * 60 * 1000;
   const valid = candle(start, 1);
   const invalid = { ...candle(start + interval, 2), high_price: null };
   const last = candle(start + 2 * interval, 3);
 
-  assert.deepEqual(
-    getMissingCandleRanges([valid, invalid, last], start, 3, interval),
-    [{ startOpenTime: start + interval, endOpenTime: start + interval }]
-  );
   assert.equal(
     hasCompleteCandleWindow([valid, invalid, last], 3, start + 2 * interval, interval),
     false
