@@ -1184,3 +1184,64 @@ test("MEXC client automatically splits oversized candle ranges into requests of 
     globalThis.fetch = originalFetch;
   }
 });
+
+test("repeated rate limits extend the shared cooldown from the latest response", async () => {
+  const originalSpacing = config.requestSpacingMs;
+  const limiter = createMexcRequestLimiter();
+  config.requestSpacingMs = 100;
+  try {
+    limiter.deferFor(70);
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    limiter.deferFor(90);
+    await limiter(undefined, "/api/v1/contract/kline/TEST_USDT");
+    const metrics = limiter.getMetrics();
+    assert.ok(
+      metrics.cooldownWaitTotalMs >= 80,
+      `the latest cooldown should contribute about 90ms, got ${metrics.cooldownWaitTotalMs}ms`
+    );
+    assert.equal(metrics.cooldownEvents, 2);
+  } finally {
+    config.requestSpacingMs = originalSpacing;
+  }
+});
+
+test("MEXC API-level rate limit honors Retry-After when it exceeds the configured cooldown", async () => {
+  const originalFetch = globalThis.fetch;
+  const originalCooldown = config.rateLimitCooldownMs;
+  const originalSpacing = config.requestSpacingMs;
+  let attempts = 0;
+  config.rateLimitCooldownMs = 10;
+  config.requestSpacingMs = 100;
+  globalThis.fetch = async () => {
+    attempts += 1;
+    return new Response(JSON.stringify(attempts === 1
+      ? { success: false, code: 500, message: "Requests are too frequent, please try again later" }
+      : { success: true, data: {
+        time: [1_800_000_000], open: [100], high: [101], low: [99],
+        close: [100.5], vol: [10], amount: [1000]
+      } }), {
+      status: 200,
+      headers: {
+        "content-type": "application/json",
+        ...(attempts === 1 ? { "retry-after": "0.08" } : {})
+      }
+    });
+  };
+  try {
+    const limiter = createMexcRequestLimiter();
+    const client = createDirectReadyClient({ requestLimiter: limiter });
+    const candles = await client.getCandles("TEST_USDT", "Min60", 1_800_000_000, 1_800_003_600);
+    assert.equal(candles.length, 1);
+    assert.equal(attempts, 2);
+    const metrics = limiter.getMetrics();
+    assert.ok(
+      metrics.cooldownWaitTotalMs >= 65,
+      `Retry-After of 80ms should dominate the 10ms default, got ${metrics.cooldownWaitTotalMs}ms`
+    );
+    assert.equal(metrics.cooldownEvents, 1);
+  } finally {
+    globalThis.fetch = originalFetch;
+    config.rateLimitCooldownMs = originalCooldown;
+    config.requestSpacingMs = originalSpacing;
+  }
+});
