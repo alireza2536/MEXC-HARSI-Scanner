@@ -740,19 +740,26 @@ async function startAndroidLocalAppOnce({ onStatus } = {}) {
         const utcDate = new Date(serverNowMs).toISOString().slice(0, 10);
         const symbols = summary.results.map((item) => item.symbol);
         const harsiRows = Object.create(null);
+        const vwapRows = Object.create(null);
         const priceFilterRows = Object.create(null);
 
         for (let offset = 0; offset < symbols.length; offset += 400) {
           const symbolBatch = symbols.slice(offset, offset + 400);
           try {
-            const batch = await store.getHarsiRamResultsBatch(
-              symbolBatch,
-              timeframe,
-              utcDate
-            );
+            const batch = await store.getHarsiRamResultsBatch(symbolBatch, timeframe);
             Object.assign(harsiRows, batch);
           } catch (error) {
             console.warn("[HARSI state] bulk " + timeframe + " result lookup failed", error);
+          }
+        }
+
+        for (let offset = 0; offset < symbols.length; offset += 400) {
+          const symbolBatch = symbols.slice(offset, offset + 400);
+          try {
+            const batch = await store.getDailyVwapResultsBatch(symbolBatch, utcDate);
+            Object.assign(vwapRows, batch);
+          } catch (error) {
+            console.warn("[Daily VWAP] bulk " + timeframe + " result lookup failed", error);
           }
         }
 
@@ -768,14 +775,15 @@ async function startAndroidLocalAppOnce({ onStatus } = {}) {
 
         summary.results = summary.results.map((item) => {
           const harsi = harsiRows[item.symbol];
+          const vwap = vwapRows[item.symbol];
           const price = priceFilterRows[item.symbol];
           return {
             ...item,
             ...(harsi ? {
               haClose: harsi.haClose,
-              candleOpenTime: harsi.candleOpenTime || item.candleOpenTime,
-              vwapDaily: harsi.vwapDaily
-            } : { vwapDaily: null }),
+              candleOpenTime: harsi.candleOpenTime || item.candleOpenTime
+            } : {}),
+            vwapDaily: vwap?.vwapDaily ?? item.vwapDaily ?? null,
             ...(price ? {
               candleClose: price.candleClose ?? item.candleClose,
               previousCandleClose: price.previousCandleClose ?? item.previousCandleClose
