@@ -98,3 +98,42 @@ test("consecutive candle tail detects the final continuous segment and rejects m
   assert.equal(getConsecutiveCandleTail(candles, start + 4 * intervalMs, intervalMs).length, 2);
   assert.deepEqual(getConsecutiveCandleTail(candles.slice(0, -1), start + 4 * intervalMs, intervalMs), []);
 });
+
+
+test("empty older history chunk is tolerated when a later chunk contains candles", async () => {
+  const interval = SECONDS.Min5;
+  const currentOpen = 1_800_000_000;
+  const expectedLast = currentOpen - interval;
+  const expectedStart = expectedLast - (LIMITS.Min5 - 1) * interval;
+  const chunks = splitCandleRangeIntoChunks(expectedStart * 1000, expectedLast * 1000, interval * 1000);
+  const recent = makeCandles("RECENT_NEW_USDT", chunks[1].startOpenTime / 1000, 3, interval);
+  let calls = 0;
+  const result = await getLocalHistoricalCandles({
+    async getCandles() {
+      calls += 1;
+      if (calls === 1) {
+        const error = new Error("Empty candle response for RECENT_NEW_USDT");
+        error.emptyCandleResponse = true;
+        throw error;
+      }
+      return recent;
+    }
+  }, "RECENT_NEW_USDT", currentOpen, undefined, "Min5", interval);
+  assert.equal(calls, 2);
+  assert.equal(result.availableCandles.length, 3);
+});
+
+test("all empty history chunks identify a newly listed symbol", async () => {
+  const interval = SECONDS.Min5;
+  const currentOpen = 1_800_000_000;
+  await assert.rejects(
+    getLocalHistoricalCandles({
+      async getCandles() {
+        const error = new Error("Empty candle response for NEW_USDT");
+        error.emptyCandleResponse = true;
+        throw error;
+      }
+    }, "NEW_USDT", currentOpen, undefined, "Min5", interval),
+    (error) => error.emptyCandleResponse === true && error.newlyListedSymbol === true
+  );
+});
