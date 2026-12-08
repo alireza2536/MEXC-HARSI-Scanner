@@ -6,7 +6,6 @@ export const HARSI_MIN5_RSI_LENGTH = 210;
 export function getHarsiCalculationVersion(rsiLength = HARSI_RSI_LENGTH) {
   return `jayrogers-harsi-wilder-rsi-${rsiLength}-${rsiLength === HARSI_MIN5_RSI_LENGTH ? "v2" : "v1"}`;
 }
-export const HARSI_CALCULATION_VERSION = getHarsiCalculationVersion();
 
 function createRsiState() {
   return {
