@@ -318,7 +318,7 @@ test("price filter reads the latest two ordered candles in one batch query", asy
   await assert.rejects(store.getPriceFilterResultsBatch(["BTC_USDT"], "Min120"), /supported price-filter timeframe/);
   await store.rollbackScanTransaction();
 });
-test("price-filter persistence keeps exactly the newest two candles after one new candle arrives", async () => {
+test("price-filter persistence keeps exactly the newest two candles after one or multiple new candles arrive", async () => {
   const db = fakeConnection();
   const rows = new Map();
   db.executeSet = async function(set, transaction) {
@@ -362,11 +362,14 @@ test("price-filter persistence keeps exactly the newest two candles after one ne
   const store = createLocalSqliteStore(db);
   await store.initialize();
   await store.beginScanTransaction();
-  const candle = (minute, close) => ({
-    open_time: `2026-12-01T10:${String(minute).padStart(2, "0")}:00.000Z`,
-    close_time: `2026-12-01T10:${String(minute + 5).padStart(2, "0")}:00.000Z`,
-    open_price: close - 1, high_price: close + 1, low_price: close - 2, close_price: close
-  });
+  const candle = (minute, close) => {
+    const open = new Date(Date.UTC(2026, 11, 1, 10, minute));
+    const closeAt = new Date(open.getTime() + 5 * 60_000);
+    return {
+      open_time: open.toISOString(), close_time: closeAt.toISOString(),
+      open_price: close - 1, high_price: close + 1, low_price: close - 2, close_price: close
+    };
+  };
 
   await store.persistPriceFilterCandles([{
     symbol: "BTC_USDT", timeframe: "Min5",
@@ -388,6 +391,20 @@ test("price-filter persistence keeps exactly the newest two candles after one ne
     "2026-12-01T10:05:00.000Z", "2026-12-01T10:10:00.000Z"
   ]);
   assert.equal(rows.size, 2, "only the latest two candles remain in the table");
+
+  // Several closed candles arrive at once: keep only the newest two of the
+  // newly available history and remove every older stored candle.
+  await store.persistPriceFilterCandles([{
+    symbol: "BTC_USDT", timeframe: "Min5",
+    candles: [candle(20, 104), candle(25, 105)]
+  }]);
+  assert.deepEqual((await store.getPriceFilterResultsBatch(["BTC_USDT"], "Min5")).BTC_USDT, {
+    candleClose: 105, previousCandleClose: 104
+  });
+  assert.deepEqual([...rows.values()].map((row) => row.open_time).sort(), [
+    "2026-12-01T10:20:00.000Z", "2026-12-01T10:25:00.000Z"
+  ]);
+  assert.equal(rows.size, 2, "all candles older than the newest two are deleted");
   await store.rollbackScanTransaction();
 });
 
