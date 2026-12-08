@@ -254,11 +254,11 @@ test("price filter reads the latest two ordered candles in one batch query", asy
   const ops = db.sets[0].set;
   assert.equal(ops.length, 2, "one multi-row upsert plus one cleanup per symbol");
   assert.match(ops[0].statement, /INSERT INTO mexc_price_filter_candles/);
-  assert.match(ops[0].statement, /VALUES \\(\\?,\\?,\\?,\\?,\\?,\\?,\\?,\\?\\),\\(\\?,\\?,\\?,\\?,\\?,\\?,\\?,\\?\\)/);
-  assert.match(ops[0].statement, /ON CONFLICT\\(symbol,timeframe,open_time\\) DO UPDATE SET/);
+  assert.match(ops[0].statement, /VALUES \(\?,\?,\?,\?,\?,\?,\?,\?\),\(\?,\?,\?,\?,\?,\?,\?,\?\)/);
+  assert.match(ops[0].statement, /ON CONFLICT\(symbol,timeframe,open_time\) DO UPDATE SET/);
   assert.equal(ops[0].values.length, 16);
   assert.match(ops[1].statement, /DELETE FROM mexc_price_filter_candles/);
-  assert.match(ops[1].statement, /open_time NOT IN \\(\\?,\\?\\)/);
+  assert.match(ops[1].statement, /open_time NOT IN \(\?,\?\)/);
   assert.deepEqual(ops[1].values, [
     "BTC_USDT", "Min5", candles[0].open_time, candles[1].open_time
   ]);
@@ -297,8 +297,8 @@ test("price filter reads the latest two ordered candles in one batch query", asy
   }]);
   const oneCandleWrites = db.sets.at(-1).set;
   assert.equal(oneCandleWrites.length, 2);
-  assert.match(oneCandleWrites[0].statement, /ON CONFLICT\\(symbol,timeframe,open_time\\) DO UPDATE SET/);
-  assert.match(oneCandleWrites[1].statement, /open_time NOT IN \\(\\?\\)/);
+  assert.match(oneCandleWrites[0].statement, /ON CONFLICT\(symbol,timeframe,open_time\) DO UPDATE SET/);
+  assert.match(oneCandleWrites[1].statement, /open_time NOT IN \(\?\)/);
   assert.deepEqual(oneCandleWrites[1].values, ["ETH_USDT", "Min15", outputRow(2).open_time]);
 
   const manySymbols = Array.from({ length: 520 }, (_, index) => ({
