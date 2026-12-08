@@ -263,9 +263,22 @@
 </main>
 <script>
 (() => {
-  const diagnosticLogs = [];
-  // Keep only actionable warnings/errors and compact performance milestones.
+  const diagnosticStorageKey = "harsiDiagnosticLogsV1";
+  const diagnosticLogs = (() => {
+    try {
+      const saved = JSON.parse(window.localStorage.getItem(diagnosticStorageKey) || "[]");
+      if (!Array.isArray(saved)) return [];
+      const cutoff = Date.now() - 24 * 60 * 60 * 1000;
+      return saved.filter(item => item && typeof item.at === "string"
+        && Date.parse(item.at) >= cutoff && typeof item.line === "string").slice(-250);
+    } catch { return []; }
+  })();
+  // Persist compact diagnostics so a WebView reload does not erase scan timing.
   const maxDiagnosticLogs = 250;
+  const persistDiagnosticLogs = () => {
+    try { window.localStorage.setItem(diagnosticStorageKey, JSON.stringify(diagnosticLogs)); }
+    catch (error) { originalConsole.warn("[Harsi diagnostics] Could not persist diagnostic logs", error); }
+  };
   const originalConsole = {};
   const formatDiagnosticValue = (value) => {
     if (value instanceof Error) return value.stack || value.message || String(value);
@@ -278,8 +291,9 @@
       const line = args.map(formatDiagnosticValue).join(" ");
       const importantPerformance = /\[Harsi performance\] (timeframe completed|timeframe failed|finalization completed|scan finished)/i.test(line);
       if (level === "warn" || level === "error" || importantPerformance) {
-        diagnosticLogs.push({ at: new Date().toISOString(), level, line });
+        diagnosticLogs.push({ at: new Date().toISOString(), level, line: line.slice(0, 5000) });
         if (diagnosticLogs.length > maxDiagnosticLogs) diagnosticLogs.splice(0, diagnosticLogs.length - maxDiagnosticLogs);
+        persistDiagnosticLogs();
       }
       // Make the technical report available immediately for real console warnings/errors.
       if (level === "warn" || level === "error") {
