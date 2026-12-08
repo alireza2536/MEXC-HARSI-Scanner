@@ -268,7 +268,7 @@ export async function getLocalHistoricalCandles(mexc, symbol, currentOpen, signa
 async function getIncrementalHistory(mexc, store, symbol, currentOpen, signal, timeframe, candleSeconds, timingMetrics) {
   const expectedLastOpenMs = (currentOpen - candleSeconds) * 1000;
   const intervalMs = candleSeconds * 1000;
-  const rsiLength = timeframe === "Min5" ? HARSI_MIN5_RSI_LENGTH : HARSI_RSI_LENGTH;
+  const rsiLength = HARSI_MIN5_RSI_LENGTH;
   const version = getHarsiCalculationVersion(rsiLength);
   if (typeof store.getHarsiCalculationState === "function"
       && typeof store.getPriceFilterCandles === "function"
@@ -563,7 +563,7 @@ export async function runLocalHarsiScan({ mexc, store, maxPrice, nowMs, eligible
         const previous = incrementalHistory.previous;
         if (!current) throw new Error("The latest closed candle is unavailable.");
 
-        const rsiLength = timeframe === "Min5" ? HARSI_MIN5_RSI_LENGTH : HARSI_RSI_LENGTH;
+        const rsiLength = HARSI_MIN5_RSI_LENGTH;
         const harsiStartedAt = scanTimer();
         let harsiRows = [], currentHarsi = null, harsiRamRows = [], harsiCalculationState = null;
         try {
