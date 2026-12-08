@@ -918,9 +918,13 @@ export class MexcClient {
             const responseDetail = responseBodySample
               ? `: ${responseBodySample.replace(/\\s+/g, " ").slice(0, 300)}`
               : "";
-            const httpError = new Error(`MEXC HTTP ${response.status} for ${path}${responseDetail}`);
+            const queryDetail = params.interval && params.start != null && params.end != null
+              ? ` [${params.interval} ${params.start}-${params.end} Δ=${Number(params.end) - Number(params.start)}s]`
+              : "";
+            const httpError = new Error(`MEXC HTTP ${response.status} for ${path}${queryDetail}${responseDetail}`);
             httpError.httpStatus = response.status;
             httpError.responseBody = responseBodySample;
+            httpError.queryParams = { ...params };
             throw httpError;
           }
           if (response.status !== 429) await sleep(500 * (2 ** attempt), this.signal);
