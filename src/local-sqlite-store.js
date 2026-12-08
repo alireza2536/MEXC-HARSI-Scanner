@@ -551,19 +551,24 @@ export function createLocalSqliteStore(sqliteConnection) {
             throw new TypeError("Invalid HARSI RAM result; one to eighteen calculated rows are required.");
           }
           operations.push({ statement: "DELETE FROM mexc_harsi_ram WHERE symbol = ? AND timeframe = ?", values: [item.symbol, item.timeframe] });
+          const numeric = ["rsi_open","rsi_high","rsi_low","rsi_close","ha_open","ha_high","ha_low","ha_close"];
+          const rowPlaceholders = item.rows.map(() => "(?,?,?,?,?,?,?,?,?,?,?,?)").join(",");
+          const rowValues = [];
           for (const row of item.rows) {
-            const numeric = ["rsi_open","rsi_high","rsi_low","rsi_close","ha_open","ha_high","ha_low","ha_close"];
             if (!row || typeof row.open_time !== "string" || typeof row.close_time !== "string"
                 || !numeric.every((key) => Number.isFinite(Number(row[key])))) throw new TypeError("Invalid calculated HARSI output row.");
-            operations.push({
-              statement: `INSERT INTO mexc_harsi_ram
-                (symbol,timeframe,open_time,close_time,rsi_open,rsi_high,rsi_low,rsi_close,
-                 ha_open,ha_high,ha_low,ha_close)
-                VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`,
-              values: [item.symbol,item.timeframe,row.open_time,row.close_time,row.rsi_open,row.rsi_high,row.rsi_low,row.rsi_close,
-                row.ha_open,row.ha_high,row.ha_low,row.ha_close]
-            });
+            rowValues.push(item.symbol,item.timeframe,row.open_time,row.close_time,row.rsi_open,row.rsi_high,row.rsi_low,row.rsi_close,
+              row.ha_open,row.ha_high,row.ha_low,row.ha_close);
           }
+          // At most 18 rows × 12 values = 216 bind parameters, below SQLite's
+          // conservative 999-variable limit. Keep each symbol's replacement atomic.
+          operations.push({
+            statement: `INSERT INTO mexc_harsi_ram
+              (symbol,timeframe,open_time,close_time,rsi_open,rsi_high,rsi_low,rsi_close,
+               ha_open,ha_high,ha_low,ha_close)
+              VALUES ${rowPlaceholders}`,
+            values: rowValues
+          });
         }
         await executeScanOperations(operations, signal);
         return items.length;
