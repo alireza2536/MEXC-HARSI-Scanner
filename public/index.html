@@ -64,7 +64,7 @@
     .new-coins-details>summary{padding:11px 13px;color:#fbbf24;font-size:14px;font-weight:700;cursor:pointer;text-align:center;list-style-position:inside}
     .new-coins-details .scan-error-list{padding:0 12px 12px;margin-top:0}
     .new-coins-details .scan-error-item strong{color:#e5edf8;text-align:center;margin:0}
-    .ha-filter{margin-bottom:16px;padding:14px;background:#0b1422;border:1px solid #26364d;border-radius:14px}
+    .ha-filter{margin-bottom:16px;padding:14px;background:#0b1422;border:1px solid #26364d;border-radius:14px}.ha-filter-title{display:flex;align-items:center;justify-content:center;margin:0;padding:11px 12px;text-align:center;font-size:14px;font-weight:700;cursor:pointer;list-style:none;user-select:none;background:#172438;border:1px solid #354862;border-radius:9px;color:#e5edf8;transition:background .15s,border-color .15s,color .15s}.ha-filter-title::-webkit-details-marker{display:none}.ha-filter[open]>.ha-filter-title{margin-bottom:10px;background:#1D4ED8;border-color:#1D4ED8;color:#fff}
     .vwap-filter{margin:0 0 14px;padding:14px;background:#0b1422;border:1px solid #26364d;border-radius:14px}
     .vwap-filter-title{display:flex;align-items:center;justify-content:center;margin:0;padding:11px 12px;text-align:center;font-size:14px;font-weight:700;cursor:pointer;list-style:none;user-select:none;background:#172438;border:1px solid #354862;border-radius:9px;color:#e5edf8;transition:background .15s,border-color .15s,color .15s}.vwap-filter-title::-webkit-details-marker{display:none}.vwap-filter[open]>.vwap-filter-title{margin-bottom:10px;background:#1D4ED8;border-color:#1D4ED8;color:#fff}
     .vwap-filter-row{display:grid;grid-template-columns:52px minmax(0,1fr);gap:8px;align-items:center;margin:8px 0}
@@ -197,13 +197,9 @@
         </div>
       </div>
     </details>
-    <div class="ha-filter" aria-label="محدوده نمایش بر اساس مقدار">
+    <details class="ha-filter" aria-label="فیلتر HARSI">
+      <summary class="ha-filter-title">فیلتر HARSI</summary>
       <div class="ha-filter-fields" id="haFilterFields">
-        <div class="ha-filter-row ha-filter-headings" aria-hidden="true">
-          <span></span>
-          <span>از</span>
-          <span>تا</span>
-        </div>
         <div class="ha-filter-row" data-timeframe="Min5">
           <button type="button" class="ha-filter-timeframe" data-timeframe-label="Min5" aria-pressed="false">5m</button>
           <div><input id="filterFrom5m" class="ha-filter-number" type="text" inputmode="text" autocomplete="off" spellcheck="false" dir="ltr" value="5"></div>
@@ -226,7 +222,7 @@
         </div>
       </div>
       <p id="filterMessage" aria-live="polite">دو مقدار دلخواه وارد کنید؛ مثبت و منفی پذیرفته می‌شود.</p>
-    </div>
+    </details>
     <div class="export-menu-wrap">
       <button id="exportMenuToggle" type="button" aria-label="منوی خروجی" title="منوی خروجی" aria-expanded="false" aria-controls="exportMenu">⋮</button>
       <div id="exportMenu" class="export-menu" hidden>
