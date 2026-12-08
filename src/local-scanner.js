@@ -6,7 +6,7 @@ import {
   splitCandleRangeIntoChunks,
   getHistoryCandleLimit
 } from "./candle-history-cache.js";
-import { calculateDailyVwap } from "./vwap.js";
+import { buildDailyVwapAccumulator } from "./vwap.js";
 
 export async function getSharedDailyVwap({ mexc, symbol, serverNowMs, nowSeconds, cache = new Map(), cachedCandles = null, timingMetrics = null }) {
   const utcDayStart = new Date(serverNowMs);
@@ -25,7 +25,7 @@ export async function getSharedDailyVwap({ mexc, symbol, serverNowMs, nowSeconds
     const request = (async () => {
       // Before 00:15 UTC, no 15m candle from the current UTC day is closed.
       if (lastClosed15mOpen < dayStartSeconds) {
-        return { utc_date: utcDate, vwap_daily: null, daily_candle_count: 0 };
+        return { utc_date: utcDate, vwap_daily: null, daily_candle_count: 0, sum_price_volume: 0, sum_volume: 0, last_open_time: null, is_valid: false };
       }
 
       // Reuse the already loaded 15m history only when every expected closed
@@ -72,7 +72,7 @@ export async function getSharedDailyVwap({ mexc, symbol, serverNowMs, nowSeconds
       }
 
       if (completeCachedDay) {
-        return { utc_date: utcDate, ...calculateDailyVwap(dayCandles, serverNowMs) };
+        return buildDailyVwapAccumulator(dayCandles, utcDate, expectedCount);
       }
 
       const requestStartedAt = scanTimer();
@@ -95,7 +95,7 @@ export async function getSharedDailyVwap({ mexc, symbol, serverNowMs, nowSeconds
           && openTime >= dayStartSeconds * 1000
           && openTime <= lastClosed15mOpen * 1000;
       });
-      return { utc_date: utcDate, ...calculateDailyVwap(closedCandles, serverNowMs) };
+      return buildDailyVwapAccumulator(closedCandles, utcDate, expectedCount);
     })();
     cache.set(cacheKey, request);
     request.catch(() => {
@@ -591,7 +591,9 @@ export async function runLocalHarsiScan({ mexc, store, maxPrice, nowMs, eligible
             addScanTiming(timingMetrics, "dailyVwapCalculationMs", scanTimer() - vwapStartedAt);
             dailyVwapRowsBySymbol.set(contract.symbol, {
               symbol: contract.symbol, utc_date: vwap.utc_date,
-              vwap_daily: vwap.vwap_daily, daily_candle_count: vwap.daily_candle_count
+              sum_price_volume: vwap.sum_price_volume, sum_volume: vwap.sum_volume,
+              daily_candle_count: vwap.daily_candle_count, last_open_time: vwap.last_open_time,
+              is_valid: vwap.is_valid
             });
           }
           dailyVwapValuesBySymbol.set(contract.symbol, vwap.vwap_daily ?? null);
@@ -725,11 +727,11 @@ export async function runLocalHarsiScan({ mexc, store, maxPrice, nowMs, eligible
 
     publishProgress(null, "saving_vwap");
     if (dailyVwapRows.length > 0) {
-      if (typeof store.persistDailyVwapBatch !== "function") {
-        throw new Error("The local store does not support batch daily VWAP persistence.");
+      if (typeof store.persistDailyVwapAccumulatorBatch !== "function") {
+        throw new Error("The local store does not support daily VWAP accumulator persistence.");
       }
       const vwapPersistenceStartedAt = scanTimer();
-      await store.persistDailyVwapBatch(dailyVwapRows, signal);
+      await store.persistDailyVwapAccumulatorBatch(dailyVwapRows, signal);
       addScanTiming(timingMetrics, "dailyVwapPersistenceMs", scanTimer() - vwapPersistenceStartedAt, dailyVwapRows.length);
     }
     throwIfAborted();
