@@ -25,7 +25,7 @@
     @keyframes progress-indeterminate{from{transform:translateX(-120%)}to{transform:translateX(340%)}}
     .progress-details{display:none;align-items:center;justify-content:space-between;gap:12px;font-size:15px;width:100%;direction:ltr;text-align:left}.progress-details p{flex:1;min-width:0;width:auto;margin:0;text-align:left;direction:rtl}
     #elapsedTime{flex:none;white-space:nowrap;direction:ltr;font-variant-numeric:tabular-nums;color:#9fb0c7;font-size:14px}
-    .timeframe-progress{display:flex;align-items:center;justify-content:space-between;gap:8px;width:100%;margin-top:10px;direction:rtl;flex-wrap:nowrap;font-size:12px;font-weight:700;font-variant-numeric:tabular-nums}.timeframe-progress[hidden]{display:none}.timeframe-progress-item{white-space:nowrap;color:#9fb0c7}.timeframe-progress-item.is-active,.timeframe-progress-item.is-completed{color:#22c55e}
+    .timeframe-progress{display:flex;align-items:flex-start;justify-content:space-between;gap:8px;width:100%;margin-top:10px;direction:rtl;flex-wrap:nowrap;font-size:12px;font-weight:700;font-variant-numeric:tabular-nums}.timeframe-progress[hidden]{display:none}.timeframe-progress-item{display:flex;flex:1;min-width:0;flex-direction:column;align-items:center;gap:2px;white-space:nowrap;text-align:center;color:#9fb0c7}.timeframe-progress-item.is-active,.timeframe-progress-item.is-completed{color:#22c55e}
     #message{margin:0;color:#e5edf8;text-align:right;font-size:15px}
     #errorCount{color:#ff9999;white-space:nowrap;font-weight:700;font-size:15px}
     .table-wrap{width:100%;max-width:100%;overflow-x:hidden}#resultsTable{width:100%;min-width:0;max-width:100%;table-layout:fixed}table{width:100%;border-collapse:collapse;table-layout:fixed;min-width:0}th,td{width:25%;min-width:0;text-align:center;padding:8px 2px;border-bottom:1px solid #26364d;font-size:12px;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}th{color:#9fb0c7}th:first-child,td:first-child{text-align:center}
@@ -1429,7 +1429,7 @@ function render(job){
       timeframeProgressEl.innerHTML=timeframeProgress.map(item=>{
         const state=item.status==="active"?"is-active":item.status==="completed"?"is-completed":"";
         const percent=Math.max(0,Math.min(100,Number(item.percent)||0));
-        return `<span class="timeframe-progress-item ${state}">${timeframeLabels[item.timeframe]||item.timeframe} ${percent}٪</span>`;
+        return `<span class="timeframe-progress-item ${state}"><span>${timeframeLabels[item.timeframe]||item.timeframe}</span><span>${percent}٪</span></span>`;
       }).join("");
     }
   }
