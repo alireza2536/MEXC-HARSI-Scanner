@@ -186,37 +186,6 @@ function addScanCount(metrics, key, count = 1) {
 
 function scanTimer() { return Date.now(); }
 
-// Retry only transient transport/timeout, malformed-JSON, and server failures.
-// Walk wrapped causes because direct/proxy fallback errors preserve the
-// underlying transport error in error.cause.
-function isRetryableHistoryRequestError(error) {
-  const seen = new Set();
-  let current = error;
-  while (current && !seen.has(current)) {
-    seen.add(current);
-    if (current.code === "MEXC_ATTEMPT_BUDGET_EXHAUSTED") return false;
-    if (current.retryableMexcResponse === true) return true;
-    const status = Number(current.httpStatus);
-    if (Number.isInteger(status) && status >= 500 && status <= 599) return true;
-    if (current.name === "TimeoutError") return true;
-    if (current.name === "AbortError") return false;
-    const message = String(current.message || "");
-    // A confirmed device-offline/shared-pause error belongs to the scan-wide
-    // connectivity recovery path; retrying individual symbols would delay the
-    // required cancellation and SQLite rollback.
-    if (/device is offline|device offline|aborted by shared network pause|internet .*disconnected/i.test(message)) {
-      return false;
-    }
-    if (/\bMEXC HTTP 5\d\d\b/i.test(message)
-        || /timed?\s*out|timeout|ETIMEDOUT|signal timed out/i.test(message)
-        || /failed to fetch|network request failed|load failed|ECONN(?:RESET|REFUSED|ABORTED)?|ENOTFOUND|EAI_AGAIN|socket hang up|network error/i.test(message)) {
-      return true;
-    }
-    current = current.cause;
-  }
-  return false;
-}
-
 export async function getLocalHistoricalCandles(mexc, symbol, currentOpen, signal, timeframe, candleSeconds, timingMetrics = null) {
   if (signal?.aborted) throw new DOMException("Scan was stopped.", "AbortError");
   const intervalMs = candleSeconds * 1000;
