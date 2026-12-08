@@ -309,8 +309,10 @@ test("price filter reads the latest two ordered candles in one batch query", asy
       ...outputRow(1), open_price: 1.5, high_price: 2.5, low_price: 1, close_price: 2
     }]
   }));
+  const beforeManySymbolWrite = db.sets.length;
   await store.persistPriceFilterCandles(manySymbols);
-  assert.equal(db.sets.at(-1).set.length, 1040,
+  const manySymbolOperations = db.sets.slice(beforeManySymbolWrite).flatMap((batch) => batch.set);
+  assert.equal(manySymbolOperations.length, 1040,
     "520 symbols require two SQLite operations each instead of three");
 
   await assert.rejects(store.getPriceFilterResultsBatch(["BTC_USDT"], "Min120"), /supported price-filter timeframe/);
