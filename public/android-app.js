@@ -670,6 +670,7 @@ async function startAndroidLocalAppOnce({ onStatus } = {}) {
             failedContracts: value.failedContracts,
             skippedContracts: value.skippedContracts,
             historyCacheHits: value.historyCacheHits || 0,
+            historyIncrementalSymbols: value.historyIncrementalSymbols || 0,
             historyBackfills: value.historyBackfills || 0,
             scanTimingMetrics: value.timingMetrics || null,
             requestMetrics: buildRequestMetricsDelta(metricsBeforeTimeframe, metricsAfterTimeframe, timeframeStartedAt)
