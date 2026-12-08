@@ -150,9 +150,9 @@ export function hasCompleteCandleWindow(candles, expectedCount, expectedLastOpen
 // Maximum locally retained OHLCV history per scanner timeframe.
 export const HISTORY_CANDLES_BY_TIMEFRAME = Object.freeze({
   Min5: 4000,
-  Min15: 2000,
-  Min60: 1000,
-  Min240: 1000
+  Min15: 4000,
+  Min60: 4000,
+  Min240: 4000
 });
 
 export function getHistoryCandleLimit(timeframe) {
