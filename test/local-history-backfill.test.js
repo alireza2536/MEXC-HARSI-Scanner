@@ -106,7 +106,7 @@ test("empty older history chunk is tolerated when a later chunk contains candles
   const expectedLast = currentOpen - interval;
   const expectedStart = expectedLast - (LIMITS.Min5 - 1) * interval;
   const chunks = splitCandleRangeIntoChunks(expectedStart * 1000, expectedLast * 1000, interval * 1000);
-  const recent = makeCandles("RECENT_NEW_USDT", chunks[1].startOpenTime / 1000, 3, interval);
+  const recent = makeCandles("RECENT_NEW_USDT", expectedLast / 1000 - 2 * interval, 3, interval);
   let calls = 0;
   const result = await getLocalHistoricalCandles({
     async getCandles() {
