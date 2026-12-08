@@ -753,25 +753,32 @@ async function startAndroidLocalAppOnce({ onStatus } = {}) {
           }
         }
 
-        for (let offset = 0; offset < symbols.length; offset += 400) {
-          const symbolBatch = symbols.slice(offset, offset + 400);
-          try {
-            const batch = await store.getDailyVwapResultsBatch(symbolBatch, utcDate);
-            Object.assign(vwapRows, batch);
-          } catch (error) {
-            console.warn("[Daily VWAP] bulk " + timeframe + " result lookup failed", error);
-          }
-        }
-
-        for (let offset = 0; offset < symbols.length; offset += 400) {
-          const symbolBatch = symbols.slice(offset, offset + 400);
-          try {
-            const batch = await store.getPriceFilterResultsBatch(symbolBatch, timeframe);
-            Object.assign(priceFilterRows, batch);
-          } catch (error) {
-            console.warn("[Price filter] bulk " + timeframe + " result lookup failed", error);
-          }
-        }
+        // VWAP and price-filter lookups use independent tables and can run
+        // concurrently. Keep their batches and error handling isolated.
+        await Promise.all([
+          (async () => {
+            for (let offset = 0; offset < symbols.length; offset += 400) {
+              const symbolBatch = symbols.slice(offset, offset + 400);
+              try {
+                const batch = await store.getDailyVwapResultsBatch(symbolBatch, utcDate);
+                Object.assign(vwapRows, batch);
+              } catch (error) {
+                console.warn("[Daily VWAP] bulk " + timeframe + " result lookup failed", error);
+              }
+            }
+          })(),
+          (async () => {
+            for (let offset = 0; offset < symbols.length; offset += 400) {
+              const symbolBatch = symbols.slice(offset, offset + 400);
+              try {
+                const batch = await store.getPriceFilterResultsBatch(symbolBatch, timeframe);
+                Object.assign(priceFilterRows, batch);
+              } catch (error) {
+                console.warn("[Price filter] bulk " + timeframe + " result lookup failed", error);
+              }
+            }
+          })()
+        ]);
 
         summary.results = summary.results.map((item) => {
           const harsi = harsiRows[item.symbol];
