@@ -1,4 +1,5 @@
 import { config } from "./config.js";
+import { splitCandleRangeIntoChunks, MAX_CANDLES_PER_REQUEST } from "./candle-history-cache.js";
 
 const sleep = (ms, signal) => new Promise((resolve, reject) => {
   if (signal?.aborted) {
@@ -1302,23 +1303,45 @@ export class MexcClient {
 
   async getCandles(symbol, interval, startSeconds, endSeconds, options = {}) {
     if (!["Min5", "Min15", "Min60", "Min240"].includes(interval)) throw new Error(`Unsupported MEXC interval: ${interval}`);
+    if (!Number.isSafeInteger(startSeconds) || !Number.isSafeInteger(endSeconds) || endSeconds < startSeconds) {
+      throw new RangeError("MEXC candle request timestamps must be valid ordered integers.");
+    }
     const apiInterval = interval === "Min240" ? "Hour4" : interval;
     const intervalSeconds = interval === "Min5" ? 300
       : interval === "Min15" ? 900
       : interval === "Min60" ? 3600
       : 14400;
-    // One Direct attempt plus the full three-attempt Proxy policy.
-    const attemptBudget = options?.attemptBudget || { remaining: 4, used: 0 };
-    const data = await this.#get(
-      `/api/v1/contract/kline/${encodeURIComponent(symbol)}`,
-      { interval: apiInterval, start: startSeconds, end: endSeconds },
-      {
-        maxAttempts: 3,
-        attemptBudget,
-        transformData: (payload) => parseCandlePayload(payload, symbol, intervalSeconds)
-      }
+
+    // Enforce the exchange/proxy limit at the API boundary as well as in the
+    // scanner. This protects every caller (including Android/legacy paths)
+    // from accidentally sending a range larger than 2000 candles.
+    const chunks = splitCandleRangeIntoChunks(
+      startSeconds * 1000,
+      endSeconds * 1000,
+      intervalSeconds * 1000,
+      MAX_CANDLES_PER_REQUEST
     );
-    return data;
+    const attemptBudget = options?.attemptBudget || { remaining: 4, used: 0 };
+    const candlesByOpenTime = new Map();
+
+    for (const chunk of chunks) {
+      if (this.signal?.aborted) throw new DOMException("Scan was stopped.", "AbortError");
+      const chunkStartSeconds = Math.floor(chunk.startOpenTime / 1000);
+      const chunkEndSeconds = Math.floor(chunk.endOpenTime / 1000);
+      const data = await this.#get(
+        `/api/v1/contract/kline/${encodeURIComponent(symbol)}`,
+        { interval: apiInterval, start: chunkStartSeconds, end: chunkEndSeconds },
+        {
+          maxAttempts: 3,
+          attemptBudget,
+          transformData: (payload) => parseCandlePayload(payload, symbol, intervalSeconds)
+        }
+      );
+      for (const candle of data) candlesByOpenTime.set(candle.open_time, candle);
+    }
+
+    return [...candlesByOpenTime.values()]
+      .sort((a, b) => Date.parse(a.open_time) - Date.parse(b.open_time));
   }
 
   async get5mCandles(symbol, startSeconds, endSeconds) {
