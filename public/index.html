@@ -591,6 +591,7 @@
     output.scrollTop = 0;
   };
   document.getElementById("diagnosticsToggle").addEventListener("click", () => {
+    closeExportMenu();
     renderLogs();
     backdrop.hidden = false;
   });
