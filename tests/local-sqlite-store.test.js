@@ -239,7 +239,7 @@ test("HARSI RAM result lookup returns only HARSI output and daily VWAP is read s
   assert.deepEqual(vwapQuery.values, ["2026-12-01", "BTC_USDT"]);
 });
 
-test("price filter stores and reads exactly the latest two raw candles separately", async () => {
+test("price filter reads the latest two ordered candles in one batch query", async () => {
   const db = fakeConnection();
   const store = createLocalSqliteStore(db);
   await store.initialize();
@@ -255,14 +255,37 @@ test("price filter stores and reads exactly the latest two raw candles separatel
   assert.equal(ops.length, 3);
   assert.match(ops[0].statement, /DELETE FROM mexc_price_filter_candles/);
   assert.ok(ops.slice(1).every((op) => /INSERT INTO mexc_price_filter_candles/.test(op.statement)));
-  db.queryRows = [{ symbol: "BTC_USDT", candle_close: 12, previous_candle_close: 11 }];
-  const prices = await store.getPriceFilterResultsBatch(["BTC_USDT"], "Min5");
+
+  db.queryRows = [
+    { symbol: "BTC_USDT", open_time: "2026-12-01T00:10:00.000Z", close_price: 12 },
+    { symbol: "BTC_USDT", open_time: "2026-12-01T00:05:00.000Z", close_price: 11 },
+    { symbol: "BTC_USDT", open_time: "2026-12-01T00:00:00.000Z", close_price: 10 },
+    { symbol: "ETH_USDT", open_time: "2026-12-01T00:10:00.000Z", close_price: 20 }
+  ];
+  const prices = await store.getPriceFilterResultsBatch(
+    ["BTC_USDT", "BTC_USDT", "ETH_USDT", "LTC_USDT", " ", null],
+    "Min5"
+  );
   assert.deepEqual(prices.BTC_USDT, { candleClose: 12, previousCandleClose: 11 });
-  assert.match(db.queries.at(-1).statement, /FROM mexc_price_filter_candles/);
+  assert.deepEqual(prices.ETH_USDT, { candleClose: 20, previousCandleClose: null });
+  assert.equal(Object.hasOwn(prices, "LTC_USDT"), false);
+  assert.equal(Object.keys(prices).length, 2);
+
+  const lookup = db.queries.at(-1);
+  assert.match(lookup.statement, /SELECT symbol,open_time,close_price/);
+  assert.match(lookup.statement, /FROM mexc_price_filter_candles/);
+  assert.match(lookup.statement, /ORDER BY symbol ASC,open_time DESC/);
+  assert.doesNotMatch(lookup.statement, /SELECT close_price|OFFSET 1|DISTINCT symbol/);
+  assert.deepEqual(lookup.values, ["Min5", "BTC_USDT", "ETH_USDT", "LTC_USDT"]);
+
+  db.queryRows = [{ symbol: "BTC_USDT", open_time: "2026-12-01T00:10:00.000Z", close_price: null }];
+  const oneCandle = await store.getPriceFilterResultsBatch(["BTC_USDT"], "Min15");
+  assert.deepEqual(oneCandle.BTC_USDT, { candleClose: null, previousCandleClose: null });
+  assert.deepEqual(db.queries.at(-1).values, ["Min15", "BTC_USDT"]);
+
   await assert.rejects(store.getPriceFilterResultsBatch(["BTC_USDT"], "Min120"), /supported price-filter timeframe/);
   await store.rollbackScanTransaction();
 });
-
 test("Daily VWAP and timeframe refresh metadata remain persisted independently", async () => {
   const db = fakeConnection();
   const store = createLocalSqliteStore(db);
