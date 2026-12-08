@@ -191,23 +191,6 @@ export function calculateHarsi(candles, rsiLength = HARSI_RSI_LENGTH) {
 }
 
 /**
- * Calculate HARSI in two stages while carrying Wilder RSI and Heikin-Ashi
- * state across the history/update boundary. This is equivalent to processing
- * the complete chronological candle series in one pass.
- */
-export function calculateHarsiIncremental(historyCandles, updateCandles, rsiLength = HARSI_RSI_LENGTH) {
-  if (!Array.isArray(historyCandles) || !Array.isArray(updateCandles)) {
-    throw new TypeError("History and update candles must be arrays.");
-  }
-  const history = calculateHarsiInternal(historyCandles, false, null, true, rsiLength);
-  const updates = calculateHarsiInternal(
-    updateCandles, true, history.state, false, rsiLength
-  );
-  return { historyRows: history.rows, updateRows: updates };
-}
-
-
-/**
  * Calculate a chronological candle batch and return the compact state needed
  * to continue HARSI later without retaining the historical candles.
  *
