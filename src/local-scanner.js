@@ -511,6 +511,7 @@ export async function runLocalHarsiScan({ mexc, store, maxPrice, nowMs, eligible
             candleClose: item.current.close_price,
             previousCandleClose: item.previous?.close_price ?? null,
             haClose: item.currentHarsi?.ha_close ?? null,
+            ...(timeframe === "Min5" ? { vwapDaily: item.dailyVwapForResult ?? null } : {}),
             ...(timeframe === "Min15" ? { vwapDaily: null } : {}),
             candleOpenTime: item.current.open_time
           });
@@ -563,6 +564,15 @@ export async function runLocalHarsiScan({ mexc, store, maxPrice, nowMs, eligible
         const previous = incrementalHistory.previous;
         if (!current) throw new Error("The latest closed candle is unavailable.");
 
+        // 5m price-cross filtering consumes the same daily VWAP calculated
+        // and persisted by the 15m timeframe; 5m never calculates its own VWAP.
+        let dailyVwapForResult = null;
+        if (timeframe === "Min5" && typeof store.getDailyVwap === "function") {
+          const utcDate = new Date(serverNowMs).toISOString().slice(0, 10);
+          const savedVwap = await store.getDailyVwap(contract.symbol, utcDate);
+          dailyVwapForResult = savedVwap?.vwap_daily ?? null;
+        }
+
         const rsiLength = HARSI_MIN5_RSI_LENGTH;
         const harsiStartedAt = scanTimer();
         let harsiRows = [], currentHarsi = null, harsiRamRows = [], harsiCalculationState = null;
@@ -612,6 +622,7 @@ export async function runLocalHarsiScan({ mexc, store, maxPrice, nowMs, eligible
           results.push({ timeframe, symbol: contract.symbol, lastPrice: contract.lastPrice,
             candleClose: current.close_price, previousCandleClose: previous?.close_price ?? null,
             haClose: currentHarsi?.ha_close ?? null,
+            ...(timeframe === "Min5" ? { vwapDaily: dailyVwapForResult } : {}),
             ...(timeframe === "Min15" ? { vwapDaily: null } : {}),
             candleOpenTime: current.open_time });
           pendingProgressResults.push(results.at(-1));
@@ -625,7 +636,7 @@ export async function runLocalHarsiScan({ mexc, store, maxPrice, nowMs, eligible
 
         pending.push({
           contract, current, previous, currentHarsi, harsiRamRows,
-          harsiCalculationState
+          harsiCalculationState, dailyVwapForResult
         });
         if (pending.length >= PERSISTENCE_BATCH_SIZE) {
           const batch = pending.splice(0, PERSISTENCE_BATCH_SIZE);
