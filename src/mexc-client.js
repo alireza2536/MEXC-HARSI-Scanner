@@ -1167,9 +1167,7 @@ export class MexcClient {
     const validateContracts = (data) => {
       if (!Array.isArray(data) || data.length === 0
           || data.some((item) => !item || typeof item !== "object" || typeof item.symbol !== "string" || !item.symbol.trim())) {
-        const error = new Error("MEXC returned an invalid or empty contract list.");
-        error.retryableMexcResponse = true;
-        throw error;
+        throw new Error("MEXC returned an invalid or empty contract list.");
       }
     };
     const validateTickers = (data) => {
@@ -1179,9 +1177,7 @@ export class MexcClient {
           || item.lastPrice === null || item.lastPrice === undefined
           || (typeof item.lastPrice === "string" && item.lastPrice.trim() === "")
           || !Number.isFinite(Number(item.lastPrice)) || Number(item.lastPrice) <= 0)) {
-        const error = new Error("MEXC returned an invalid ticker response for a symbol request.");
-        error.retryableMexcResponse = true;
-        throw error;
+        throw new Error("MEXC returned an invalid ticker response for a symbol request.");
       }
     };
     // Contract metadata changes infrequently. Cache the validated contract

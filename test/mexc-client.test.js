@@ -361,7 +361,7 @@ test("MEXC candle requests retry malformed JSON responses", async () => {
 });
 
 
-test("contract discovery retries and rejects an empty MEXC contract list", async () => {
+test("contract discovery rejects an empty HTTP-200 MEXC contract list without route fallback", async () => {
   const originalFetch = globalThis.fetch;
   let detailAttempts = 0;
   globalThis.fetch = async (url) => {
@@ -379,13 +379,13 @@ test("contract discovery retries and rejects an empty MEXC contract list", async
   try {
     const client = createDirectReadyClient({ requestLimiter: async () => {} });
     await assert.rejects(client.getEligibleUsdtContracts(10), /invalid or empty contract list/i);
-    assert.equal(detailAttempts, 1, "an HTTP-200 invalid contract list is not retried through Proxy");
+    assert.equal(detailAttempts, 1, "an HTTP-200 invalid contract list is not retried");
   } finally {
     globalThis.fetch = originalFetch;
   }
 });
 
-test("contract discovery retries and rejects malformed MEXC contract records", async () => {
+test("contract discovery rejects malformed HTTP-200 MEXC contract records without route fallback", async () => {
   const originalFetch = globalThis.fetch;
   let detailAttempts = 0;
   globalThis.fetch = async (url) => {
@@ -403,7 +403,7 @@ test("contract discovery retries and rejects malformed MEXC contract records", a
   try {
     const client = createDirectReadyClient({ requestLimiter: async () => {} });
     await assert.rejects(client.getEligibleUsdtContracts(10), /invalid or empty contract list/i);
-    assert.equal(detailAttempts, 1, "an HTTP-200 malformed contract list is not retried through Proxy");
+    assert.equal(detailAttempts, 1, "an HTTP-200 malformed contract list is not retried");
   } finally {
     globalThis.fetch = originalFetch;
   }
@@ -982,12 +982,14 @@ test("final HTTP 429 still activates the shared cooldown and does not Proxy-fall
   const originalFetch = globalThis.fetch;
   const originalDirect = config.mexcDirectBaseUrl;
   const originalProxy = config.mexcProxyBaseUrl;
+  const originalCooldown = config.rateLimitCooldownMs;
+  config.rateLimitCooldownMs = 10;
   config.mexcDirectBaseUrl = "https://direct-429-test.mexc.invalid";
   config.mexcProxyBaseUrl = "https://proxy-429-test.mexc.invalid";
   const routes = [];
   globalThis.fetch = async (url) => {
     routes.push(new URL(url).origin);
-    return new Response("rate limited", { status: 429, headers: { "retry-after": "2" } });
+    return new Response("rate limited", { status: 429, headers: { "retry-after": "0.01" } });
   };
   try {
     const limiter = createMexcRequestLimiter();
@@ -995,17 +997,18 @@ test("final HTTP 429 still activates the shared cooldown and does not Proxy-fall
     const client = new MexcClient({ requestLimiter: limiter, networkRecoveryEnabled: false });
     await assert.rejects(
       client.getCandles("TEST_USDT", "Min5", 1_800_000_000, 1_800_000_300, {
-        attemptBudget: { remaining: 1, used: 0 }
+        attemptBudget: { remaining: 2, used: 0 }
       }),
       /MEXC HTTP 429/
     );
-    assert.deepEqual(routes, [config.mexcDirectBaseUrl]);
-    assert.equal(limiter.getMetrics().cooldownEvents, 1);
-    assert.equal(limiter.getMetrics().rateLimitResponses, 1);
+    assert.deepEqual(routes, [config.mexcDirectBaseUrl, config.mexcDirectBaseUrl]);
+    assert.equal(limiter.getMetrics().cooldownEvents, 2);
+    assert.equal(limiter.getMetrics().rateLimitResponses, 2);
   } finally {
     globalThis.fetch = originalFetch;
     config.mexcDirectBaseUrl = originalDirect;
     config.mexcProxyBaseUrl = originalProxy;
+    config.rateLimitCooldownMs = originalCooldown;
   }
 });
 
