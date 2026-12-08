@@ -150,7 +150,47 @@ async function startAndroidLocalAppOnce({ onStatus } = {}) {
       store.getAllLatestHarsiResults()
     ]);
     timeframeRefreshTimes = savedRefreshTimes;
-    startupSavedResults = savedResults;
+
+    // Restore HARSI first, then enrich it through independent grouped reads.
+    // Price lookup matches each HARSI candle timestamp exactly; it does not
+    // substitute the newest stored candle when timestamps differ.
+    const startupPriceRows = Object.create(null);
+    const startupVwapRows = Object.create(null);
+    const startupSymbols = [...new Set(savedResults.map((item) => item.symbol))];
+    const startupUtcDate = new Date().toISOString().slice(0, 10);
+    await Promise.all([
+      (async () => {
+        for (let offset = 0; offset < savedResults.length; offset += 300) {
+          try {
+            const batch = await store.getPriceFilterResultsForHarsiBatch(savedResults.slice(offset, offset + 300));
+            Object.assign(startupPriceRows, batch);
+          } catch (error) {
+            console.warn("[Startup price filter] grouped restore failed", error);
+          }
+        }
+      })(),
+      (async () => {
+        for (let offset = 0; offset < startupSymbols.length; offset += 400) {
+          try {
+            const batch = await store.getDailyVwapResultsBatch(startupSymbols.slice(offset, offset + 400), startupUtcDate);
+            Object.assign(startupVwapRows, batch);
+          } catch (error) {
+            console.warn("[Startup daily VWAP] grouped restore failed", error);
+          }
+        }
+      })()
+    ]);
+    startupSavedResults = savedResults.map((item) => {
+      const key = `${item.timeframe}|${item.symbol}`;
+      const price = startupPriceRows[key];
+      const vwap = startupVwapRows[item.symbol];
+      return {
+        ...item,
+        candleClose: price?.candleClose ?? null,
+        previousCandleClose: price?.previousCandleClose ?? null,
+        vwapDaily: vwap?.vwapDaily ?? null
+      };
+    });
     startupReadiness.sqlite = "ready";
     startupReadinessErrors.sqlite = null;
   } catch (error) {
