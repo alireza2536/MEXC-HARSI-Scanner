@@ -66,7 +66,7 @@
     .new-coins-details .scan-error-item strong{color:#e5edf8;text-align:center;margin:0}
     .ha-filter{margin-bottom:16px;padding:14px;background:#0b1422;border:1px solid #26364d;border-radius:14px}
     .vwap-filter{margin:0 0 14px;padding:14px;background:#0b1422;border:1px solid #26364d;border-radius:14px}
-    .vwap-filter-title{margin:0 0 10px;text-align:center;font-size:14px;font-weight:700}
+    .vwap-filter-title{display:flex;align-items:center;justify-content:center;gap:10px;margin:0;padding:10px 4px;text-align:center;font-size:14px;font-weight:700;cursor:pointer;list-style:none;user-select:none}.vwap-filter-title::-webkit-details-marker{display:none}.vwap-filter-title::after{content:"＋";font-size:17px;color:#60d5b2}.vwap-filter[open]>.vwap-filter-title{margin-bottom:10px;border-bottom:1px solid #26364d}.vwap-filter[open]>.vwap-filter-title::after{content:"−"}
     .vwap-filter-row{display:grid;grid-template-columns:52px minmax(0,1fr);gap:8px;align-items:center;margin:8px 0}
     .vwap-filter-timeframe{width:52px;min-height:40px;display:flex;align-items:center;justify-content:center;background:#172438;border:1px solid #354862;border-radius:9px;font-size:14px;font-weight:700;direction:ltr}
     .vwap-filter-options{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px}
@@ -166,8 +166,8 @@
   </section>
 
   <section class="panel">
-    <div class="vwap-filter" aria-label="فیلتر عبور قیمت">
-      <p class="vwap-filter-title">فیلتر عبور قیمت</p>
+    <details class="vwap-filter" aria-label="فیلتر عبور قیمت">
+      <summary class="vwap-filter-title">فیلتر عبور قیمت</summary>
       <div class="vwap-filter-row" data-vwap-timeframe="Min5">
         <span class="vwap-filter-timeframe">5m</span>
         <div class="vwap-filter-options">
@@ -196,7 +196,7 @@
           <button type="button" data-vwap-condition="crossDown" aria-pressed="false">Cross Down</button>
         </div>
       </div>
-    </div>
+    </details>
     <div class="ha-filter" aria-label="محدوده نمایش بر اساس مقدار">
       <div class="ha-filter-fields" id="haFilterFields">
         <div class="ha-filter-row ha-filter-headings" aria-hidden="true">
