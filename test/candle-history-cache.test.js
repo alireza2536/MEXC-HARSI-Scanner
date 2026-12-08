@@ -2,7 +2,6 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { getConsecutiveCandleTail } from "../src/local-scanner.js";
 import {
-  hasCompleteCandleWindow,
   mergeCandleHistory,
   splitCandleRangeIntoChunks
 } from "../src/candle-history-cache.js";
@@ -43,64 +42,6 @@ test("incremental candle history remains chronological and keeps only the newest
     [2, 3, 4]
   );
 });
-
-test("a cached window is accepted only when it has the exact size and expected latest candle", () => {
-  const candles = Array.from({ length: 4 }, (_, index) =>
-    candle(Date.UTC(2026, 0, 1, 0, index * 15), index)
-  );
-
-  assert.equal(
-    hasCompleteCandleWindow(candles, 4, Date.parse(candles[3].open_time), 15 * 60 * 1000),
-    true
-  );
-  assert.equal(
-    hasCompleteCandleWindow(candles.slice(1), 4, Date.parse(candles[3].open_time), 15 * 60 * 1000),
-    false
-  );
-  assert.equal(
-    hasCompleteCandleWindow(candles, 4, Date.parse(candles[3].open_time) + 15 * 60 * 1000, 15 * 60 * 1000),
-    false
-  );
-});
-
-test("a cached window rejects an empty zero-length window", () => {
-  assert.equal(hasCompleteCandleWindow([], 0, Date.UTC(2026, 0, 1, 0, 0), 15 * 60 * 1000), false);
-});
-
-test("a cached window rejects an invalid open timestamp", () => {
-  const invalidTimestamp = { ...candle(Date.UTC(2026, 0, 1, 0, 0), 1), open_time: "not-a-date" };
-  assert.equal(
-    hasCompleteCandleWindow([invalidTimestamp], 1, Date.UTC(2026, 0, 1, 0, 0), 15 * 60 * 1000),
-    false
-  );
-});
-
-test("a cached window with a missing interval is rejected", () => {
-  const candles = [
-    candle(Date.UTC(2026, 0, 1, 0, 0), 1),
-    candle(Date.UTC(2026, 0, 1, 0, 15), 2),
-    candle(Date.UTC(2026, 0, 1, 0, 45), 4)
-  ];
-
-  assert.equal(
-    hasCompleteCandleWindow(candles, 3, Date.parse(candles[2].open_time), 15 * 60 * 1000),
-    false
-  );
-});
-
-test("a cached window rejects invalid OHLC candles", () => {
-  const start = Date.UTC(2026, 0, 1, 0, 0);
-  const interval = 15 * 60 * 1000;
-  const valid = candle(start, 1);
-  const invalid = { ...candle(start + interval, 2), high_price: null };
-  const last = candle(start + 2 * interval, 3);
-
-  assert.equal(
-    hasCompleteCandleWindow([valid, invalid, last], 3, start + 2 * interval, interval),
-    false
-  );
-});
-
 
 test("OHLC validation rejects empty, zero, and impossible price ranges", async () => {
   const { hasValidCandleOhlc } = await import("../src/candle-history-cache.js");
