@@ -326,3 +326,17 @@ test("HARSI calculation state is persisted and restored for every supported time
     await store.rollbackScanTransaction();
   }
 });
+
+
+test("saved daily VWAP can be read by symbol and UTC date", async () => {
+  const db = fakeConnection();
+  db.queryRows = [{ utc_date: "2026-12-01", vwap_daily: 123.45, daily_candle_count: 48 }];
+  const store = createLocalSqliteStore(db);
+  const row = await store.getDailyVwap("BTC_USDT", "2026-12-01");
+  assert.deepEqual(row, {
+    utc_date: "2026-12-01", vwap_daily: 123.45, daily_candle_count: 48
+  });
+  assert.match(db.queries.at(-1).statement, /FROM mexc_daily_vwap/);
+  assert.deepEqual(db.queries.at(-1).values, ["BTC_USDT", "2026-12-01"]);
+  assert.equal(await store.getDailyVwap("BTC_USDT", "invalid-date"), null);
+});
