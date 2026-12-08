@@ -3,7 +3,7 @@ import { validateKlineRange } from "./mexc-kline-validation.mjs";
 import { createSharedMexcUpstreamLimiter, getRetryAfterMs } from "./mexc-upstream-limiter.mjs";
 
 const PORT = Number(process.env.PORT || 10000);
-const UPSTREAM = "https://api.mexc.com";
+const UPSTREAM = process.env.MEXC_UPSTREAM_URL || "https://api.mexc.com";
 const UPSTREAM_TIMEOUT_MS = 15_000;
 const MAX_BODY_BYTES = 12 * 1024 * 1024;
 const MAX_IN_FLIGHT = 40;
