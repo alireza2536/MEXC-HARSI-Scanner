@@ -1348,15 +1348,4 @@ export class MexcClient {
       .sort((a, b) => Date.parse(a.open_time) - Date.parse(b.open_time));
   }
 
-  async get5mCandles(symbol, startSeconds, endSeconds) {
-    return this.getCandles(symbol, "Min5", startSeconds, endSeconds);
-  }
-
-  async get15mCandles(symbol, startSeconds, endSeconds) {
-    return this.getCandles(symbol, "Min15", startSeconds, endSeconds);
-  }
-
-  async get1hCandles(symbol, startSeconds, endSeconds) {
-    return this.getCandles(symbol, "Min60", startSeconds, endSeconds);
-  }
 }
