@@ -715,6 +715,34 @@ test("adaptive request pacing never drops below 100ms", async () => {
   assert.ok(metrics.currentGlobalSpacingMs >= 100);
 });
 
+test("limiter reports configured and observed pacing plus actual request start intervals", async () => {
+  const { createMexcRequestLimiter } = await import("../src/mexc-client.js");
+  const originalSpacing = config.requestSpacingMs;
+  config.requestSpacingMs = 110;
+  const limiter = createMexcRequestLimiter();
+  try {
+    const initial = limiter.getMetrics();
+    assert.equal(initial.initialGlobalSpacingMs, 110);
+    assert.equal(initial.minObservedGlobalSpacingMs, 110);
+    assert.equal(initial.maxObservedGlobalSpacingMs, 110);
+    assert.equal(initial.spacingChangeCount, 0);
+    limiter.recordRequestStart(1_900_000_000_000);
+    limiter.recordRequestStart(1_900_000_000_113);
+    limiter.recordRequestStart(1_900_000_000_219);
+    const measured = limiter.getMetrics();
+    assert.equal(measured.requestStartIntervalCount, 2);
+    assert.equal(measured.requestStartIntervalMinMs, 106);
+    assert.equal(measured.requestStartIntervalMaxMs, 113);
+    assert.equal(measured.requestStartIntervalAverageMs, 109.5);
+    limiter.resetMetrics();
+    const reset = limiter.getMetrics();
+    assert.equal(reset.requestStartIntervalCount, 0);
+    assert.equal(reset.initialGlobalSpacingMs, 110);
+  } finally {
+    config.requestSpacingMs = originalSpacing;
+  }
+});
+
 test("non-pressure transport failures do not skew adaptive latency samples", async () => {
   const { createMexcRequestLimiter } = await import("../src/mexc-client.js");
   const limiter = createMexcRequestLimiter();
