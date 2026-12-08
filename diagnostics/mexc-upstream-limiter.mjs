@@ -12,14 +12,31 @@ export function createSharedMexcUpstreamLimiter({
   let cooldownUntil = 0;
   let revision = 0;
 
-  async function waitForSlot() {
+  async function waitForSlot(signal) {
     while (true) {
+      if (signal?.aborted) throw new DOMException("Request was cancelled.", "AbortError");
       const currentTime = now();
       const scheduledAt = Math.max(currentTime, nextSlotAt, cooldownUntil);
       const reservationRevision = revision;
       nextSlotAt = scheduledAt + spacing;
       const delay = scheduledAt - currentTime;
-      if (delay > 0) await wait(delay);
+      if (delay > 0) {
+        if (!signal) await wait(delay);
+        else await new Promise((resolve, reject) => {
+          let settled = false;
+          const finish = (callback, value) => {
+            if (settled) return;
+            settled = true;
+            signal.removeEventListener("abort", onAbort);
+            callback(value);
+          };
+          const onAbort = () => finish(reject, new DOMException("Request was cancelled.", "AbortError"));
+          signal.addEventListener("abort", onAbort, { once: true });
+          if (signal.aborted) onAbort();
+          else Promise.resolve(wait(delay)).then(() => finish(resolve), (error) => finish(reject, error));
+        });
+      }
+      if (signal?.aborted) throw new DOMException("Request was cancelled.", "AbortError");
       if (reservationRevision !== revision) continue;
       if (now() < cooldownUntil) continue;
       return;
