@@ -24,8 +24,7 @@ export async function getSharedDailyVwap({
   if (!cache.has(cacheKey)) {
     const request = (async () => {
       if (lastClosed15mOpen < dayStartSeconds) {
-        return { utc_date: utcDate, vwap_daily: null, daily_candle_count: 0,
-          sum_price_volume: 0, sum_volume: 0, last_open_time: null, is_valid: false };
+        return { utc_date: utcDate, vwap_daily: null, daily_candle_count: 0 };
       }
 
       const expectedCount = Math.floor((lastClosed15mOpen - dayStartSeconds) / 900) + 1;
