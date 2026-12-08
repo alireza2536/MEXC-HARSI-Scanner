@@ -174,14 +174,15 @@ test("HARSI RAM persistence replaces prior values with the latest eighteen calcu
   assert.equal(db.sets.length, 1);
   assert.equal(db.sets[0].transaction, false);
   const operations = db.sets[0].set;
-  assert.equal(operations.length, 19, "one delete plus eighteen HARSI rows");
+  assert.equal(operations.length, 2, "one delete plus one multi-row insert");
   assert.match(operations[0].statement, /DELETE FROM mexc_harsi_ram/);
   const inserts = operations.slice(1);
-  assert.equal(inserts.length, 18);
-  assert.ok(inserts.every((op) => /INSERT INTO mexc_harsi_ram/.test(op.statement)));
+  assert.equal(inserts.length, 1);
+  assert.match(inserts[0].statement, /INSERT INTO mexc_harsi_ram/);
+  assert.equal((inserts[0].statement.match(/\(\?,\?,\?,\?,\?,\?,\?,\?,\?,\?,\?,\?\)/g) || []).length, 18);
   assert.deepEqual(inserts[0].values.slice(0, 4), ["BTC_USDT", "Min5", rows[0].open_time, rows[0].close_time]);
-  assert.equal(inserts.at(-1).values[11], 69);
-  assert.equal(inserts.at(-1).values.length, 12);
+  assert.equal(inserts[0].values.at(-1), 69);
+  assert.equal(inserts[0].values.length, 18 * 12);
   await store.rollbackScanTransaction();
   assert.deepEqual(db.events, ["begin", "rollback"]);
 });
@@ -194,7 +195,7 @@ test("HARSI RAM accepts fewer than eighteen rows for newly listed symbols", asyn
   await store.persistHarsiRamBatch([{
     symbol: "NEW_USDT", timeframe: "Min240", rows: [outputRow(0), outputRow(1)]
   }]);
-  assert.equal(db.sets[0].set.length, 3);
+  assert.equal(db.sets[0].set.length, 2, "one delete plus one multi-row insert for the available rows");
   await store.rollbackScanTransaction();
 });
 
