@@ -2,7 +2,6 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { getConsecutiveCandleTail } from "../src/local-scanner.js";
 import {
-  getMissingCandleRanges,
   hasCompleteCandleWindow,
   mergeCandleHistory,
   splitCandleRangeIntoChunks
