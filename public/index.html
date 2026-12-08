@@ -1490,22 +1490,6 @@ setInterval(updateElapsedTime,1000);
 function isNativeApp(){return Boolean(window.localHarsiReady||window.localHarsiNative||window.Capacitor?.isNativePlatform?.());}
 const desktopApp=Boolean(window.harsiDesktop);
 if(desktopApp) window.harsiDesktop.onStatus(render);
-async function cancelActiveScan(){
-  try{
-    if(desktopApp){
-      const bridge=window.harsiDesktop;
-      const status=await bridge.getStatus();
-      if(["starting","running","cancelling"].includes(status.status)) await bridge.cancelNow();
-    }else if(isNativeApp()){
-      const bridge=await window.localHarsiReady;
-      const status=bridge.getStatus();
-      if(["starting","running","cancelling"].includes(status.status)) await bridge.cancelNow();
-    }
-  }catch(error){
-    addDisplayError(toEnglishDigits(error?.message||String(error)));
-  }
-  await refreshStatus();
-}
 async function refreshStatus(){
   if(desktopApp){
     try{render(await window.harsiDesktop.getStatus());}
