@@ -13,12 +13,14 @@ test("daily VWAP returns null when all candle volumes are zero or invalid",()=>{
 });
 test("daily VWAP validates its inputs",()=>{assert.throws(()=>calculateDailyVwap("not-an-array"),TypeError);assert.throws(()=>calculateDailyVwap([],Number.NaN),TypeError);});
 
-test("Cross Up and Cross Down detect directional VWAP crossings",()=>{
+test("Cross Up and Cross Down require strict closes on opposite sides of VWAP",()=>{
  assert.equal(isCrossUp(99,101,100),true);
- assert.equal(isCrossUp(100,101,100),true);
+ assert.equal(isCrossUp(100,101,100),false);
+ assert.equal(isCrossUp(99,100,100),false);
  assert.equal(isCrossUp(101,102,100),false);
  assert.equal(isCrossDown(101,99,100),true);
- assert.equal(isCrossDown(100,99,100),true);
+ assert.equal(isCrossDown(100,99,100),false);
+ assert.equal(isCrossDown(101,100,100),false);
  assert.equal(isCrossDown(99,98,100),false);
 });
 test("VWAP crossing predicates reject missing, empty, and non-finite values",()=>{
