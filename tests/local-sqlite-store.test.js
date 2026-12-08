@@ -39,7 +39,7 @@ function outputRow(index) {
 
 test("timeframe history caps are maximums and do not imply database candle retention", () => {
   assert.deepEqual(LOCAL_STORE_LIMITS.historyCandlesByTimeframe, {
-    Min5: 4000, Min15: 2000, Min60: 1000, Min240: 1000
+    Min5: 4000, Min15: 4000, Min60: 4000, Min240: 4000
   });
   assert.equal(LOCAL_STORE_LIMITS.historyCandles, 2000);
 });
@@ -280,9 +280,9 @@ test("Daily VWAP and timeframe refresh metadata remain persisted independently",
 test("HARSI calculation state is persisted and restored for every supported timeframe", async () => {
   const versions = {
     Min5: "jayrogers-harsi-wilder-rsi-210-v2",
-    Min15: "jayrogers-harsi-wilder-rsi-14-v1",
-    Min60: "jayrogers-harsi-wilder-rsi-14-v1",
-    Min240: "jayrogers-harsi-wilder-rsi-14-v1"
+    Min15: "jayrogers-harsi-wilder-rsi-210-v2",
+    Min60: "jayrogers-harsi-wilder-rsi-210-v2",
+    Min240: "jayrogers-harsi-wilder-rsi-210-v2"
   };
   for (const [timeframe, calculationVersion] of Object.entries(versions)) {
     const db = fakeConnection();
