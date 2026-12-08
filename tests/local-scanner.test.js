@@ -313,3 +313,52 @@ test("Min15, Min60 and Min240 scans incrementally process only newly closed cand
     assert.equal(priceWrites[0].candles.length, 2, timeframe);
   }
 });
+
+
+test("unchanged Min15, Min60 and Min240 scans avoid candle requests and HARSI writes", async () => {
+  const intervals = { Min15: 900, Min60: 3600, Min240: 14400 };
+  for (const [timeframe, interval] of Object.entries(intervals)) {
+    const symbol = `UNCHANGED_${timeframe}_USDT`;
+    const nowMs = Date.parse("2026-12-01T12:05:00.000Z");
+    const currentOpen = Math.floor(nowMs / 1000 / interval) * interval;
+    const history = candles(symbol, timeframe, currentOpen - interval, 40);
+    const calculated = calculateHarsiWithState(history, null, 14);
+    const savedCandles = history.slice(-2);
+    let requests = 0, harsiWrites = 0, stateWrites = 0, priceWrites = 0, vwapWrites = 0;
+    const store = {
+      async initialize() {},
+      async getHarsiCalculationState() {
+        return { lastOpenTime: savedCandles.at(-1).open_time,
+          calculationVersion: calculated.state.calculationVersion, state: calculated.state };
+      },
+      async getPriceFilterCandles() { return savedCandles; },
+      async getHarsiRamRows() { return calculated.rows.slice(-18); },
+      async getDailyVwap() {
+        return timeframe === "Min15"
+          ? { utc_date: "2026-12-01", vwap_daily: 123.45, daily_candle_count: 48 }
+          : null;
+      },
+      async persistHarsiRamBatch() { harsiWrites += 1; },
+      async persistHarsiCalculationStates() { stateWrites += 1; },
+      async persistPriceFilterCandles() { priceWrites += 1; },
+      async persistDailyVwapBatch() { vwapWrites += 1; }
+    };
+    const mexc = {
+      async getServerTimeMs() { return nowMs; },
+      async getEligibleUsdtContracts() { return [{ symbol, lastPrice: 3 }]; },
+      async getCandles() { requests += 1; return []; }
+    };
+    const summary = await runLocalHarsiScan({
+      mexc, store, maxPrice: 30, nowMs, timeframe,
+      eligibleContracts: [{ symbol, lastPrice: 3 }],
+      workerCount: 1, minWorkerCount: 1, maxWorkerCount: 1
+    });
+    assert.equal(summary.updatedContracts, 1, timeframe);
+    assert.equal(requests, 0, timeframe);
+    assert.equal(harsiWrites, 0, timeframe);
+    assert.equal(stateWrites, 0, timeframe);
+    assert.equal(priceWrites, 0, timeframe);
+    assert.equal(vwapWrites, 0, timeframe);
+    if (timeframe === "Min15") assert.equal(summary.results[0].vwapDaily, 123.45);
+  }
+});
