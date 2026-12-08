@@ -259,12 +259,12 @@ export function createLocalSqliteStore(sqliteConnection) {
     async rollbackScanTransaction() {
       await serializeWrite(async () => {
         if (!scanTransactionActive) return;
-        try {
-          await sqliteConnection.rollbackTransaction();
-        } finally {
-          scanTransactionActive = false;
-          scanTransactionStartedAt = null;
-        }
+        // Keep the transaction marked active unless SQLite confirms rollback.
+        // If rollback fails, beginScanTransaction remains blocked and this method
+        // can be retried without losing track of the unresolved DB transaction.
+        await sqliteConnection.rollbackTransaction();
+        scanTransactionActive = false;
+        scanTransactionStartedAt = null;
       });
     },
     async persistDailyVwapBatch(rows, signal) {
