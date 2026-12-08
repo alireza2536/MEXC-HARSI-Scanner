@@ -526,7 +526,9 @@
       const key = [cleanSymbol, cleanTimeframe, reason].join("|").toUpperCase();
       if (!uniqueCoinErrors.has(key)) uniqueCoinErrors.set(key, cleanSymbol + " | " + cleanTimeframe + " | " + reason);
     };
-    for (const item of coinErrors) addCoinError(item.symbol, item.timeframe, item.category, item.message || item.stage);
+    for (const item of coinErrors) {
+      if (item.category !== "insufficient_history") addCoinError(item.symbol, item.timeframe, item.category, item.message || item.stage);
+    }
     for (const item of diagnosticLogs) {
       if (!item || (item.level !== "warn" && item.level !== "error") || !/"symbol"\s*:/.test(item.line)) continue;
       const data = parseDiagnostic(item);
