@@ -511,7 +511,7 @@ export async function runLocalHarsiScan({ mexc, store, maxPrice, nowMs, eligible
             candleClose: item.current.close_price,
             previousCandleClose: item.previous?.close_price ?? null,
             haClose: item.currentHarsi?.ha_close ?? null,
-            ...(timeframe === "Min5" ? { vwapDaily: item.dailyVwapForResult ?? null } : {}),
+            ...(timeframe !== "Min15" ? { vwapDaily: item.dailyVwapForResult ?? null } : {}),
             ...(timeframe === "Min15" ? { vwapDaily: null } : {}),
             candleOpenTime: item.current.open_time
           });
@@ -564,10 +564,11 @@ export async function runLocalHarsiScan({ mexc, store, maxPrice, nowMs, eligible
         const previous = incrementalHistory.previous;
         if (!current) throw new Error("The latest closed candle is unavailable.");
 
-        // 5m price-cross filtering consumes the same daily VWAP calculated
-        // and persisted by the 15m timeframe; 5m never calculates its own VWAP.
+        // Every timeframe's price-cross filter uses the one daily VWAP
+        // calculated from 15m candles and persisted by the Min15 scan.
+        // No other timeframe calculates a separate VWAP.
         let dailyVwapForResult = null;
-        if (timeframe === "Min5" && typeof store.getDailyVwap === "function") {
+        if (timeframe !== "Min15" && typeof store.getDailyVwap === "function") {
           const utcDate = new Date(serverNowMs).toISOString().slice(0, 10);
           const savedVwap = await store.getDailyVwap(contract.symbol, utcDate);
           dailyVwapForResult = savedVwap?.vwap_daily ?? null;
@@ -622,7 +623,7 @@ export async function runLocalHarsiScan({ mexc, store, maxPrice, nowMs, eligible
           results.push({ timeframe, symbol: contract.symbol, lastPrice: contract.lastPrice,
             candleClose: current.close_price, previousCandleClose: previous?.close_price ?? null,
             haClose: currentHarsi?.ha_close ?? null,
-            ...(timeframe === "Min5" ? { vwapDaily: dailyVwapForResult } : {}),
+            ...(timeframe !== "Min15" ? { vwapDaily: dailyVwapForResult } : {}),
             ...(timeframe === "Min15" ? { vwapDaily: null } : {}),
             candleOpenTime: current.open_time });
           pendingProgressResults.push(results.at(-1));
