@@ -1,5 +1,4 @@
 function timestampOf(candle){const value=Date.parse(candle?.open_time);return Number.isFinite(value)?value:NaN;}
-function weightedVwap(candles){let priceVolume=0,totalVolume=0;for(const candle of candles){const high=Number(candle.high_price),low=Number(candle.low_price),close=Number(candle.close_price),volume=Number(candle.volume);if(![high,low,close,volume].every(Number.isFinite)||volume<=0)continue;priceVolume+=((high+low+close)/3)*volume;totalVolume+=volume;}return totalVolume>0?priceVolume/totalVolume:null;}
 /** UTC-session VWAP using typical price (H + L + C) / 3 weighted by volume. */
 export function calculateDailyVwap(candles,nowMs=Date.now()){
  if(!Array.isArray(candles))throw new TypeError("VWAP candles must be an array.");
