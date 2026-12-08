@@ -24,16 +24,17 @@ export function createSharedMexcUpstreamLimiter({
         if (!signal) await wait(delay);
         else await new Promise((resolve, reject) => {
           let settled = false;
+          const timer = setTimeout(() => finish(resolve), delay);
           const finish = (callback, value) => {
             if (settled) return;
             settled = true;
+            clearTimeout(timer);
             signal.removeEventListener("abort", onAbort);
             callback(value);
           };
           const onAbort = () => finish(reject, new DOMException("Request was cancelled.", "AbortError"));
           signal.addEventListener("abort", onAbort, { once: true });
           if (signal.aborted) onAbort();
-          else Promise.resolve(wait(delay)).then(() => finish(resolve), (error) => finish(reject, error));
         });
       }
       if (signal?.aborted) throw new DOMException("Request was cancelled.", "AbortError");
