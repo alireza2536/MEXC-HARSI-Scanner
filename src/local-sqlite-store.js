@@ -412,7 +412,7 @@ export function createLocalSqliteStore(sqliteConnection) {
         haClose: row.ha_close == null ? null : Number(row.ha_close),
         candleClose: row.candle_close == null ? null : Number(row.candle_close),
         previousCandleClose: row.previous_candle_close == null ? null : Number(row.previous_candle_close),
-        vwapDaily: row.timeframe === "Min5" || row.vwap_daily == null ? null : Number(row.vwap_daily)
+        vwapDaily: row.vwap_daily == null ? null : Number(row.vwap_daily)
       }));
     },
     async getDailyVwap(symbol, utcDate) {
