@@ -64,6 +64,7 @@ async function startAndroidLocalAppOnce({ onStatus } = {}) {
     mexcClock: null
   };
   let timeframeRefreshTimes = {};
+  let startupSavedResults = [];
 
   function updateStartupNetworkReadiness(deviceNetworkStatus) {
     if (deviceNetworkStatus?.connected === true && deviceNetworkStatus?.validated === true) {
@@ -144,7 +145,12 @@ async function startAndroidLocalAppOnce({ onStatus } = {}) {
 
   try {
     await openStore();
-    timeframeRefreshTimes = await store.getTimeframeRefreshTimes();
+    const [savedRefreshTimes, savedResults] = await Promise.all([
+      store.getTimeframeRefreshTimes(),
+      store.getAllLatestHarsiResults()
+    ]);
+    timeframeRefreshTimes = savedRefreshTimes;
+    startupSavedResults = savedResults;
     startupReadiness.sqlite = "ready";
     startupReadinessErrors.sqlite = null;
   } catch (error) {
@@ -156,7 +162,9 @@ async function startAndroidLocalAppOnce({ onStatus } = {}) {
   let controller = null;
 
   let statusRevision = 0;
-  let lastSummary = null;
+  // Restore the last committed SQLite results immediately on launch. A new
+  // scan updates this snapshot; it must not be required just to show saved rows.
+  let lastSummary = startupSavedResults.length ? { results: startupSavedResults } : null;
   let lastError = null;
   let activeJob = "idle";
   let completedAt = null;
@@ -273,7 +281,6 @@ async function startAndroidLocalAppOnce({ onStatus } = {}) {
   }
   void syncStartupClock();
 
-  lastSummary = null;
   completedAt = null;
   startupReady = true;
   publish();
