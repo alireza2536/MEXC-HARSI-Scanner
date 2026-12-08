@@ -783,30 +783,6 @@ async function toggleTimeframe(value){
       render(await window.harsiDesktop.syncServerTime());
     }
     if(getCurrentServerTimeMs()===null) return;
-    if(value==="Min240"){
-      const interval=timeframeIntervalsMs[value];
-      const refreshedAt=getSuccessfulRefreshTimeMs(value);
-      const serverNowMs=getCurrentServerTimeMs();
-      const currentBucket=Number.isFinite(serverNowMs)?Math.floor(serverNowMs/interval):null;
-      const refreshedBucket=Number.isFinite(refreshedAt)?Math.floor(refreshedAt/interval):null;
-      const isUpToDate=interval!==undefined&&refreshedAt!==null&&serverNowMs!==null
-        ?refreshedBucket>=currentBucket:false;
-      console.info("[Harsi timeframe eligibility]",JSON.stringify({
-        timeframe:value,
-        checkedAtLocal:new Date().toString(),
-        savedRefreshValue:successfulRefreshTimes[value]??null,
-        savedRefreshIso:refreshedAt===null?null:new Date(refreshedAt).toISOString(),
-        serverNowIso:serverNowMs===null?null:new Date(serverNowMs).toISOString(),
-        serverClockAnchorIso:Number.isFinite(serverTimeAnchorMs)?new Date(serverTimeAnchorMs).toISOString():null,
-        serverClockAnchorObservedAtLocal:Number.isFinite(serverTimeAnchorObservedAtMs)?new Date(serverTimeAnchorObservedAtMs).toString():null,
-        elapsedSinceServerClockObservationMs:Number.isFinite(serverTimeAnchorObservedAtMs)?Date.now()-serverTimeAnchorObservedAtMs:null,
-        intervalMs:interval,
-        currentBucketStartIso:currentBucket===null?null:new Date(currentBucket*interval).toISOString(),
-        savedRefreshBucket:refreshedBucket,
-        savedRefreshBucketStartIso:refreshedBucket===null?null:new Date(refreshedBucket*interval).toISOString(),
-        isUpToDate
-      }));
-    }
     if(isTimeframeUpToDate(value)){
       showUpToDate(value);
       return;
