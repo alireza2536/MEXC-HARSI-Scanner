@@ -65,7 +65,10 @@ test("schema creates the three data tables and performs legacy cleanup only once
   ]) {
     assert.ok(db.executed.includes("DROP TABLE IF EXISTS " + oldTable), oldTable);
   }
-  assert.equal(db.migrationIds.length, 1);
+  assert.equal(db.migrationIds.length, 2);
+  assert.ok(db.executed.includes("ALTER TABLE mexc_harsi_calculation_state RENAME TO mexc_harsi_calculation_state_legacy"));
+  assert.ok(db.executed.some((statement) => statement.includes("INSERT INTO mexc_harsi_calculation_state")
+    && statement.includes("FROM mexc_harsi_calculation_state_legacy")));
   assert.equal(db.executed.filter((statement) => statement.startsWith("DROP TABLE IF EXISTS")).length, 11);
 
   const secondStore = createLocalSqliteStore(db);
@@ -271,4 +274,55 @@ test("Daily VWAP and timeframe refresh metadata remain persisted independently",
   assert.match(sql, /mexc_timeframe_refresh_state/);
   assert.doesNotMatch(sql, /mexc_futures_ohlcv/);
   assert.deepEqual(db.events, ["begin", "commit"]);
+});
+
+
+test("HARSI calculation state is persisted and restored for every supported timeframe", async () => {
+  const versions = {
+    Min5: "jayrogers-harsi-wilder-rsi-210-v2",
+    Min15: "jayrogers-harsi-wilder-rsi-14-v1",
+    Min60: "jayrogers-harsi-wilder-rsi-14-v1",
+    Min240: "jayrogers-harsi-wilder-rsi-14-v1"
+  };
+  for (const [timeframe, calculationVersion] of Object.entries(versions)) {
+    const db = fakeConnection();
+    const state = {
+      calculationVersion,
+      processedCandles: 100,
+      harsiState: {
+        closeState: { previousValue: 100, previousAverageGain: 1, previousAverageLoss: 1,
+          changeCount: 99, initialGainTotal: 0, initialLossTotal: 0 },
+        highState: { previousValue: 101, previousAverageGain: 1, previousAverageLoss: 1,
+          changeCount: 99, initialGainTotal: 0, initialLossTotal: 0 },
+        lowState: { previousValue: 99, previousAverageGain: 1, previousAverageLoss: 1,
+          changeCount: 99, initialGainTotal: 0, initialLossTotal: 0 },
+        previousCloseRsi: 50, previousHaOpen: 0, previousHaClose: 0
+      }
+    };
+    const store = createLocalSqliteStore(db);
+    await store.initialize();
+    await store.beginScanTransaction();
+    await store.persistHarsiCalculationStates([{
+      symbol: "BTC_USDT", timeframe, lastOpenTime: "2026-12-01T12:00:00.000Z", state
+    }]);
+    const operation = db.sets.at(-1).set[0];
+    assert.deepEqual(operation.values.slice(0, 4), [
+      "BTC_USDT", timeframe, "2026-12-01T12:00:00.000Z", calculationVersion
+    ]);
+    db.query = async function(statement, values) {
+      this.queries.push({ statement, values });
+      if (statement.includes("mexc_harsi_calculation_state")) return { values: [{
+        last_open_time: "2026-12-01T12:00:00.000Z",
+        calculation_version: calculationVersion, state_json: JSON.stringify(state)
+      }] };
+      if (statement.includes("mexc_schema_migrations")) {
+        return { values: this.migrationIds.filter((id) => id === values?.[0]).map((migration_id) => ({ migration_id })) };
+      }
+      return { values: [] };
+    };
+    const restored = await store.getHarsiCalculationState("BTC_USDT", timeframe);
+    assert.equal(restored.lastOpenTime, "2026-12-01T12:00:00.000Z");
+    assert.deepEqual(restored.state, state);
+    await store.rollbackScanTransaction();
+  }
 });
