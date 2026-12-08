@@ -383,7 +383,7 @@ export function createLocalSqliteStore(sqliteConnection) {
     async getDailyVwap(symbol, utcDate) {
       await initialize();
       if (typeof symbol !== "string" || !symbol.trim()
-          || typeof utcDate !== "string" || !/^\\d{4}-\\d{2}-\\d{2}$/.test(utcDate)) return null;
+          || typeof utcDate !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(utcDate)) return null;
       const result = await sqliteConnection.query(
         `SELECT utc_date, vwap_daily, daily_candle_count
          FROM mexc_daily_vwap WHERE symbol = ? AND utc_date = ?`,
