@@ -31,6 +31,19 @@ const SCHEMA = [
   )`,
   `CREATE INDEX IF NOT EXISTS idx_local_daily_vwap_date
     ON mexc_daily_vwap(utc_date DESC, symbol)`,
+  `CREATE TABLE IF NOT EXISTS mexc_daily_vwap_accumulator (
+    symbol TEXT NOT NULL,
+    utc_date TEXT NOT NULL,
+    sum_price_volume REAL NOT NULL DEFAULT 0,
+    sum_volume REAL NOT NULL DEFAULT 0,
+    daily_candle_count INTEGER NOT NULL DEFAULT 0,
+    last_open_time TEXT NOT NULL,
+    is_valid INTEGER NOT NULL DEFAULT 0 CHECK(is_valid IN (0, 1)),
+    updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (symbol, utc_date)
+  )`,
+  `CREATE INDEX IF NOT EXISTS idx_daily_vwap_accumulator_date
+    ON mexc_daily_vwap_accumulator(utc_date DESC, symbol)`,
   `CREATE TABLE IF NOT EXISTS mexc_harsi_ram (
     symbol TEXT NOT NULL,
     timeframe TEXT NOT NULL CHECK(timeframe IN ('Min5','Min15','Min60','Min240')),
@@ -290,6 +303,44 @@ export function createLocalSqliteStore(sqliteConnection) {
         return operations.length;
       }, signal);
     },
+    async persistDailyVwapAccumulatorBatch(rows, signal) {
+      throwIfAborted(signal);
+      if (!Array.isArray(rows)) throw new TypeError("Daily VWAP accumulator rows must be an array.");
+      if (rows.length === 0) return 0;
+      await initialize();
+      return serializeWrite(async () => {
+        throwIfAborted(signal);
+        if (!scanTransactionActive) throw new Error("Daily VWAP accumulator persistence requires an active scan transaction.");
+        const statement = `INSERT INTO mexc_daily_vwap_accumulator
+          (symbol, utc_date, sum_price_volume, sum_volume, daily_candle_count, last_open_time, is_valid)
+          VALUES (?, ?, ?, ?, ?, ?, ?)
+          ON CONFLICT(symbol, utc_date) DO UPDATE SET
+            sum_price_volume = excluded.sum_price_volume,
+            sum_volume = excluded.sum_volume,
+            daily_candle_count = excluded.daily_candle_count,
+            last_open_time = excluded.last_open_time,
+            is_valid = excluded.is_valid,
+            updated_at = CURRENT_TIMESTAMP`;
+        const operations = rows.map((row) => {
+          if (!row || typeof row.symbol !== "string" || !row.symbol.trim()
+              || typeof row.utc_date !== "string" || !/^\\d{4}-\\d{2}-\\d{2}$/.test(row.utc_date)
+              || !Number.isFinite(row.sum_price_volume) || row.sum_price_volume < 0
+              || !Number.isFinite(row.sum_volume) || row.sum_volume < 0
+              || !Number.isInteger(row.daily_candle_count) || row.daily_candle_count < 0
+              || typeof row.last_open_time !== "string" || !Number.isFinite(Date.parse(row.last_open_time))
+              || typeof row.is_valid !== "boolean") {
+            throw new TypeError("Invalid daily VWAP accumulator row.");
+          }
+          return {
+            statement,
+            values: [row.symbol, row.utc_date, row.sum_price_volume, row.sum_volume,
+              row.daily_candle_count, row.last_open_time, row.is_valid ? 1 : 0]
+          };
+        });
+        await executeScanOperations(operations, signal);
+        return operations.length;
+      }, signal);
+    },
     async commitScan(
       { timeframes = [], refreshEntries = [], serverNowIso = new Date().toISOString() } = {},
       signal,
@@ -320,6 +371,10 @@ export function createLocalSqliteStore(sqliteConnection) {
         .toISOString().slice(0, 10);
       dailyVwapCleanupOperations.push({
         statement: "DELETE FROM mexc_daily_vwap WHERE utc_date < ?",
+        values: [vwapCutoffDate]
+      });
+      dailyVwapCleanupOperations.push({
+        statement: "DELETE FROM mexc_daily_vwap_accumulator WHERE utc_date < ?",
         values: [vwapCutoffDate]
       });
       const totalOperationCount = dailyVwapCleanupOperations.length + refreshOperations.length;
@@ -448,6 +503,26 @@ export function createLocalSqliteStore(sqliteConnection) {
         utc_date: row.utc_date,
         vwap_daily: row.vwap_daily == null ? null : Number(row.vwap_daily),
         daily_candle_count: Number(row.daily_candle_count) || 0
+      };
+    },
+    async getDailyVwapAccumulator(symbol, utcDate) {
+      await initialize();
+      if (typeof symbol !== "string" || !symbol.trim()
+          || typeof utcDate !== "string" || !/^\\d{4}-\\d{2}-\\d{2}$/.test(utcDate)) return null;
+      const result = await sqliteConnection.query(
+        `SELECT utc_date, sum_price_volume, sum_volume, daily_candle_count, last_open_time, is_valid
+         FROM mexc_daily_vwap_accumulator WHERE symbol = ? AND utc_date = ?`,
+        [symbol, utcDate]
+      );
+      const row = result.values?.[0];
+      if (!row) return null;
+      return {
+        utc_date: row.utc_date,
+        sum_price_volume: Number(row.sum_price_volume),
+        sum_volume: Number(row.sum_volume),
+        daily_candle_count: Number(row.daily_candle_count) || 0,
+        last_open_time: row.last_open_time,
+        is_valid: Number(row.is_valid) === 1
       };
     },
     async getHarsiCalculationState(symbol, timeframe) {
