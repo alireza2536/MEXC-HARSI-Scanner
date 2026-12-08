@@ -88,12 +88,15 @@ export function isEligibleCryptoBaseAsset(baseCoin) {
 
 function parseCandlePayload(data, symbol, intervalSeconds) {
   const invalid = (message) => {
-    const error = new Error(message);
-    error.retryableMexcResponse = true;
-    throw error;
+    throw new Error(message);
   };
-  if (!data || !Array.isArray(data.time) || data.time.length === 0) {
-    invalid(`Invalid or empty candle response for ${symbol}`);
+  if (!data || !Array.isArray(data.time)) {
+    invalid(`Invalid candle response for ${symbol}: missing time array`);
+  }
+  if (data.time.length === 0) {
+    const error = new Error(`Empty candle response for ${symbol}`);
+    error.emptyCandleResponse = true;
+    throw error;
   }
   const fields = ["open", "high", "low", "close", "vol", "amount"];
   for (const field of fields) {
@@ -155,8 +158,18 @@ function isDirectConnectivityFailure(error, timeoutSignal, requestStage, httpSta
   );
 }
 
+function getRetryAfterMs(response) {
+  const retryAfter = response?.headers?.get?.("retry-after");
+  if (!retryAfter) return 0;
+  const parsed = /^[0-9]+(?:[.][0-9]+)?$/.test(retryAfter.trim())
+    ? Number(retryAfter) * 1000
+    : Date.parse(retryAfter) - Date.now();
+  return Number.isFinite(parsed) ? Math.max(0, parsed) : 0;
+}
+
 function classifyMexcRequestFailure(error, { stage, httpStatus, timeoutSignal, scanSignal, pauseSignal } = {}) {
   if (scanSignal?.aborted) return "cancelled";
+  if (error?.emptyCandleResponse === true) return "empty_candle_response";
   if (pauseSignal?.aborted) return "network_pause";
   if (error?.name === "AbortError") return "cancelled";
   if (Number(httpStatus) === 429) return "http_429";
@@ -892,6 +905,11 @@ export class MexcClient {
             failureRecorded = true;
             if (response.status === 429) this.waitForRequestSlot.recordRateLimit?.();
           }
+          if (response.status === 429 && !routeProbe) {
+            this.waitForRequestSlot.deferFor?.(
+              Math.max(config.rateLimitCooldownMs, getRetryAfterMs(response))
+            );
+          }
           if (![429, 500, 502, 503, 504].includes(response.status) || attempt === effectiveMaxAttempts - 1) {
             const responseDetail = responseBodySample
               ? `: ${responseBodySample.replace(/\\s+/g, " ").slice(0, 300)}`
@@ -901,24 +919,7 @@ export class MexcClient {
             httpError.responseBody = responseBodySample;
             throw httpError;
           }
-          if (response.status === 429) {
-            // Honor Retry-After when supplied; otherwise use a conservative
-            // shared cooldown to avoid repeatedly hitting an IP-scoped limit.
-            const retryAfter = response.headers?.get?.("retry-after");
-            const parsedRetryAfterMs = retryAfter
-              ? (/^[0-9]+(?:[.][0-9]+)?$/.test(retryAfter.trim())
-                ? Number(retryAfter) * 1000
-                : Date.parse(retryAfter) - Date.now())
-              : 0;
-            // Ignore malformed/non-finite Retry-After values and retain the
-            // configured shared cooldown rather than accidentally disabling it.
-            const retryAfterMs = Number.isFinite(parsedRetryAfterMs)
-              ? Math.max(0, parsedRetryAfterMs)
-              : 0;
-            if (!routeProbe) this.waitForRequestSlot.deferFor?.(Math.max(config.rateLimitCooldownMs, retryAfterMs));
-          } else {
-            await sleep(500 * (2 ** attempt), this.signal);
-          }
+          if (response.status !== 429) await sleep(500 * (2 ** attempt), this.signal);
           continue;
         }
 
@@ -943,7 +944,9 @@ export class MexcClient {
             // are surfaced instead of generating a long retry storm.
             if (!routeProbe) {
               this.waitForRequestSlot.recordRateLimit?.();
-              this.waitForRequestSlot.deferFor?.(config.rateLimitCooldownMs);
+              this.waitForRequestSlot.deferFor?.(
+                Math.max(config.rateLimitCooldownMs, getRetryAfterMs(response))
+              );
             }
             if (!routeProbe && !failureRecorded) {
               // Count every explicit API-level rate-limit response, including the final
@@ -1064,6 +1067,7 @@ export class MexcClient {
         // Direct failures fall back to Proxy. The fallback is one-way for this
         // request; when both routes fail, the next request starts on the other route.
         if (routeMode === "direct" && fallbackToProxy
+            && isDirectConnectivityFailure(error, timeoutSignal, requestStage, httpStatus)
             && config.mexcDirectBaseUrl !== config.mexcProxyBaseUrl) {
           this.waitForRequestSlot.setPreferredRoute?.(routeGroup, "proxy");
           try {

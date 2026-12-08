@@ -56,6 +56,19 @@ test("pressure signals reduce workers by two", () => {
   assert.equal(controller.getWorkerCount(), 19);
 });
 
+test("global limiter queue wait alone does not reduce workers", () => {
+  const controller = createAdaptiveWorkerController({ initialWorkerCount: 24, minWorkerCount: 15, maxWorkerCount: 30 });
+  const result = controller.observe(metrics({
+    requestAttempts: 20,
+    successfulRequests: 20,
+    responseTimeTotalMs: 20 * 500,
+    limiterWaitTotalMs: 20 * 2500,
+    limiterWaitCount: 20
+  }));
+  assert.equal(result.changed, false);
+  assert.equal(controller.getWorkerCount(), 24);
+});
+
 test("three consecutive stable windows increase workers by two", () => {
   const controller = createAdaptiveWorkerController();
   let result;
@@ -63,7 +76,9 @@ test("three consecutive stable windows increase workers by two", () => {
     result = controller.observe(metrics({
       requestAttempts: window * 20,
       successfulRequests: window * 20,
-      responseTimeTotalMs: window * 20 * 500
+      responseTimeTotalMs: window * 20 * 500,
+      limiterWaitTotalMs: window * 20 * 700,
+      limiterWaitCount: window * 20
     }));
   }
   assert.equal(result.reason, "stable_window_increase");

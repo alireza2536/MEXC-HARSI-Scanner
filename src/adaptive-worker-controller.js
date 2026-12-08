@@ -17,9 +17,7 @@ function snapshot(metrics = {}) {
     successfulRequests: readMetric(metrics, "successfulRequests"),
     failedAttempts: readMetric(metrics, "failedAttempts"),
     rateLimitResponses: readMetric(metrics, "rateLimitResponses"),
-    responseTimeTotalMs: readMetric(metrics, "responseTimeTotalMs"),
-    limiterWaitTotalMs: readMetric(metrics, "limiterWaitTotalMs"),
-    limiterWaitCount: readMetric(metrics, "limiterWaitCount")
+    responseTimeTotalMs: readMetric(metrics, "responseTimeTotalMs")
   };
 }
 
@@ -84,21 +82,15 @@ export function createAdaptiveWorkerController({
     const averageResponseMs = completedAttempts > 0
       ? delta.responseTimeTotalMs / completedAttempts
       : 0;
-    const averageLimiterWaitMs = delta.limiterWaitCount > 0
-      ? delta.limiterWaitTotalMs / delta.limiterWaitCount
-      : 0;
-
     const underPressure = errorRate >= 0.10
-      || averageResponseMs > 1500
-      || averageLimiterWaitMs > 500;
+      || averageResponseMs > 1500;
 
     if (underPressure) {
       return hold("pressure_reduce", current, true);
     }
 
     const stable = errorRate < 0.02
-      && averageResponseMs < 800
-      && averageLimiterWaitMs < 200;
+      && averageResponseMs < 800;
 
     lastMetrics = current;
     if (stable) {

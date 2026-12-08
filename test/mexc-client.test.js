@@ -929,9 +929,9 @@ test("HTTP 200 candle payload validation failures are diagnosed separately from 
       client.getCandles("TEST_USDT", "Min15", 1_800_000_000, 1_800_000_900),
       /Malformed high candle array for TEST_USDT/
     );
-    assert.equal(attempts, 4, "invalid payloads remain bounded to one Direct plus three Proxy attempts");
+    assert.equal(attempts, 1, "an HTTP-200 invalid payload must not be retried through another route");
     const metrics = limiter.getMetrics();
-    assert.equal(metrics.failureCategories.response_validation, 4);
+    assert.equal(metrics.failureCategories.response_validation, 1);
     assert.equal(metrics.failureCategories.http_error || 0, 0);
     assert.ok(metrics.failureSamples.every((sample) =>
       sample.stage === "response_validation"
@@ -943,6 +943,69 @@ test("HTTP 200 candle payload validation failures are diagnosed separately from 
   }
 });
 
+
+
+test("HTTP 200 empty candle response is classified once without retry or Proxy fallback", async () => {
+  const originalFetch = globalThis.fetch;
+  const originalDirect = config.mexcDirectBaseUrl;
+  const originalProxy = config.mexcProxyBaseUrl;
+  config.mexcDirectBaseUrl = "https://direct-empty-test.mexc.invalid";
+  config.mexcProxyBaseUrl = "https://proxy-empty-test.mexc.invalid";
+  const routes = [];
+  globalThis.fetch = async (url) => {
+    routes.push(new URL(url).origin);
+    return new Response(JSON.stringify({ success: true, data: {
+      time: [], open: [], high: [], low: [], close: [], vol: [], amount: []
+    }}), { status: 200, headers: { "content-type": "application/json" } });
+  };
+  try {
+    const limiter = createMexcRequestLimiter();
+    limiter.markDirectRouteHealthy("candles");
+    const client = new MexcClient({ requestLimiter: limiter, networkRecoveryEnabled: false });
+    await assert.rejects(
+      client.getCandles("RITUAL_USDT", "Min5", 1_800_000_000, 1_800_000_300),
+      /Empty candle response for RITUAL_USDT/
+    );
+    assert.deepEqual(routes, [config.mexcDirectBaseUrl]);
+    const metrics = limiter.getMetrics();
+    assert.equal(metrics.failureCategories.empty_candle_response, 1);
+    assert.equal(metrics.failureCategories.response_validation || 0, 0);
+    assert.equal(metrics.routes.proxy.attempts, 0);
+  } finally {
+    globalThis.fetch = originalFetch;
+    config.mexcDirectBaseUrl = originalDirect;
+    config.mexcProxyBaseUrl = originalProxy;
+  }
+});
+
+test("final HTTP 429 still activates the shared cooldown and does not Proxy-fallback", async () => {
+  const originalFetch = globalThis.fetch;
+  const originalDirect = config.mexcDirectBaseUrl;
+  const originalProxy = config.mexcProxyBaseUrl;
+  config.mexcDirectBaseUrl = "https://direct-429-test.mexc.invalid";
+  config.mexcProxyBaseUrl = "https://proxy-429-test.mexc.invalid";
+  const routes = [];
+  globalThis.fetch = async (url) => {
+    routes.push(new URL(url).origin);
+    return new Response("rate limited", { status: 429, headers: { "retry-after": "2" } });
+  };
+  try {
+    const limiter = createMexcRequestLimiter();
+    limiter.markDirectRouteHealthy("candles");
+    const client = new MexcClient({ requestLimiter: limiter, networkRecoveryEnabled: false });
+    await assert.rejects(
+      client.getCandles("TEST_USDT", "Min5", 1_800_000_000, 1_800_000_300),
+      /MEXC HTTP 429/
+    );
+    assert.deepEqual(routes, [config.mexcDirectBaseUrl]);
+    assert.equal(limiter.getMetrics().cooldownEvents, 1);
+    assert.equal(limiter.getMetrics().rateLimitResponses, 1);
+  } finally {
+    globalThis.fetch = originalFetch;
+    config.mexcDirectBaseUrl = originalDirect;
+    config.mexcProxyBaseUrl = originalProxy;
+  }
+});
 
 
 test("Direct candle timeout is configurable and leaves three Proxy attempts available", async () => {
