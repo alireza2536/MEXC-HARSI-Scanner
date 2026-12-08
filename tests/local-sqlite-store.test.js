@@ -51,7 +51,7 @@ test("schema creates the three data tables and performs legacy cleanup only once
   const sql = db.executed.join("\n");
   assert.match(sql, /CREATE TABLE IF NOT EXISTS mexc_harsi_ram/);
   assert.match(sql, /CREATE TABLE IF NOT EXISTS mexc_harsi_calculation_state/);
-  assert.match(sql, /CREATE TABLE IF NOT EXISTS mexc_daily_vwap/);
+  assert.match(sql, /CREATE TABLE IF NOT EXISTS mexc_daily_vwap_accumulator/);
   assert.match(sql, /CREATE TABLE IF NOT EXISTS mexc_price_filter_candles/);
   assert.match(sql, /CREATE TABLE IF NOT EXISTS mexc_timeframe_refresh_state/);
   assert.match(sql, /timeframe IN \('Min5','Min15','Min60','Min240'\)/);
@@ -65,15 +65,15 @@ test("schema creates the three data tables and performs legacy cleanup only once
   ]) {
     assert.ok(db.executed.includes("DROP TABLE IF EXISTS " + oldTable), oldTable);
   }
-  assert.equal(db.migrationIds.length, 2);
+  assert.equal(db.migrationIds.length, 3);
   assert.ok(db.executed.includes("ALTER TABLE mexc_harsi_calculation_state RENAME TO mexc_harsi_calculation_state_legacy"));
   assert.ok(db.executed.some((statement) => statement.includes("INSERT INTO mexc_harsi_calculation_state")
     && statement.includes("FROM mexc_harsi_calculation_state_legacy")));
-  assert.equal(db.executed.filter((statement) => statement.startsWith("DROP TABLE IF EXISTS")).length, 11);
+  assert.equal(db.executed.filter((statement) => statement.startsWith("DROP TABLE IF EXISTS")).length, 12);
 
   const secondStore = createLocalSqliteStore(db);
   await secondStore.initialize();
-  assert.equal(db.executed.filter((statement) => statement.startsWith("DROP TABLE IF EXISTS")).length, 11,
+  assert.equal(db.executed.filter((statement) => statement.startsWith("DROP TABLE IF EXISTS")).length, 12,
     "legacy cleanup must not run again on a later app initialization");
   assert.doesNotMatch(sql, /CREATE TABLE IF NOT EXISTS mexc_daily_vwap_state/);
 });
@@ -232,10 +232,10 @@ test("HARSI RAM result lookup returns only HARSI output and daily VWAP is read s
   assert.ok(harsiQuery);
   assert.doesNotMatch(harsiQuery.statement, /JOIN mexc_daily_vwap/);
 
-  db.queryRows = [{ symbol: "BTC_USDT", vwap_daily: 120 }];
+  db.queryRows = [{ symbol: "BTC_USDT", sum_price_volume: 2400, sum_volume: 20 }];
   const vwapRows = await store.getDailyVwapResultsBatch(["BTC_USDT"], "2026-12-01");
   assert.deepEqual(vwapRows.BTC_USDT, { vwapDaily: 120 });
-  const vwapQuery = db.queries.find((query) => query.statement.includes("FROM mexc_daily_vwap"));
+  const vwapQuery = db.queries.find((query) => query.statement.includes("FROM mexc_daily_vwap_accumulator"));
   assert.ok(vwapQuery);
   assert.deepEqual(vwapQuery.values, ["2026-12-01", "BTC_USDT"]);
 });
@@ -414,8 +414,9 @@ test("Daily VWAP and timeframe refresh metadata remain persisted independently",
   const store = createLocalSqliteStore(db);
   await store.initialize();
   await store.beginScanTransaction();
-  await store.persistDailyVwapBatch([{
-    symbol: "BTC_USDT", utc_date: "2026-12-01", vwap_daily: 120.5, daily_candle_count: 96
+  await store.persistDailyVwapAccumulatorBatch([{
+    symbol: "BTC_USDT", utc_date: "2026-12-01", sum_price_volume: 12050, sum_volume: 100,
+    daily_candle_count: 96, last_open_time: "2026-12-01T23:45:00.000Z", is_valid: true
   }]);
   await store.commitScan({
     timeframes: ["Min15"],
@@ -423,7 +424,7 @@ test("Daily VWAP and timeframe refresh metadata remain persisted independently",
     serverNowIso: "2026-12-01T12:00:00.000Z"
   });
   const sql = db.sets.flatMap((batch) => batch.set).map((op) => op.statement).join("\n");
-  assert.match(sql, /INSERT INTO mexc_daily_vwap/);
+  assert.match(sql, /INSERT INTO mexc_daily_vwap_accumulator/);
   assert.match(sql, /mexc_timeframe_refresh_state/);
   assert.doesNotMatch(sql, /mexc_futures_ohlcv/);
   assert.deepEqual(db.events, ["begin", "commit"]);
@@ -483,13 +484,13 @@ test("HARSI calculation state is persisted and restored for every supported time
 
 test("saved daily VWAP can be read by symbol and UTC date", async () => {
   const db = fakeConnection();
-  db.queryRows = [{ utc_date: "2026-12-01", vwap_daily: 123.45, daily_candle_count: 48 }];
+  db.queryRows = [{ utc_date: "2026-12-01", sum_price_volume: 12345, sum_volume: 100, daily_candle_count: 48, last_open_time: "2026-12-01T11:45:00.000Z", is_valid: 1 }];
   const store = createLocalSqliteStore(db);
   const row = await store.getDailyVwap("BTC_USDT", "2026-12-01");
   assert.deepEqual(row, {
     utc_date: "2026-12-01", vwap_daily: 123.45, daily_candle_count: 48
   });
-  assert.match(db.queries.at(-1).statement, /FROM mexc_daily_vwap/);
+  assert.match(db.queries.at(-1).statement, /FROM mexc_daily_vwap_accumulator/);
   assert.deepEqual(db.queries.at(-1).values, ["BTC_USDT", "2026-12-01"]);
   assert.equal(await store.getDailyVwap("BTC_USDT", "invalid-date"), null);
 });
