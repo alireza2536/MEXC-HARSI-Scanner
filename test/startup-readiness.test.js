@@ -19,10 +19,33 @@ test("startup retries MEXC server time after 3 seconds when Android internet is 
   );
 });
 
-test("timeframe buttons stay disabled until MEXC server time is available", () => {
-  assert.match(indexHtml, /element\.disabled\s*=\s*scanActive\s*\|\|\s*getCurrentServerTimeMs\(\)\s*===\s*null/);
+test("timeframe buttons stay disabled while selection sync is in progress or server time is unavailable", () => {
   assert.match(
     indexHtml,
-    /if\s*\(!removing\s*&&\s*getCurrentServerTimeMs\(\)\s*===\s*null\)\s*return/
+    /element\.disabled\s*=\s*scanActive\s*\|\|\s*timeframeSelectionSyncInFlight\s*\|\|\s*getCurrentServerTimeMs\(\)\s*===\s*null/
   );
+});
+
+test("selecting a timeframe syncs MEXC server time before checking update eligibility", () => {
+  assert.match(indexHtml, /async function toggleTimeframe\(value\)/);
+  assert.match(indexHtml, /timeframeSelectionSyncInFlight=true/);
+  assert.match(indexHtml, /render\(await bridge\.syncServerTime\(\)\)/);
+  assert.match(
+    indexHtml,
+    /render\(await bridge\.syncServerTime\(\)\)[\s\S]*?if\s*\(getCurrentServerTimeMs\(\)\s*===\s*null\)\s*return;[\s\S]*?if\s*\(isTimeframeUpToDate\(value\)\)/
+  );
+});
+
+test("deselecting an already selected timeframe does not trigger another server-time sync", () => {
+  const toggleStart = indexHtml.indexOf("async function toggleTimeframe(value){");
+  const toggleEnd = indexHtml.indexOf("\nfunction updateTimeframeButtons(){", toggleStart);
+  assert.notEqual(toggleStart, -1);
+  assert.notEqual(toggleEnd, -1);
+  const toggleBody = indexHtml.slice(toggleStart, toggleEnd);
+  const removalBranch = toggleBody.slice(
+    toggleBody.indexOf("if(removing){"),
+    toggleBody.indexOf("// Fetch a fresh MEXC timestamp")
+  );
+  assert.match(removalBranch, /selectedTimeframes\.delete\(value\)/);
+  assert.doesNotMatch(removalBranch, /syncServerTime/);
 });
