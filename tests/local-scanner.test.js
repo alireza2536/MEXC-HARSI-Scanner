@@ -240,3 +240,75 @@ test("empty Min5 history is reported as a new coin, not a failed contract", asyn
   assert.equal(summary.errors[0].symbol, "RITUAL_USDT");
   assert.equal(summary.errorCounts.insufficient_history, 1);
 });
+
+
+test("Min15, Min60 and Min240 scans incrementally process only newly closed candles", async () => {
+  const intervals = { Min15: 900, Min60: 3600, Min240: 14400 };
+  for (const [timeframe, interval] of Object.entries(intervals)) {
+    const symbol = `INCREMENTAL_${timeframe}_USDT`;
+    const firstNow = Date.parse("2026-12-01T12:05:00.000Z");
+    const firstOpen = Math.floor(firstNow / 1000 / interval) * interval;
+    const initialCandles = candles(symbol, timeframe, firstOpen - interval, 40);
+    const initial = calculateHarsiWithState(initialCandles, null, 14);
+    const savedCandles = initialCandles.slice(-2);
+    const savedRows = initial.rows.slice(-18);
+    const nextNow = firstNow + 2 * interval * 1000;
+    const nextOpen = Math.floor(nextNow / 1000 / interval) * interval;
+    const newCandles = candles(symbol, timeframe, nextOpen - interval, 2);
+    const dayStart = Math.floor(Date.parse("2026-12-01T00:00:00.000Z") / 1000);
+    const dailyCount = Math.floor((nextOpen - interval - dayStart) / interval) + 1;
+    const dailyCandles = timeframe === "Min15"
+      ? candles(symbol, timeframe, nextOpen - interval, dailyCount)
+      : [];
+    const requests = [];
+    const writes = [], states = [], priceWrites = [];
+    const store = {
+      async initialize() {},
+      async getHarsiCalculationState() {
+        return { lastOpenTime: savedCandles.at(-1).open_time,
+          calculationVersion: initial.state.calculationVersion, state: initial.state };
+      },
+      async getPriceFilterCandles() { return savedCandles; },
+      async getHarsiRamRows() { return savedRows; },
+      async persistHarsiRamBatch(items) { writes.push(...items); },
+      async persistHarsiCalculationStates(items) { states.push(...items); },
+      async persistPriceFilterCandles(items) { priceWrites.push(...items); }
+    };
+    const mexc = {
+      async getServerTimeMs() { return nextNow; },
+      async getEligibleUsdtContracts() { return [{ symbol, lastPrice: 3 }]; },
+      async getCandles(s, tf, start, end) {
+        requests.push({ tf, start, end });
+        if (timeframe === "Min15" && start <= dayStart) return dailyCandles;
+        return newCandles.filter((candle) => {
+          const open = Date.parse(candle.open_time) / 1000;
+          return open >= start && open <= end;
+        });
+      }
+    };
+    const summary = await runLocalHarsiScan({
+      mexc, store, maxPrice: 30, nowMs: nextNow, timeframe,
+      eligibleContracts: [{ symbol, lastPrice: 3 }],
+      workerCount: 1, minWorkerCount: 1, maxWorkerCount: 1
+    });
+    const incrementalRequests = requests.filter((request) =>
+      timeframe !== "Min15" || request.start > dayStart
+    );
+    assert.equal(incrementalRequests.length, 1, timeframe);
+    assert.equal(incrementalRequests[0].start,
+      Math.floor(Date.parse(savedCandles.at(-1).open_time) / 1000) + interval, timeframe);
+    assert.equal(incrementalRequests[0].end,
+      Math.floor(Date.parse(newCandles.at(-1).open_time) / 1000), timeframe);
+    assert.equal(summary.updatedContracts, 1, timeframe);
+    assert.equal(summary.failedContracts, 0, timeframe);
+    assert.equal(writes.length, 1, timeframe);
+    assert.equal(writes[0].rows.length, 18, timeframe);
+    assert.equal(states.length, 1, timeframe);
+    assert.equal(states[0].timeframe, timeframe);
+    assert.equal(states[0].state.calculationVersion, "jayrogers-harsi-wilder-rsi-14-v1", timeframe);
+    assert.equal(states[0].state.processedCandles, 42, timeframe);
+    assert.equal(priceWrites.length, 1, timeframe);
+    assert.equal(priceWrites[0].timeframe, timeframe);
+    assert.equal(priceWrites[0].candles.length, 2, timeframe);
+  }
+});
