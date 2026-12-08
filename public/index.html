@@ -1067,7 +1067,6 @@ function updateResultsUpdateTimes(){
   }
 }
 const resultRowsBySymbol=new Map();
-let emptyResultsRow=null;
 function createResultRow(item,index){
   const tr=document.createElement("tr");
   const td=document.createElement("td");
@@ -1134,7 +1133,6 @@ function renderRows(changedSymbols=null){
     }
   }
   if(results.length){
-    if(emptyResultsRow){emptyResultsRow.remove();emptyResultsRow=null;}
     for(const [index,item] of results.entries()){
       let tr=resultRowsBySymbol.get(item.symbol);
       const isNew=!tr;
@@ -1153,15 +1151,9 @@ function renderRows(changedSymbols=null){
   }else{
     for(const tr of resultRowsBySymbol.values()) tr.remove();
     resultRowsBySymbol.clear();
-    if(!emptyResultsRow){
-      emptyResultsRow=document.createElement("tr");
-      const td=document.createElement("td");td.colSpan=5;td.className="muted";
-      emptyResultsRow.append(td);
-    }
-    emptyResultsRow.firstElementChild.textContent=coinSearchTerm
-      ?"ارزی با این نام پیدا نشد.":all.length
-        ?"مقداری در این بازه پیدا نشد.":"مقداری برای نمایش وجود ندارد.";
-    if(rows.firstElementChild!==emptyResultsRow) rows.replaceChildren(emptyResultsRow);
+    // Keep the results table visually empty when there are no matching rows.
+    // Do not display a placeholder such as "no data received yet". 
+    rows.replaceChildren();
   }
   const numberFormat=new Intl.NumberFormat("en-US");
   filterMessage.textContent=numberFormat.format(results.length)+" ارز دارای شرط";
