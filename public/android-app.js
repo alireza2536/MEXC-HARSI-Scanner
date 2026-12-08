@@ -732,45 +732,56 @@ async function startAndroidLocalAppOnce({ onStatus } = {}) {
       }
       publish();
 
-      // Read the committed display values from the compact HARSI checkpoint
-      // and the independent two-candle price-filter table. The daily VWAP is
-      // always sourced from the 15m calculation and shared by all four timeframes.
+      // Read HARSI/VWAP results independently from the price-filter candles.
+      // Keep their result maps separate so either lookup can fail without
+      // suppressing or overwriting the other result set.
       for (const summary of summaries) {
         const timeframe = summary.timeframe;
-        try {
-          const utcDate = new Date(serverNowMs).toISOString().slice(0, 10);
-          const symbols = summary.results.map((item) => item.symbol);
-          const savedRows = Object.create(null);
-          for (let offset = 0; offset < symbols.length; offset += 400) {
-            const symbolBatch = symbols.slice(offset, offset + 400);
+        const utcDate = new Date(serverNowMs).toISOString().slice(0, 10);
+        const symbols = summary.results.map((item) => item.symbol);
+        const harsiRows = Object.create(null);
+        const priceFilterRows = Object.create(null);
+
+        for (let offset = 0; offset < symbols.length; offset += 400) {
+          const symbolBatch = symbols.slice(offset, offset + 400);
+          try {
             const batch = await store.getHarsiRamResultsBatch(
               symbolBatch,
               timeframe,
               utcDate
             );
-            const priceRows = await store.getPriceFilterResultsBatch(symbolBatch, timeframe);
-            for (const [symbol, price] of Object.entries(priceRows)) {
-              if (batch[symbol]) Object.assign(batch[symbol], price);
-              else batch[symbol] = { symbol, timeframe, ...price };
-            }
-            Object.assign(savedRows, batch);
+            Object.assign(harsiRows, batch);
+          } catch (error) {
+            console.warn("[HARSI state] bulk " + timeframe + " result lookup failed", error);
           }
-          summary.results = summary.results.map((item) => {
-            const saved = savedRows[item.symbol];
-            if (!saved) return item;
-            return {
-              ...item,
-              haClose: saved.haClose,
-              candleClose: saved.candleClose ?? item.candleClose,
-              previousCandleClose: saved.previousCandleClose ?? item.previousCandleClose,
-              candleOpenTime: saved.candleOpenTime || item.candleOpenTime,
-              vwapDaily: saved.vwapDaily
-            };
-          });
-        } catch (error) {
-          console.warn("[HARSI state] bulk " + timeframe + " result lookup failed", error);
-          summary.results = summary.results.map((item) => ({ ...item, vwapDaily: null }));
         }
+
+        for (let offset = 0; offset < symbols.length; offset += 400) {
+          const symbolBatch = symbols.slice(offset, offset + 400);
+          try {
+            const batch = await store.getPriceFilterResultsBatch(symbolBatch, timeframe);
+            Object.assign(priceFilterRows, batch);
+          } catch (error) {
+            console.warn("[Price filter] bulk " + timeframe + " result lookup failed", error);
+          }
+        }
+
+        summary.results = summary.results.map((item) => {
+          const harsi = harsiRows[item.symbol];
+          const price = priceFilterRows[item.symbol];
+          return {
+            ...item,
+            ...(harsi ? {
+              haClose: harsi.haClose,
+              candleOpenTime: harsi.candleOpenTime || item.candleOpenTime,
+              vwapDaily: harsi.vwapDaily
+            } : { vwapDaily: null }),
+            ...(price ? {
+              candleClose: price.candleClose ?? item.candleClose,
+              previousCandleClose: price.previousCandleClose ?? item.previousCandleClose
+            } : {})
+          };
+        });
       }
 
       // Keep the latest saved value for every symbol/timeframe pair. A scan
