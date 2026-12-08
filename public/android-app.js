@@ -245,6 +245,7 @@ async function startAndroidLocalAppOnce({ onStatus } = {}) {
       if (currentProgress?.stage === "network_wait" || currentProgress?.stage === "clock_sync_retry") currentProgress = null;
       if (activeJob === "failed") activeJob = "idle";
       if (startupReady) publish();
+      schedulePeriodicClockSync();
     } catch (error) {
       console.warn("Unable to sync MEXC server time during startup.", error);
       if (error?.name === "AbortError") {
@@ -280,6 +281,46 @@ async function startAndroidLocalAppOnce({ onStatus } = {}) {
       if (startupReady) publish();
     }
   }
+
+  // Refresh the exchange-clock anchor periodically while the app is idle.
+  // A scan always obtains its own fresh server timestamp before each timeframe.
+  const periodicClockSyncIntervalMs = 60_000;
+  let periodicClockSyncTimer = null;
+  let periodicClockSyncInFlight = false;
+  function schedulePeriodicClockSync() {
+    if (periodicClockSyncTimer !== null) clearTimeout(periodicClockSyncTimer);
+    periodicClockSyncTimer = setTimeout(() => {
+      periodicClockSyncTimer = null;
+      void syncPeriodicClock();
+    }, periodicClockSyncIntervalMs);
+  }
+  async function syncPeriodicClock() {
+    if (running || periodicClockSyncInFlight) {
+      schedulePeriodicClockSync();
+      return;
+    }
+    periodicClockSyncInFlight = true;
+    try {
+      const refreshedServerTime = await startupClockClient.getServerTimeMs();
+      // Do not replace a newer timestamp obtained by a scan that started
+      // while this background clock request was in flight.
+      if (!running) {
+        serverNowMs = refreshedServerTime;
+        serverTimeObservedAtMs = Date.now();
+        startupReadiness.mexcClock = "ready";
+        startupReadinessErrors.mexcClock = null;
+        if (startupReady) publish();
+      }
+    } catch (error) {
+      // Keep the last known-good server anchor. A transient periodic failure
+      // must not mark a previously ready app as unready.
+      console.warn("Periodic MEXC server-time synchronization failed.", error);
+    } finally {
+      periodicClockSyncInFlight = false;
+      schedulePeriodicClockSync();
+    }
+  }
+
   void syncStartupClock();
 
   completedAt = null;
