@@ -1,4 +1,4 @@
-import { calculateHarsiWithState, HARSI_RSI_LENGTH, HARSI_MIN5_RSI_LENGTH, getHarsiCalculationVersion } from "./harsi.js";
+import { calculateHarsiWithState, HARSI_MIN5_RSI_LENGTH, getHarsiCalculationVersion } from "./harsi.js";
 import { getLiveCandleWindow } from "./live-candle-window.js";
 import {
   hasValidCandleOhlc,
