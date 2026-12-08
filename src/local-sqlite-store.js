@@ -701,9 +701,6 @@ export function createLocalSqliteStore(sqliteConnection) {
         };
       }
       return rows;
-    },
-    async close() {
-      // Connection lifecycle is owned by the Android bridge, not this store.
     }
   };
 }
