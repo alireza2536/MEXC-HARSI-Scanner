@@ -233,6 +233,12 @@ export async function getLocalHistoricalCandles(mexc, symbol, currentOpen, signa
     let response;
     try {
       response = await mexc.getCandles(symbol, timeframe, startSeconds, endSeconds);
+    } catch (error) {
+      // An empty MEXC range can be normal for a newly listed contract.
+      // Continue through every history chunk: a later chunk may still contain
+      // candles, so only classify it as new when the complete history is empty.
+      if (error?.emptyCandleResponse !== true) throw error;
+      response = [];
     } finally {
       addScanTiming(timingMetrics, "mexcCandleRequestMs", scanTimer() - startedAt);
     }
@@ -242,6 +248,12 @@ export async function getLocalHistoricalCandles(mexc, symbol, currentOpen, signa
       if (Number.isFinite(openTime) && openTime >= requiredStartOpen
           && openTime <= expectedLastOpen && hasValidCandleOhlc(candle)) downloaded.push(candle);
     }
+  }
+  if (downloaded.length === 0) {
+    const error = new Error(`No candle history available for newly listed symbol ${symbol}`);
+    error.emptyCandleResponse = true;
+    error.newlyListedSymbol = true;
+    throw error;
   }
   const availableCandles = mergeCandleHistory([], downloaded, historyLimit);
   const candles = getConsecutiveCandleTail(availableCandles, expectedLastOpen, intervalMs);
@@ -621,16 +633,34 @@ export async function runLocalHarsiScan({ mexc, store, maxPrice, nowMs, eligible
           onFatalError?.(error);
           throw error;
         }
-        if (error?.scanPersistenceFailure) {
+        if (error?.newlyListedSymbol === true || error?.emptyCandleResponse === true) {
+          // A contract with no candle history is a new coin, not a scan error.
+          // Keep it in the existing insufficient_history channel so the UI
+          // displays it under "ارزهای جدید" and excludes it from failed counts.
+          skippedContracts += 1;
+          const item = {
+            symbol: contract.symbol, timeframe, category: "insufficient_history",
+            message: "No candle history available; treated as a newly listed symbol",
+            stage: "history"
+          };
+          errorCounts.insufficient_history = (errorCounts.insufficient_history || 0) + 1;
+          if (errors.length < 100) {
+            errors.push(item);
+            progressErrorsSnapshot = Object.freeze(errors.map((entry) => Object.freeze({ ...entry })));
+          }
+          progressErrorCountsSnapshot = Object.freeze({ ...errorCounts });
+          log("local_contract_new_coin", { symbol: contract.symbol, timeframe });
+        } else if (error?.scanPersistenceFailure) {
           persistenceError = error;
           failedContracts += 1;
           recordError(contract.symbol, error, "storage");
           wakeWorkers();
           return;
+        } else {
+          failedContracts += 1;
+          recordError(contract.symbol, error);
+          log("local_contract_failed", { symbol: contract.symbol, error: error.message });
         }
-        failedContracts += 1;
-        recordError(contract.symbol, error);
-        log("local_contract_failed", { symbol: contract.symbol, error: error.message });
       }
       if (workerController && typeof getRequestMetrics === "function") {
         const decision = workerController.observe(getRequestMetrics());
