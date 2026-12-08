@@ -69,7 +69,7 @@ function toFiniteNumber(value, field, symbol) {
  * Calculates HARSI from all available history. Wilder RSI becomes available
  * only after 14 price changes (15 candles); shorter histories return no rows.
  */
-function calculateHarsiInternal(candles, targetOpenTime = null, onlyTarget = false, assumeChronological = false, initialState = null, returnState = false, rsiLength = HARSI_RSI_LENGTH) {
+function calculateHarsiInternal(candles, assumeChronological = false, initialState = null, returnState = false, rsiLength = HARSI_RSI_LENGTH) {
   if (!Array.isArray(candles)) throw new TypeError("Candles must be an array.");
 
   // The scanner may skip this check only after getConsecutiveCandleTail
@@ -100,7 +100,7 @@ function calculateHarsiInternal(candles, targetOpenTime = null, onlyTarget = fal
   const highState = cloneRsiState(initialState?.highState);
   const lowState = cloneRsiState(initialState?.lowState);
 
-  const output = onlyTarget ? null : [];
+  const output = [];
   let previousCloseRsi = initialState?.previousCloseRsi ?? null;
   let previousHaOpen = initialState?.previousHaOpen ?? null;
   let previousHaClose = initialState?.previousHaClose ?? null;
@@ -166,11 +166,7 @@ function calculateHarsiInternal(candles, targetOpenTime = null, onlyTarget = fal
       scan_match: null,
       calculation_version: getHarsiCalculationVersion(rsiLength)
     };
-    if (onlyTarget) {
-      if (row.open_time === targetOpenTime) return row;
-    } else {
-      output.push(row);
-    }
+    output.push(row);
     previousCloseRsi = closeRsiRaw;
   }
 
@@ -191,31 +187,7 @@ function calculateHarsiInternal(candles, targetOpenTime = null, onlyTarget = fal
 }
 
 export function calculateHarsi(candles, rsiLength = HARSI_RSI_LENGTH) {
-  return calculateHarsiInternal(candles, null, false, false, null, false, rsiLength);
-}
-
-/**
- * Calculates the same HARSI series as calculateHarsi, but materializes only
- * the requested candle row. Historical RSI and Heikin Ashi state are still
- * processed in order so the returned values remain identical.
- */
-export function calculateHarsiForCandle(candles, targetOpenTime, rsiLength = HARSI_RSI_LENGTH) {
-  if (typeof targetOpenTime !== "string" || targetOpenTime.length === 0) {
-    throw new TypeError("A target candle open_time is required.");
-  }
-  return calculateHarsiInternal(candles, targetOpenTime, true, false, null, false, rsiLength);
-}
-
-
-/**
- * Scanner-only fast path. The caller must pass history already validated by
- * getConsecutiveCandleTail; arbitrary input should use calculateHarsiForCandle.
- */
-export function calculateHarsiForOrderedCandle(candles, targetOpenTime, rsiLength = HARSI_RSI_LENGTH) {
-  if (typeof targetOpenTime !== "string" || targetOpenTime.length === 0) {
-    throw new TypeError("A target candle open_time is required.");
-  }
-  return calculateHarsiInternal(candles, targetOpenTime, true, true, null, false, rsiLength);
+  return calculateHarsiInternal(candles, false, null, false, rsiLength);
 }
 
 /**
@@ -227,9 +199,9 @@ export function calculateHarsiIncremental(historyCandles, updateCandles, rsiLeng
   if (!Array.isArray(historyCandles) || !Array.isArray(updateCandles)) {
     throw new TypeError("History and update candles must be arrays.");
   }
-  const history = calculateHarsiInternal(historyCandles, null, false, false, null, true, rsiLength);
+  const history = calculateHarsiInternal(historyCandles, false, null, true, rsiLength);
   const updates = calculateHarsiInternal(
-    updateCandles, null, false, true, history.state, false, rsiLength
+    updateCandles, true, history.state, false, rsiLength
   );
   return { historyRows: history.rows, updateRows: updates };
 }
@@ -277,8 +249,6 @@ export function calculateHarsiWithState(candles, previousState = null, rsiLength
 
   const result = calculateHarsiInternal(
     candles,
-    null,
-    false,
     true,
     initialState,
     true,
