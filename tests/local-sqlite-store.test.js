@@ -318,6 +318,79 @@ test("price filter reads the latest two ordered candles in one batch query", asy
   await assert.rejects(store.getPriceFilterResultsBatch(["BTC_USDT"], "Min120"), /supported price-filter timeframe/);
   await store.rollbackScanTransaction();
 });
+test("price-filter persistence keeps exactly the newest two candles after one new candle arrives", async () => {
+  const db = fakeConnection();
+  const rows = new Map();
+  db.executeSet = async function(set, transaction) {
+    this.sets.push({ set, transaction });
+    for (const operation of set) {
+      const values = operation.values;
+      if (operation.statement.includes("INSERT INTO mexc_price_filter_candles")) {
+        for (let offset = 0; offset < values.length; offset += 8) {
+          const [symbol, timeframe, open_time, close_time, open_price, high_price, low_price, close_price] =
+            values.slice(offset, offset + 8);
+          rows.set([symbol, timeframe, open_time].join("|"), {
+            symbol, timeframe, open_time, close_time, open_price, high_price, low_price, close_price
+          });
+        }
+      } else if (operation.statement.includes("DELETE FROM mexc_price_filter_candles")) {
+        const [symbol, timeframe, ...keepOpenTimes] = values;
+        const keep = new Set(keepOpenTimes);
+        for (const [key, row] of rows) {
+          if (row.symbol === symbol && row.timeframe === timeframe && !keep.has(row.open_time)) {
+            rows.delete(key);
+          }
+        }
+      }
+    }
+    return { changes: { changes: set.length } };
+  };
+  db.query = async function(statement, values = []) {
+    this.queries.push({ statement, values });
+    if (statement.includes("FROM mexc_price_filter_candles")) {
+      const [timeframe, ...symbols] = values;
+      const wanted = new Set(symbols);
+      return { values: [...rows.values()]
+        .filter((row) => row.timeframe === timeframe && wanted.has(row.symbol))
+        .sort((left, right) => left.symbol.localeCompare(right.symbol)
+          || right.open_time.localeCompare(left.open_time))
+        .map(({ symbol, open_time, close_price }) => ({ symbol, open_time, close_price })) };
+    }
+    return { values: [] };
+  };
+
+  const store = createLocalSqliteStore(db);
+  await store.initialize();
+  await store.beginScanTransaction();
+  const candle = (minute, close) => ({
+    open_time: `2026-12-01T10:${String(minute).padStart(2, "0")}:00.000Z`,
+    close_time: `2026-12-01T10:${String(minute + 5).padStart(2, "0")}:00.000Z`,
+    open_price: close - 1, high_price: close + 1, low_price: close - 2, close_price: close
+  });
+
+  await store.persistPriceFilterCandles([{
+    symbol: "BTC_USDT", timeframe: "Min5",
+    candles: [candle(0, 100), candle(5, 101)]
+  }]);
+  assert.deepEqual((await store.getPriceFilterResultsBatch(["BTC_USDT"], "Min5")).BTC_USDT, {
+    candleClose: 101, previousCandleClose: 100
+  });
+
+  // One new closed candle arrives: the former latest candle becomes previous.
+  await store.persistPriceFilterCandles([{
+    symbol: "BTC_USDT", timeframe: "Min5",
+    candles: [candle(5, 101), candle(10, 102)]
+  }]);
+  assert.deepEqual((await store.getPriceFilterResultsBatch(["BTC_USDT"], "Min5")).BTC_USDT, {
+    candleClose: 102, previousCandleClose: 101
+  });
+  assert.deepEqual([...rows.values()].map((row) => row.open_time).sort(), [
+    "2026-12-01T10:05:00.000Z", "2026-12-01T10:10:00.000Z"
+  ]);
+  assert.equal(rows.size, 2, "only the latest two candles remain in the table");
+  await store.rollbackScanTransaction();
+});
+
 test("Daily VWAP and timeframe refresh metadata remain persisted independently", async () => {
   const db = fakeConnection();
   const store = createLocalSqliteStore(db);
