@@ -75,3 +75,47 @@ test("SQLite rollback discards HARSI RAM rows from a cancelled scan", async () =
   assert.equal(pending.length,0);
   assert.equal(committed.length,0);
 });
+
+
+test("failed SQLite rollback keeps the scan transaction active until retry succeeds", async () => {
+  let open=false;
+  let beginCalls=0;
+  let rollbackCalls=0;
+  const db={
+    async query(){return {values:[]};},async execute(){},async run(){},
+    async executeSet(){assert.ok(open);},
+    async beginTransaction(){assert.equal(open,false);beginCalls++;open=true;},
+    async commitTransaction(){assert.ok(open);open=false;},
+    async rollbackTransaction(){
+      assert.ok(open);
+      rollbackCalls++;
+      if(rollbackCalls===1) throw new Error("simulated SQLite rollback failure");
+      open=false;
+    }
+  };
+  const store=createLocalSqliteStore(db);
+  await store.beginScanTransaction();
+  assert.equal(open,true);
+
+  await assert.rejects(
+    store.rollbackScanTransaction(),
+    /simulated SQLite rollback failure/
+  );
+  assert.equal(open,true);
+
+  await assert.rejects(
+    store.beginScanTransaction(),
+    /A scan transaction is already active/
+  );
+  assert.equal(beginCalls,1);
+
+  await store.rollbackScanTransaction();
+  assert.equal(open,false);
+  assert.equal(rollbackCalls,2);
+
+  await store.beginScanTransaction();
+  assert.equal(open,true);
+  assert.equal(beginCalls,2);
+  await store.rollbackScanTransaction();
+  assert.equal(open,false);
+});
