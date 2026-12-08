@@ -1,6 +1,6 @@
 const DEFAULTS = Object.freeze({
-  initialWorkerCount: 8,
-  minWorkerCount: 4,
+  initialWorkerCount: 24,
+  minWorkerCount: 20,
   maxWorkerCount: 30,
   windowRequestCount: 20,
   stableWindowsToIncrease: 3
@@ -36,7 +36,7 @@ export function createAdaptiveWorkerController({
   initialMetrics = {}
 } = {}) {
   const minimum = Math.max(1, Math.floor(Number(minWorkerCount) || DEFAULTS.minWorkerCount));
-  const maximum = Math.max(minimum, Math.min(50, Math.floor(Number(maxWorkerCount) || DEFAULTS.maxWorkerCount)));
+  const maximum = Math.max(minimum, Math.min(30, Math.floor(Number(maxWorkerCount) || DEFAULTS.maxWorkerCount)));
   const start = Math.max(minimum, Math.min(maximum, Math.floor(Number(initialWorkerCount) || DEFAULTS.initialWorkerCount)));
   const sampleSize = Math.max(1, Math.floor(Number(windowRequestCount) || DEFAULTS.windowRequestCount));
   const stableWindowTarget = Math.max(1, Math.floor(Number(stableWindowsToIncrease) || DEFAULTS.stableWindowsToIncrease));
