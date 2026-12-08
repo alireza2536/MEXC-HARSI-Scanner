@@ -173,7 +173,7 @@ test("Min15 builds and persists shared daily VWAP separately from HARSI RAM resu
     async initialize(){},
     async persistHarsiRamBatch(items){harsiWrites.push(...items);},
     async persistPriceFilterCandles(items){priceWrites.push(...items);},
-    async persistDailyVwapBatch(rows){vwapWrites.push(...rows);}
+    async persistDailyVwapAccumulatorBatch(rows){vwapWrites.push(...rows);}
   };
   const mexc = {
     async getServerTimeMs(){return nowMs;},
@@ -191,7 +191,9 @@ test("Min15 builds and persists shared daily VWAP separately from HARSI RAM resu
   assert.equal(vwapWrites.length,1);
   assert.equal(vwapWrites[0].symbol,symbol);
   assert.equal(vwapWrites[0].utc_date,"2026-12-02");
-  assert.ok(Number.isFinite(vwapWrites[0].vwap_daily));
+  assert.ok(Number.isFinite(vwapWrites[0].sum_price_volume));
+  assert.ok(Number.isFinite(vwapWrites[0].sum_volume));
+  assert.equal(vwapWrites[0].is_valid, true);
 });
 
 test("daily VWAP is computed only from valid fully closed 15m candles", async () => {
@@ -273,7 +275,7 @@ test("Min15, Min60 and Min240 scans incrementally process only newly closed cand
       async persistHarsiRamBatch(items) { writes.push(...items); },
       async persistHarsiCalculationStates(items) { states.push(...items); },
       async persistPriceFilterCandles(items) { priceWrites.push(...items); },
-      async persistDailyVwapBatch() {}
+      async persistDailyVwapAccumulatorBatch() {}
     };
     const mexc = {
       async getServerTimeMs() { return nextNow; },
@@ -341,7 +343,7 @@ test("unchanged Min15, Min60 and Min240 scans avoid candle requests and HARSI wr
       async persistHarsiRamBatch() { harsiWrites += 1; },
       async persistHarsiCalculationStates() { stateWrites += 1; },
       async persistPriceFilterCandles() { priceWrites += 1; },
-      async persistDailyVwapBatch() { vwapWrites += 1; }
+      async persistDailyVwapAccumulatorBatch() { vwapWrites += 1; }
     };
     const mexc = {
       async getServerTimeMs() { return nowMs; },
