@@ -5,6 +5,7 @@ const DATABASE_VERSION = 1;
 const RESULT_RETENTION_DAYS = 7;
 
 const LEGACY_CLEANUP_MIGRATION_ID = "2026-12-07-remove-obsolete-harsi-and-vwap-tables";
+const INCREMENTAL_STATE_MIGRATION_ID = "2026-12-08-enable-incremental-harsi-state-all-timeframes";
 const LEGACY_TABLES_TO_REMOVE = [
   "mexc_daily_vwap_state",
   "mexc_harsi_results_15m",
@@ -44,7 +45,7 @@ const SCHEMA = [
     ON mexc_harsi_ram(timeframe, symbol, open_time DESC)`,
   `CREATE TABLE IF NOT EXISTS mexc_harsi_calculation_state (
     symbol TEXT NOT NULL,
-    timeframe TEXT NOT NULL CHECK(timeframe = 'Min5'),
+    timeframe TEXT NOT NULL CHECK(timeframe IN ('Min5','Min15','Min60','Min240')),
     last_open_time TEXT NOT NULL,
     calculation_version TEXT NOT NULL,
     state_json TEXT NOT NULL,
@@ -171,6 +172,37 @@ export function createLocalSqliteStore(sqliteConnection) {
           }
         }
         for (const statement of SCHEMA) await sqliteConnection.execute(statement);
+        const incrementalStateMigration = await sqliteConnection.query(
+          "SELECT migration_id FROM mexc_schema_migrations WHERE migration_id = ?",
+          [INCREMENTAL_STATE_MIGRATION_ID]
+        );
+        if (!(incrementalStateMigration.values || []).some(
+          (row) => row.migration_id === INCREMENTAL_STATE_MIGRATION_ID
+        )) {
+          // Existing installations constrained this table to Min5. Rebuild it
+          // once with all supported timeframes while preserving Min5 state.
+          await sqliteConnection.execute(
+            "ALTER TABLE mexc_harsi_calculation_state RENAME TO mexc_harsi_calculation_state_legacy"
+          );
+          await sqliteConnection.execute(`CREATE TABLE mexc_harsi_calculation_state (
+            symbol TEXT NOT NULL,
+            timeframe TEXT NOT NULL CHECK(timeframe IN ('Min5','Min15','Min60','Min240')),
+            last_open_time TEXT NOT NULL,
+            calculation_version TEXT NOT NULL,
+            state_json TEXT NOT NULL,
+            updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            PRIMARY KEY (symbol, timeframe)
+          )`);
+          await sqliteConnection.execute(`INSERT INTO mexc_harsi_calculation_state
+            (symbol,timeframe,last_open_time,calculation_version,state_json,updated_at)
+            SELECT symbol,timeframe,last_open_time,calculation_version,state_json,updated_at
+            FROM mexc_harsi_calculation_state_legacy`);
+          await sqliteConnection.execute("DROP TABLE mexc_harsi_calculation_state_legacy");
+          await sqliteConnection.run(
+            "INSERT INTO mexc_schema_migrations (migration_id) VALUES (?)",
+            [INCREMENTAL_STATE_MIGRATION_ID]
+          );
+        }
         initialized = true;
       })().catch((error) => {
         initializationPromise = null;
@@ -350,7 +382,8 @@ export function createLocalSqliteStore(sqliteConnection) {
     },
     async getHarsiCalculationState(symbol, timeframe) {
       await initialize();
-      if (timeframe !== "Min5" || typeof symbol !== "string" || !symbol.trim()) return null;
+      if (!["Min5", "Min15", "Min60", "Min240"].includes(timeframe)
+          || typeof symbol !== "string" || !symbol.trim()) return null;
       const result = await sqliteConnection.query(
         `SELECT last_open_time, calculation_version, state_json
          FROM mexc_harsi_calculation_state WHERE symbol = ? AND timeframe = ?`,
@@ -406,12 +439,14 @@ export function createLocalSqliteStore(sqliteConnection) {
         if (!scanTransactionActive) throw new Error("HARSI calculation state writes require an active scan transaction.");
         const operations = items.map((item) => {
           if (!item || typeof item.symbol !== "string" || !item.symbol.trim()
-              || item.timeframe !== "Min5"
+              || !["Min5", "Min15", "Min60", "Min240"].includes(item.timeframe)
               || typeof item.lastOpenTime !== "string" || !Number.isFinite(Date.parse(item.lastOpenTime))
-              || item.state?.calculationVersion !== "jayrogers-harsi-wilder-rsi-210-v2"
+              || item.state?.calculationVersion !== (item.timeframe === "Min5"
+                ? "jayrogers-harsi-wilder-rsi-210-v2"
+                : "jayrogers-harsi-wilder-rsi-14-v1")
               || !Number.isSafeInteger(item.state?.processedCandles) || item.state.processedCandles < 1
               || !item.state.harsiState || typeof item.state.harsiState !== "object") {
-            throw new TypeError("Invalid Min5 HARSI calculation state.");
+            throw new TypeError("Invalid HARSI calculation state.");
           }
           return { statement: `INSERT INTO mexc_harsi_calculation_state
             (symbol,timeframe,last_open_time,calculation_version,state_json) VALUES (?,?,?,?,?)
