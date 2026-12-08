@@ -601,31 +601,48 @@ export function createLocalSqliteStore(sqliteConnection) {
       };
       return rows;
     },
-    async getHarsiRamResultsBatch(symbols, timeframe, utcDate = new Date().toISOString().slice(0, 10)) {
+    async getHarsiRamResultsBatch(symbols, timeframe) {
       await initialize();
       const uniqueSymbols = [...new Set((symbols || []).filter((value) => typeof value === "string" && value.trim()))];
       if (!uniqueSymbols.length) return Object.create(null);
-      if (!["Min5", "Min15", "Min60", "Min240"].includes(timeframe)
-          || typeof utcDate !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(utcDate)) throw new TypeError("A supported timeframe and UTC date are required.");
+      if (!["Min5", "Min15", "Min60", "Min240"].includes(timeframe)) {
+        throw new TypeError("A supported HARSI timeframe is required.");
+      }
       const placeholders = uniqueSymbols.map(() => "?").join(", ");
-      const vwapSelect = "v.vwap_daily";
-      const vwapJoin = "LEFT JOIN mexc_daily_vwap v ON v.symbol=h.symbol AND v.utc_date=?";
-      const queryValues = [utcDate,timeframe,...uniqueSymbols];
       const result = await sqliteConnection.query(
-        `SELECT h.symbol,h.open_time AS last_candle_open_time,h.ha_close,${vwapSelect}
+        `SELECT h.symbol,h.open_time AS last_candle_open_time,h.ha_close
          FROM mexc_harsi_ram h
-         ${vwapJoin}
          WHERE h.timeframe=? AND h.symbol IN (${placeholders})
            AND h.open_time=(SELECT MAX(latest.open_time) FROM mexc_harsi_ram latest
              WHERE latest.symbol=h.symbol AND latest.timeframe=h.timeframe)`,
-        queryValues
+        [timeframe,...uniqueSymbols]
       );
       const rows = Object.create(null);
       for (const row of result.values || []) rows[row.symbol] = {
         symbol: row.symbol, timeframe, candleOpenTime: row.last_candle_open_time || null,
-        haClose: row.ha_close == null ? null : Number(row.ha_close),
-        vwapDaily: row.vwap_daily == null ? null : Number(row.vwap_daily)
+        haClose: row.ha_close == null ? null : Number(row.ha_close)
       };
+      return rows;
+    },
+    async getDailyVwapResultsBatch(symbols, utcDate) {
+      await initialize();
+      const uniqueSymbols = [...new Set((symbols || []).filter((value) => typeof value === "string" && value.trim()))];
+      if (!uniqueSymbols.length) return Object.create(null);
+      if (typeof utcDate !== "string" || !/^\\d{4}-\\d{2}-\\d{2}$/.test(utcDate)) {
+        throw new TypeError("A valid UTC date is required for daily VWAP results.");
+      }
+      const placeholders = uniqueSymbols.map(() => "?").join(", ");
+      const result = await sqliteConnection.query(
+        `SELECT symbol,vwap_daily FROM mexc_daily_vwap
+         WHERE utc_date=? AND symbol IN (${placeholders})`,
+        [utcDate,...uniqueSymbols]
+      );
+      const rows = Object.create(null);
+      for (const row of result.values || []) {
+        rows[row.symbol] = {
+          vwapDaily: row.vwap_daily == null ? null : Number(row.vwap_daily)
+        };
+      }
       return rows;
     },
     async close() {
