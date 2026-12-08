@@ -35,7 +35,7 @@
     .ha-positive{color:#22c55e;font-weight:700}
     .ha-negative{color:#f87171;font-weight:700}
     .ha-zero{color:#94a3b8;font-weight:700}
-    .results-heading{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;min-height:42px}.results-update-time{color:#94a3b8;font-size:10px;line-height:1.4;direction:ltr;white-space:nowrap;font-weight:400}.results-sort-row th{padding-top:8px;padding-bottom:8px;vertical-align:middle}.coin-search{display:block;width:100%;min-width:0;margin-top:6px;padding:7px 3px;border:1px solid #40536d;border-radius:7px;background:#172438;color:#e5edf8;text-align:center;font:inherit;font-size:11px;direction:ltr;outline:none}.coin-search::placeholder{color:#9fb0c7;opacity:1}.coin-search:focus{border-color:#60a5fa}.ha-sort-toggle{width:28px;height:24px;padding:0;margin:0;border-radius:7px;background:#26364d;color:#e5edf8;font-size:19px;line-height:1}
+    .results-heading{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;min-height:42px}.results-update-time{color:#94a3b8;font-size:10px;line-height:1.4;direction:ltr;white-space:nowrap;font-weight:400}.results-sort-row th{padding-top:8px;padding-bottom:8px;vertical-align:middle}.results-toolbar{display:flex;align-items:center;gap:8px;margin:10px 0 4px}.coin-search{display:block;flex:1 1 auto;width:100%;min-width:0;height:42px;box-sizing:border-box;margin:0;padding:7px 10px;border:1px solid #40536d;border-radius:10px;background:#172438;color:#e5edf8;text-align:center;font:inherit;font-size:12px;direction:ltr;outline:none}.coin-search::placeholder{color:#9fb0c7;opacity:1}.coin-search:focus{border-color:#60a5fa}.ha-sort-toggle{width:28px;height:24px;padding:0;margin:0;border-radius:7px;background:#26364d;color:#e5edf8;font-size:19px;line-height:1}
     .ha-sort-toggle:hover{background:#354862}
     .error{color:#ff9999;white-space:pre-wrap;overflow-wrap:anywhere;text-align:center;font-size:15px}
     .connection-diagnostics{margin-top:12px;border:1px solid #354862;border-radius:12px;background:#0b1422;overflow:hidden}
@@ -81,8 +81,8 @@
     .ha-filter label{display:block;color:#9fb0c7;font-size:12px;margin-bottom:7px;text-align:center;visibility:hidden}
     .ha-filter input{width:100%;min-width:0;background:#172438;color:#e5edf8;border:1px solid #354862;border-radius:10px;padding:12px;text-align:center !important;font:inherit;font-size:16px;direction:ltr;font-variant-numeric:tabular-nums}
     #filterMessage{margin:10px 0 0;text-align:center;font-size:12px;color:#9fb0c7;min-height:18px}
-    .export-menu-wrap{display:flex;justify-content:flex-end;position:relative;margin:10px 0 4px}
-    #exportMenuToggle{width:42px;height:42px;padding:0;border:1px solid #40536d;border-radius:10px;background:#26364d;color:#e5edf8;font-size:25px;line-height:1}
+    .export-menu-wrap{display:flex;flex:0 0 42px;justify-content:flex-end;position:relative;margin:0}
+    #exportMenuToggle{width:42px;height:42px;min-width:42px;box-sizing:border-box;padding:0;border:1px solid #40536d;border-radius:10px;background:#26364d;color:#e5edf8;font-size:25px;line-height:1}
     #exportMenuToggle:hover,#exportMenuToggle[aria-expanded="true"]{background:#354862}
     .export-menu{position:absolute;z-index:20;top:46px;right:0;min-width:220px;padding:6px;background:#172438;border:1px solid #40536d;border-radius:12px;box-shadow:0 12px 28px #0008}
     .export-menu[hidden]{display:none}
@@ -220,10 +220,13 @@
       </div>
       <p id="filterMessage" aria-live="polite">دو مقدار دلخواه وارد کنید؛ مثبت و منفی پذیرفته می‌شود.</p>
     </details>
-    <div class="export-menu-wrap">
-      <button id="exportMenuToggle" type="button" aria-label="منوی خروجی" title="منوی خروجی" aria-expanded="false" aria-controls="exportMenu">⋮</button>
-      <div id="exportMenu" class="export-menu" hidden>
-        <button id="exportFiltered" type="button">ذخیره نتایج فیلترشده</button>
+    <div class="results-toolbar">
+      <input id="coinSearch" class="coin-search" type="search" inputmode="text" autocomplete="off" spellcheck="false" placeholder="جستجوی نام ارز" aria-label="جستجوی نام ارز">
+      <div class="export-menu-wrap">
+        <button id="exportMenuToggle" type="button" aria-label="منوی خروجی" title="منوی خروجی" aria-expanded="false" aria-controls="exportMenu">⋮</button>
+        <div id="exportMenu" class="export-menu" hidden>
+          <button id="exportFiltered" type="button">ذخیره نتایج فیلترشده</button>
+        </div>
       </div>
     </div>
     <div id="saveNameBackdrop" class="save-name-backdrop" hidden>
@@ -256,7 +259,7 @@
       </div>
     </div>
     <div class="table-wrap">
-      <table id="resultsTable"><colgroup><col id="coinCol" style="width:20%"><col id="col5m" style="width:20%"><col id="col15m" style="width:20%"><col id="col1h" style="width:20%"><col id="col4h" style="width:20%"></colgroup><thead><tr><th>نام ارز</th><th id="heading5m"><div class="results-heading"><span>5m</span><small id="time5m" class="results-update-time">—</small></div></th><th id="heading15m"><div class="results-heading"><span>15m</span><small id="time15m" class="results-update-time">—</small></div></th><th id="heading1h"><div class="results-heading"><span>1h</span><small id="time1h" class="results-update-time">—</small></div></th><th id="heading4h"><div class="results-heading"><span>4h</span><small id="time4h" class="results-update-time">—</small></div></th></tr><tr class="results-sort-row"><th><input id="coinSearch" class="coin-search" type="search" inputmode="text" autocomplete="off" spellcheck="false" placeholder="جستجو" aria-label="جستجوی نام ارز"></th><th id="sortCell5m"><button id="sort5m" class="ha-sort-toggle" type="button" aria-label="مرتب‌سازی نزولی 5m" title="مرتب‌سازی نزولی 5m">↓</button></th><th id="sortCell15m"><button id="sort15m" class="ha-sort-toggle" type="button" aria-label="مرتب‌سازی نزولی 15m" title="مرتب‌سازی نزولی 15m">↓</button></th><th id="sortCell1h"><button id="sort1h" class="ha-sort-toggle" type="button" aria-label="مرتب‌سازی نزولی 1h" title="مرتب‌سازی نزولی 1h">↓</button></th><th id="sortCell4h"><button id="sort4h" class="ha-sort-toggle" type="button" aria-label="مرتب‌سازی نزولی 4h" title="مرتب‌سازی نزولی 4h">↓</button></th></tr></thead>
+      <table id="resultsTable"><colgroup><col id="coinCol" style="width:20%"><col id="col5m" style="width:20%"><col id="col15m" style="width:20%"><col id="col1h" style="width:20%"><col id="col4h" style="width:20%"></colgroup><thead><tr><th>نام ارز</th><th id="heading5m"><div class="results-heading"><span>5m</span><small id="time5m" class="results-update-time">—</small></div></th><th id="heading15m"><div class="results-heading"><span>15m</span><small id="time15m" class="results-update-time">—</small></div></th><th id="heading1h"><div class="results-heading"><span>1h</span><small id="time1h" class="results-update-time">—</small></div></th><th id="heading4h"><div class="results-heading"><span>4h</span><small id="time4h" class="results-update-time">—</small></div></th></tr><tr class="results-sort-row"><th></th><th id="sortCell5m"><button id="sort5m" class="ha-sort-toggle" type="button" aria-label="مرتب‌سازی نزولی 5m" title="مرتب‌سازی نزولی 5m">↓</button></th><th id="sortCell15m"><button id="sort15m" class="ha-sort-toggle" type="button" aria-label="مرتب‌سازی نزولی 15m" title="مرتب‌سازی نزولی 15m">↓</button></th><th id="sortCell1h"><button id="sort1h" class="ha-sort-toggle" type="button" aria-label="مرتب‌سازی نزولی 1h" title="مرتب‌سازی نزولی 1h">↓</button></th><th id="sortCell4h"><button id="sort4h" class="ha-sort-toggle" type="button" aria-label="مرتب‌سازی نزولی 4h" title="مرتب‌سازی نزولی 4h">↓</button></th></tr></thead>
       <tbody id="rows"><tr><td colspan="5" class="muted">هنوز داده‌ای دریافت نشده است.</td></tr></tbody></table>
     </div>
   </section>
