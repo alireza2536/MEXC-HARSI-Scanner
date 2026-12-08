@@ -306,7 +306,7 @@ test("Min15, Min60 and Min240 scans incrementally process only newly closed cand
     assert.equal(writes[0].rows.length, 18, timeframe);
     assert.equal(states.length, 1, timeframe);
     assert.equal(states[0].timeframe, timeframe);
-    assert.equal(states[0].state.calculationVersion, "jayrogers-harsi-wilder-rsi-14-v1", timeframe);
+    assert.equal(states[0].state.calculationVersion, "jayrogers-harsi-wilder-rsi-210-v2", timeframe);
     assert.equal(states[0].state.processedCandles, 42, timeframe);
     assert.equal(priceWrites.length, 1, timeframe);
     assert.equal(priceWrites[0].timeframe, timeframe);
