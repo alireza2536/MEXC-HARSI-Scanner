@@ -296,24 +296,25 @@ test("MEXC candle parsing retries null OHLC values instead of converting them to
   let attempts = 0;
   globalThis.fetch = async () => {
     attempts += 1;
-    const invalid = attempts < 3;
     return new Response(JSON.stringify({ success: true, data: {
       time: [1_800_000_000],
-      open: [invalid ? null : 100], high: [101], low: [99],
+      open: [null], high: [101], low: [99],
       close: [100.5], vol: [10], amount: [1000]
     }}), { status: 200, headers: { "content-type": "application/json" } });
   };
   try {
     const client = createDirectReadyClient();
-    const candles = await client.getCandles("TEST_USDT", "Min15", 1_800_000_000, 1_800_000_900);
-    assert.equal(attempts, 3);
-    assert.equal(candles[0].open_price, 100);
+    await assert.rejects(
+      client.getCandles("TEST_USDT", "Min15", 1_800_000_000, 1_800_000_900),
+      /Missing open candle value/
+    );
+    assert.equal(attempts, 1, "an HTTP-200 invalid candle is validated once without route fallback");
   } finally {
     globalThis.fetch = originalFetch;
   }
 });
 
-test("MEXC candle parsing shares a four-attempt budget across direct and proxy fallback", async () => {
+test("MEXC candle parsing validates invalid OHLC once without Proxy fallback", async () => {
   const originalFetch = globalThis.fetch;
   let attempts = 0;
   globalThis.fetch = async () => {
@@ -329,7 +330,7 @@ test("MEXC candle parsing shares a four-attempt budget across direct and proxy f
       client.getCandles("TEST_USDT", "Min15", 1_800_000_000, 1_800_000_900),
       /Invalid OHLC/
     );
-    assert.equal(attempts, 4, "one Direct attempt leaves all three Proxy attempts available");
+    assert.equal(attempts, 1, "HTTP-200 invalid OHLC data must not trigger route fallback");
   } finally {
     globalThis.fetch = originalFetch;
   }
@@ -342,7 +343,7 @@ test("MEXC candle requests retry malformed JSON responses", async () => {
   globalThis.fetch = async () => {
     attempts += 1;
     return new Response(
-      attempts < 3 ? "not-json" : JSON.stringify({ success: true, data: {
+      attempts < 2 ? "not-json" : JSON.stringify({ success: true, data: {
         time: [1_800_000_000], open: [100], high: [101], low: [99],
         close: [100.5], vol: [10], amount: [1000]
       }}),
@@ -352,7 +353,7 @@ test("MEXC candle requests retry malformed JSON responses", async () => {
   try {
     const client = createDirectReadyClient();
     const candles = await client.getCandles("TEST_USDT", "Min15", 1_800_000_000, 1_800_000_900);
-    assert.equal(attempts, 3);
+    assert.equal(attempts, 2, "malformed JSON gets one bounded retry on the same route");
     assert.equal(candles.length, 1);
   } finally {
     globalThis.fetch = originalFetch;
@@ -378,7 +379,7 @@ test("contract discovery retries and rejects an empty MEXC contract list", async
   try {
     const client = createDirectReadyClient({ requestLimiter: async () => {} });
     await assert.rejects(client.getEligibleUsdtContracts(10), /invalid or empty contract list/i);
-    assert.equal(detailAttempts, 5, "one invalid direct response is followed by four proxy attempts");
+    assert.equal(detailAttempts, 1, "an HTTP-200 invalid contract list is not retried through Proxy");
   } finally {
     globalThis.fetch = originalFetch;
   }
@@ -402,7 +403,7 @@ test("contract discovery retries and rejects malformed MEXC contract records", a
   try {
     const client = createDirectReadyClient({ requestLimiter: async () => {} });
     await assert.rejects(client.getEligibleUsdtContracts(10), /invalid or empty contract list/i);
-    assert.equal(detailAttempts, 5, "one malformed direct response is followed by four proxy attempts");
+    assert.equal(detailAttempts, 1, "an HTTP-200 malformed contract list is not retried through Proxy");
   } finally {
     globalThis.fetch = originalFetch;
   }
@@ -533,9 +534,8 @@ test("IP-scoped MEXC rate limits pause and retry only once", async () => {
     const { createMexcRequestLimiter } = await import("../src/mexc-client.js");
     const client = createDirectReadyClient({ requestLimiter: createMexcRequestLimiter() });
     await assert.rejects(client.getServerTimeMs(), /scope: IP/);
-    assert.equal(attempts, 4, "direct and proxy each make one cautious retry for an IP-scoped rate limit");
+    assert.equal(attempts, 2, "an IP-scoped rate limit gets one cautious retry on the same route");
     assert.ok(starts[1] - starts[0] >= 20);
-    assert.ok(starts[3] - starts[2] >= 20);
   } finally {
     config.rateLimitCooldownMs = originalCooldown;
     globalThis.fetch = originalFetch;

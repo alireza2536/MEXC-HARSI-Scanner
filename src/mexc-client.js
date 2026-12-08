@@ -785,7 +785,10 @@ export class MexcClient {
     // bounded Direct attempt, but allow candle history more time than lightweight
     // routes so large 4h responses do not fall back after an overly short timeout.
     if (routeMode === "direct" && !routeProbe && !isServerTimePing) {
-      effectiveMaxAttempts = 1;
+      // Keep direct-route transport failures on the one-attempt fast fallback
+      // path, while allowing one cautious same-route retry for malformed JSON
+      // or a confirmed application-level rate limit.
+      effectiveMaxAttempts = 2;
       const configuredTimeoutMs = Math.max(
         1000,
         Number(requestedTimeoutMs ?? config.requestTimeoutMs) || 25000
