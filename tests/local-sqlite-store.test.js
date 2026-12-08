@@ -214,22 +214,29 @@ test("HARSI RAM rejects invalid timeframes, empty rows and more than eighteen ro
   await store.rollbackScanTransaction();
 });
 
-test("HARSI RAM result lookup returns only HARSI output and shared daily VWAP", async () => {
+test("HARSI RAM result lookup returns only HARSI output and daily VWAP is read separately", async () => {
   const db = fakeConnection();
   db.queryRows = [{
     symbol: "BTC_USDT", last_candle_open_time: "2026-12-01T00:00:00.000Z",
-    ha_close: 51.2, vwap_daily: 120
+    ha_close: 51.2
   }];
   const store = createLocalSqliteStore(db);
-  const rows = await store.getHarsiRamResultsBatch(["BTC_USDT"], "Min60", "2026-12-01");
-  assert.deepEqual(rows.BTC_USDT, {
+  const harsiRows = await store.getHarsiRamResultsBatch(["BTC_USDT"], "Min60");
+  assert.deepEqual(harsiRows.BTC_USDT, {
     symbol: "BTC_USDT", timeframe: "Min60",
     candleOpenTime: "2026-12-01T00:00:00.000Z",
-    haClose: 51.2, vwapDaily: 120
+    haClose: 51.2
   });
-  const resultQuery = db.queries.find((query) => query.statement.includes("FROM mexc_harsi_ram"));
-  assert.ok(resultQuery);
-  assert.match(resultQuery.statement, /LEFT JOIN mexc_daily_vwap/);
+  const harsiQuery = db.queries.find((query) => query.statement.includes("FROM mexc_harsi_ram"));
+  assert.ok(harsiQuery);
+  assert.doesNotMatch(harsiQuery.statement, /JOIN mexc_daily_vwap/);
+
+  db.queryRows = [{ symbol: "BTC_USDT", vwap_daily: 120 }];
+  const vwapRows = await store.getDailyVwapResultsBatch(["BTC_USDT"], "2026-12-01");
+  assert.deepEqual(vwapRows.BTC_USDT, { vwapDaily: 120 });
+  const vwapQuery = db.queries.find((query) => query.statement.includes("FROM mexc_daily_vwap"));
+  assert.ok(vwapQuery);
+  assert.deepEqual(vwapQuery.values, ["2026-12-01", "BTC_USDT"]);
 });
 
 test("price filter stores and reads exactly the latest two raw candles separately", async () => {
