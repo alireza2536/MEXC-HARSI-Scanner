@@ -384,7 +384,6 @@ export async function runLocalHarsiScan({ mexc, store, maxPrice, nowMs, eligible
   const serverNowMs = Number.isFinite(nowMs) ? nowMs : await mexc.getServerTimeMs();
   addScanTiming(timingMetrics, "mexcServerTimeMs", scanTimer() - serverTimeStartedAt);
   throwIfAborted();
-  throwIfAborted();
   const liveWindow = getLiveCandleWindow(
     serverNowMs, timeframe, timeframe === "Min15" ? 96 : 2
   );
