@@ -272,7 +272,8 @@ test("Min15, Min60 and Min240 scans incrementally process only newly closed cand
       async getHarsiRamRows() { return savedRows; },
       async persistHarsiRamBatch(items) { writes.push(...items); },
       async persistHarsiCalculationStates(items) { states.push(...items); },
-      async persistPriceFilterCandles(items) { priceWrites.push(...items); }
+      async persistPriceFilterCandles(items) { priceWrites.push(...items); },
+      async persistDailyVwapBatch() {}
     };
     const mexc = {
       async getServerTimeMs() { return nextNow; },
