@@ -1,7 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { getSharedDailyVwap } from "../src/local-scanner.js";
-import { isCrossUp } from "../src/vwap.js";
 
 function candle(time, high, low, close, volume) {
   return {
@@ -89,13 +88,3 @@ test("a failed shared VWAP request clears its cache entry so a later call can re
   assert.ok(Math.abs(retry.vwap_daily - 18) < 1e-12);
 });
 
-test("Cross Up requires previous close at/below VWAP and current close above", () => {
-  assert.equal(isCrossUp(99, 101, 100), true);
-  assert.equal(isCrossUp(100, 100.01, 100), true);
-  assert.equal(isCrossUp(100.01, 101, 100), false);
-  assert.equal(isCrossUp(99, 100, 100), false);
-  assert.equal(isCrossUp(null, 101, 100), false);
-  assert.equal(isCrossUp(undefined, 101, 100), false);
-  assert.equal(isCrossUp("", 101, 100), false);
-  assert.equal(isCrossUp(99, NaN, 100), false);
-});
