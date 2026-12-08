@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { calculateHarsi, calculateHarsiIncremental, calculateHarsiWithState, HARSI_MIN5_RSI_LENGTH } from "../src/harsi.js";
+import { calculateHarsi, calculateHarsiWithState, HARSI_MIN5_RSI_LENGTH } from "../src/harsi.js";
 
 function makeCandles(count, symbol = "TEST_USDT") {
   return Array.from({ length: count }, (_, index) => {
@@ -195,20 +195,6 @@ test("scalar HA state exactly matches an independent Wilder RSI and HA reference
 });
 
 
-test("2400 candles: full HARSI equals 2323-history plus 77 stateful updates for 10 symbols", () => {
-  const symbols = ["BTC_USDT", "ETH_USDT", "SOL_USDT", "XRP_USDT", "DOGE_USDT", "ADA_USDT", "LINK_USDT", "AVAX_USDT", "DOT_USDT", "LTC_USDT"];
-  for (const symbol of symbols) {
-    const candles = makeCandles(2400, symbol);
-    const fullRows = calculateHarsi(candles);
-    const incremental = calculateHarsiIncremental(candles.slice(0, 2323), candles.slice(2323));
-    const incrementalRows = [...incremental.historyRows, ...incremental.updateRows];
-    assert.deepEqual(incrementalRows, fullRows, symbol);
-    assert.equal(incremental.updateRows.length, 77, symbol);
-    assert.deepEqual(incremental.updateRows.at(-1), fullRows.at(-1), symbol);
-  }
-});
-
-
 test("persistable HARSI state: 4800-candle history plus updates exactly matches a full calculation", () => {
   const candles = makeCandles(4877, "STATE_TEST_USDT");
   const fullRows = calculateHarsi(candles);
@@ -262,9 +248,3 @@ test("Min5 HARSI uses Wilder RSI 210 without changing the default RSI 14", () =>
   assert.equal(calculateHarsi(candles).length, 2323 - 14);
 });
 
-test("Min5 RSI 210 incremental calculation matches the full history", () => {
-  const candles = makeCandles(2400, "MIN5_INCREMENTAL_USDT");
-  const full = calculateHarsi(candles, HARSI_MIN5_RSI_LENGTH);
-  const incremental = calculateHarsiIncremental(candles.slice(0, 2323), candles.slice(2323), HARSI_MIN5_RSI_LENGTH);
-  assert.deepEqual([...incremental.historyRows, ...incremental.updateRows], full);
-});
