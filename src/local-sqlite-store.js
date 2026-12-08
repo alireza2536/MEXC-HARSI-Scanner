@@ -585,20 +585,28 @@ export function createLocalSqliteStore(sqliteConnection) {
       if(!["Min5","Min15","Min60","Min240"].includes(timeframe))throw new TypeError("A supported price-filter timeframe (5m, 15m, 1h or 4h) is required.");
       const placeholders=uniqueSymbols.map(()=>"?").join(", ");
       const result=await sqliteConnection.query(
-        `SELECT symbols.symbol,
-          (SELECT close_price FROM mexc_price_filter_candles c
-           WHERE c.symbol=symbols.symbol AND c.timeframe=? ORDER BY c.open_time DESC LIMIT 1) AS candle_close,
-          (SELECT close_price FROM mexc_price_filter_candles p
-           WHERE p.symbol=symbols.symbol AND p.timeframe=? ORDER BY p.open_time DESC LIMIT 1 OFFSET 1) AS previous_candle_close
-         FROM (SELECT DISTINCT symbol FROM mexc_price_filter_candles
-               WHERE timeframe=? AND symbol IN (${placeholders})) symbols`,
-        [timeframe,timeframe,timeframe,...uniqueSymbols]
+        `SELECT symbol,open_time,close_price
+         FROM mexc_price_filter_candles
+         WHERE timeframe=? AND symbol IN (${placeholders})
+         ORDER BY symbol ASC,open_time DESC`,
+        [timeframe,...uniqueSymbols]
       );
       const rows=Object.create(null);
-      for(const row of result.values||[])rows[row.symbol]={
-        candleClose:row.candle_close==null?null:Number(row.candle_close),
-        previousCandleClose:row.previous_candle_close==null?null:Number(row.previous_candle_close)
-      };
+      const candleCounts=Object.create(null);
+      for(const row of result.values||[]) {
+        const symbol=row.symbol;
+        const count=candleCounts[symbol]||0;
+        if(count>=2)continue;
+        if(count===0) {
+          rows[symbol]={
+            candleClose:row.close_price==null?null:Number(row.close_price),
+            previousCandleClose:null
+          };
+        } else {
+          rows[symbol].previousCandleClose=row.close_price==null?null:Number(row.close_price);
+        }
+        candleCounts[symbol]=count+1;
+      }
       return rows;
     },
     async getHarsiRamResultsBatch(symbols, timeframe) {
