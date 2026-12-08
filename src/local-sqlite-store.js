@@ -628,7 +628,7 @@ export function createLocalSqliteStore(sqliteConnection) {
       await initialize();
       const uniqueSymbols = [...new Set((symbols || []).filter((value) => typeof value === "string" && value.trim()))];
       if (!uniqueSymbols.length) return Object.create(null);
-      if (typeof utcDate !== "string" || !/^\\d{4}-\\d{2}-\\d{2}$/.test(utcDate)) {
+      if (typeof utcDate !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(utcDate)) {
         throw new TypeError("A valid UTC date is required for daily VWAP results.");
       }
       const placeholders = uniqueSymbols.map(() => "?").join(", ");
