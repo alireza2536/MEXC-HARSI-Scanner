@@ -22,14 +22,14 @@ function metrics({
   };
 }
 
-test("adaptive workers start at 8 and stay within the 4-30 bounds", () => {
+test("adaptive workers start at 24 and stay within the 20-30 bounds", () => {
   const controller = createAdaptiveWorkerController();
-  assert.equal(controller.getWorkerCount(), 8);
-  assert.deepEqual(controller.getBounds(), { min: 4, max: 30 });
+  assert.equal(controller.getWorkerCount(), 24);
+  assert.deepEqual(controller.getBounds(), { min: 20, max: 30 });
 });
 
 test("a 429 response reduces workers by two but never below the configured minimum", () => {
-  const controller = createAdaptiveWorkerController({ initialWorkerCount: 21 });
+  const controller = createAdaptiveWorkerController({ initialWorkerCount: 22 });
   const result = controller.observe(metrics({
     requestAttempts: 1,
     successfulRequests: 0,
@@ -39,11 +39,11 @@ test("a 429 response reduces workers by two but never below the configured minim
   }));
   assert.equal(result.reason, "rate_limit_reduce");
   assert.equal(result.changed, true);
-  assert.equal(controller.getWorkerCount(), 19);
+  assert.equal(controller.getWorkerCount(), 20);
 });
 
 test("pressure signals reduce workers by two", () => {
-  const controller = createAdaptiveWorkerController({ initialWorkerCount: 21 });
+  const controller = createAdaptiveWorkerController({ initialWorkerCount: 22 });
   const result = controller.observe(metrics({
     requestAttempts: 20,
     successfulRequests: 17,
@@ -53,11 +53,11 @@ test("pressure signals reduce workers by two", () => {
     limiterWaitCount: 20
   }));
   assert.equal(result.reason, "pressure_reduce");
-  assert.equal(controller.getWorkerCount(), 19);
+  assert.equal(controller.getWorkerCount(), 20);
 });
 
 test("global limiter queue wait alone does not reduce workers", () => {
-  const controller = createAdaptiveWorkerController({ initialWorkerCount: 24, minWorkerCount: 15, maxWorkerCount: 30 });
+  const controller = createAdaptiveWorkerController({ initialWorkerCount: 24, minWorkerCount: 20, maxWorkerCount: 30 });
   const result = controller.observe(metrics({
     requestAttempts: 20,
     successfulRequests: 20,
@@ -82,7 +82,7 @@ test("three consecutive stable windows increase workers by two", () => {
     }));
   }
   assert.equal(result.reason, "stable_window_increase");
-  assert.equal(controller.getWorkerCount(), 10);
+  assert.equal(controller.getWorkerCount(), 26);
 });
 
 test("pressure and 429 responses reduce a previously increased worker count", () => {
@@ -94,7 +94,7 @@ test("pressure and 429 responses reduce a previously increased worker count", ()
       responseTimeTotalMs: window * 20 * 500
     }));
   }
-  assert.equal(controller.getWorkerCount(), 10);
+  assert.equal(controller.getWorkerCount(), 26);
 
   const pressure = controller.observe(metrics({
     requestAttempts: 80,
@@ -105,7 +105,7 @@ test("pressure and 429 responses reduce a previously increased worker count", ()
     limiterWaitCount: 80
   }));
   assert.equal(pressure.reason, "pressure_reduce");
-  assert.equal(controller.getWorkerCount(), 8);
+  assert.equal(controller.getWorkerCount(), 24);
 
   const rateLimited = controller.observe(metrics({
     requestAttempts: 81,
@@ -115,11 +115,11 @@ test("pressure and 429 responses reduce a previously increased worker count", ()
     responseTimeTotalMs: 80 * 1800 + 200
   }));
   assert.equal(rateLimited.reason, "rate_limit_reduce");
-  assert.equal(controller.getWorkerCount(), 6);
+  assert.equal(controller.getWorkerCount(), 22);
 });
 
-test("worker count never falls below 4 or rises above 30", () => {
-  const low = createAdaptiveWorkerController({ initialWorkerCount: 8 });
+test("worker count never falls below 20 or rises above 30", () => {
+  const low = createAdaptiveWorkerController({ initialWorkerCount: 24 });
   low.observe(metrics({
     requestAttempts: 1,
     successfulRequests: 0,
@@ -137,7 +137,7 @@ test("worker count never falls below 4 or rises above 30", () => {
       responseTimeTotalMs: (attempt + 2) * 100
     }));
   }
-  assert.equal(low.getWorkerCount(), 4);
+  assert.equal(low.getWorkerCount(), 20);
 
   const high = createAdaptiveWorkerController({ initialWorkerCount: 30 });
   for (let window = 1; window <= 9; window += 1) {
