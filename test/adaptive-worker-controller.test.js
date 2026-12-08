@@ -127,7 +127,7 @@ test("worker count never falls below 20 or rises above 30", () => {
     rateLimitResponses: 1,
     responseTimeTotalMs: 100
   }));
-  assert.equal(low.getWorkerCount(), 6);
+  assert.equal(low.getWorkerCount(), 22);
   for (let attempt = 0; attempt < 5; attempt += 1) {
     low.observe(metrics({
       requestAttempts: attempt + 2,
