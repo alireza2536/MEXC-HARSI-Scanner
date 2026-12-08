@@ -107,8 +107,15 @@
 
     .ha-topbar{display:flex;align-items:center;justify-content:center;position:relative;min-height:42px;margin-bottom:10px}
     .ha-topbar h1{margin:0;font-size:19px}
-    .ha-menu button{margin:4px 0;padding:12px;font-size:14px}
-    #diagnosticsToggle{position:absolute;left:0;width:auto;padding:7px 10px;border:1px solid #40536d;border-radius:8px;background:#26364d;color:#e5edf8;font-size:11px}
+    .ha-topbar .export-menu-wrap{position:absolute;right:0;top:0;z-index:30}
+    .ha-topbar #exportMenuToggle{width:42px;height:42px}
+    .ha-topbar .export-menu{top:46px;right:0;min-width:245px;max-width:min(86vw,320px);max-height:70vh;overflow-y:auto}
+    .export-menu .menu-version{display:block;margin:4px 2px 8px;padding:9px 10px;border-bottom:1px solid #354862;color:#bfdbfe;font-size:12px;line-height:1.8;text-align:right;overflow-wrap:anywhere}
+    .export-menu .menu-section{display:block;margin:4px 0;padding:10px;border:1px solid #354862;border-radius:9px;background:#0b1422}
+    .export-menu .menu-section>summary{color:#bfdbfe;font-size:12px;font-weight:700;cursor:pointer;text-align:right}
+    .export-menu .menu-section .connection-diagnostics-list{padding:10px 0 0}
+    .export-menu #diagnosticsToggle{display:block;width:100%;margin:2px 0;padding:12px 14px;text-align:right;background:transparent;color:#e5edf8;border-radius:8px;font-size:13px}
+    .export-menu #diagnosticsToggle:hover{background:#26364d}
     .diagnostics-backdrop{position:fixed;inset:0;z-index:80;display:flex;align-items:center;justify-content:center;padding:14px;background:#000b}
     .diagnostics-backdrop[hidden]{display:none}
     .diagnostics-dialog{display:flex;flex-direction:column;gap:10px;width:min(100%,620px);max-height:85vh;padding:16px;background:#172438;border:1px solid #40536d;border-radius:14px}
@@ -117,7 +124,7 @@
     .diagnostics-actions{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:7px}
     .diagnostics-actions button{padding:10px 5px;font-size:12px;background:#26364d;color:#e5edf8}
     #copyDiagnostics{background:#1E3A8A;color:#fff}
-    @media(max-width:540px){.ha-topbar h1{max-width:65%;font-size:15px}#diagnosticsToggle{font-size:10px;padding:7px 8px}}
+    @media(max-width:540px){.ha-topbar h1{max-width:72%;font-size:15px}}
     @media(max-width:540px){.ha-topbar h1{font-size:17px}body{padding:12px}.panel{padding:16px}h1{font-size:19px}.progress-details,#message,#errorCount,.error{font-size:14px}}
   </style>
 </head>
@@ -126,9 +133,19 @@
   <section class="panel">
     <div class="ha-topbar">
       <h1>بررسی فیوچرز MEXC</h1>
-      <button id="diagnosticsToggle" type="button">گزارش فنی</button>
+      <div class="export-menu-wrap">
+        <button id="exportMenuToggle" type="button" aria-label="منوی سه نقطه" title="منوی سه نقطه" aria-expanded="false" aria-controls="exportMenu">⋮</button>
+        <div id="exportMenu" class="export-menu" hidden>
+          <p id="appVersion" class="menu-version">نسخه برنامه: در حال دریافت...</p>
+          <details id="connectionDiagnostics" class="menu-section" hidden>
+            <summary>جزئیات اتصال به سرور MEXC</summary>
+            <div id="connectionDiagnosticsList" class="connection-diagnostics-list"></div>
+          </details>
+          <button id="diagnosticsToggle" type="button">گزارش فنی</button>
+          <button id="exportFiltered" type="button">ذخیره نتایج فیلترشده</button>
+        </div>
+      </div>
     </div>
-    <p id="appVersion" class="muted" style="margin:0 0 8px;text-align:center;font-size:11px;direction:rtl">نسخه برنامه: در حال دریافت...</p>
     <div class="timeframe-picker" aria-label="انتخاب تایم‌فریم">
       <button id="timeframe5m" type="button" aria-pressed="false">۵ دقیقه</button>
       <button id="timeframe15m" type="button" aria-pressed="false">۱۵ دقیقه</button>
@@ -145,10 +162,6 @@
     </div>
     <div id="timeframeProgress" class="timeframe-progress" aria-live="polite" hidden></div>
     <p id="error" class="error" hidden></p>
-    <details id="connectionDiagnostics" class="connection-diagnostics" hidden>
-      <summary>جزئیات اتصال به سرور MEXC</summary>
-      <div id="connectionDiagnosticsList" class="connection-diagnostics-list"></div>
-    </details>
     <details id="newCoinsDetails" class="new-coins-details" hidden>
       <summary id="newCoinsSummary">ارزهای جدید: ۰</summary>
       <div id="newCoinsList" class="scan-error-list"></div>
@@ -222,12 +235,6 @@
     </details>
     <div class="results-toolbar">
       <input id="coinSearch" class="coin-search" type="search" inputmode="text" autocomplete="off" spellcheck="false" placeholder="جستجوی نام ارز" aria-label="جستجوی نام ارز">
-      <div class="export-menu-wrap">
-        <button id="exportMenuToggle" type="button" aria-label="منوی خروجی" title="منوی خروجی" aria-expanded="false" aria-controls="exportMenu">⋮</button>
-        <div id="exportMenu" class="export-menu" hidden>
-          <button id="exportFiltered" type="button">ذخیره نتایج فیلترشده</button>
-        </div>
-      </div>
     </div>
     <div id="saveNameBackdrop" class="save-name-backdrop" hidden>
       <div class="save-name-dialog" role="dialog" aria-modal="true" aria-labelledby="saveNameTitle">
