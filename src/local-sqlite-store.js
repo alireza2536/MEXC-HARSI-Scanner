@@ -608,11 +608,9 @@ export function createLocalSqliteStore(sqliteConnection) {
       if (!["Min5", "Min15", "Min60", "Min240"].includes(timeframe)
           || typeof utcDate !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(utcDate)) throw new TypeError("A supported timeframe and UTC date are required.");
       const placeholders = uniqueSymbols.map(() => "?").join(", ");
-      const vwapSelect = timeframe === "Min5" ? "NULL AS vwap_daily" : "v.vwap_daily";
-      const vwapJoin = timeframe === "Min5" ? "" : "LEFT JOIN mexc_daily_vwap v ON v.symbol=h.symbol AND v.utc_date=?";
-      const queryValues = timeframe === "Min5"
-        ? [timeframe,...uniqueSymbols]
-        : [utcDate,timeframe,...uniqueSymbols];
+      const vwapSelect = "v.vwap_daily";
+      const vwapJoin = "LEFT JOIN mexc_daily_vwap v ON v.symbol=h.symbol AND v.utc_date=?";
+      const queryValues = [utcDate,timeframe,...uniqueSymbols];
       const result = await sqliteConnection.query(
         `SELECT h.symbol,h.open_time AS last_candle_open_time,h.ha_close,${vwapSelect}
          FROM mexc_harsi_ram h
