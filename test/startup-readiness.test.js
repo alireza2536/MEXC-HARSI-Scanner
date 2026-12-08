@@ -85,3 +85,18 @@ test("startup price enrichment matches the exact HARSI candle timestamp", () => 
   assert.match(priceQuery, /p\.open_time<r\.open_time/);
   assert.match(priceQuery, /offset \+= 300/);
 });
+
+test("HARSI batch persistence uses one multi-row INSERT per symbol and keeps scan transaction", () => {
+  const start = sqliteStore.indexOf("async persistHarsiRamBatch");
+  const end = sqliteStore.indexOf("async persistPriceFilterCandles", start);
+  assert.notEqual(start, -1);
+  assert.notEqual(end, -1);
+  const body = sqliteStore.slice(start, end);
+  assert.match(body, /if\s*\(!scanTransactionActive\)/);
+  assert.match(body, /DELETE FROM mexc_harsi_ram WHERE symbol = \? AND timeframe = \?/);
+  assert.match(body, /item\.rows\.map\(\(\) => "\(\?,\?,\?,\?,\?,\?,\?,\?,\?,\?,\?,\?\)"\)/);
+  assert.match(body, /VALUES \$\{rowPlaceholders\}/);
+  assert.match(body, /rowValues\.push\(item\.symbol,item\.timeframe/);
+  assert.doesNotMatch(body, /for\s*\(const row of item\.rows\)\s*\{[\s\S]*?operations\.push\(\s*\{\s*statement:\s*\x60INSERT INTO mexc_harsi_ram/);
+  assert.match(body, /executeScanOperations\(operations, signal\)/);
+});
