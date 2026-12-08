@@ -23,7 +23,8 @@
     .progress-fill{height:100%;width:0;background:#16a36a;border-radius:999px;transition:width .25s ease}
     .progress-track.is-indeterminate .progress-fill{width:32%!important;animation:progress-indeterminate 1.25s ease-in-out infinite}
     @keyframes progress-indeterminate{from{transform:translateX(-120%)}to{transform:translateX(340%)}}
-    .progress-details{display:none;align-items:center;justify-content:center;gap:12px;font-size:15px;width:100%;text-align:center}.progress-details p{width:100%;margin:0;text-align:center}
+    .progress-details{display:none;align-items:center;justify-content:space-between;gap:12px;font-size:15px;width:100%;direction:ltr;text-align:left}.progress-details p{flex:1;min-width:0;width:auto;margin:0;text-align:left;direction:rtl}
+    #elapsedTime{flex:none;white-space:nowrap;direction:ltr;font-variant-numeric:tabular-nums;color:#9fb0c7;font-size:14px}
     .timeframe-progress{display:flex;align-items:center;justify-content:space-between;gap:8px;width:100%;margin-top:10px;direction:rtl;flex-wrap:nowrap;font-size:12px;font-weight:700;font-variant-numeric:tabular-nums}.timeframe-progress[hidden]{display:none}.timeframe-progress-item{white-space:nowrap;color:#9fb0c7}.timeframe-progress-item.is-active,.timeframe-progress-item.is-completed{color:#22c55e}
     #message{margin:0;color:#e5edf8;text-align:right;font-size:15px}
     #errorCount{color:#ff9999;white-space:nowrap;font-weight:700;font-size:15px}
@@ -157,6 +158,7 @@
     </div>
     <div class="progress-details" aria-live="polite">
       <p id="message">پردازش: — از —</p>
+      <span id="elapsedTime" aria-label="زمان سپری‌شده">00:00</span>
       <span id="errorCount" hidden>خطا: —</span>
     </div>
     <div id="timeframeProgress" class="timeframe-progress" aria-live="polite" hidden></div>
@@ -1403,6 +1405,12 @@ function render(job){
   }
   const showUpdateStats=scanActive;
   document.querySelector(".progress-details").style.display=showUpdateStats?"flex":"none";
+  if(showUpdateStats&&Number.isFinite(Number(job.startedAt))){
+    elapsedStartedAt=Number(job.startedAt);
+    updateElapsedTime();
+  }else if(!showUpdateStats){
+    elapsedStartedAt=null;
+  }
   const timeframeProgressEl=document.getElementById?.("timeframeProgress");
   if(timeframeProgressEl){
     const timeframeProgress=Array.isArray(job.progress?.timeframeProgress)?job.progress.timeframeProgress:[];
@@ -1427,6 +1435,16 @@ function render(job){
   renderConnectionDiagnostics(job.progress?.diagnostics||[]);
   errorEl.textContent="";
 }
+let elapsedStartedAt=null;
+function updateElapsedTime(){
+  const elapsedElement=document.getElementById("elapsedTime");
+  if(!elapsedElement||elapsedStartedAt===null)return;
+  const elapsedSeconds=Math.max(0,Math.floor((Date.now()-elapsedStartedAt)/1000));
+  const minutes=Math.floor(elapsedSeconds/60);
+  const seconds=elapsedSeconds%60;
+  elapsedElement.textContent=String(minutes).padStart(2,"0")+":"+String(seconds).padStart(2,"0");
+}
+setInterval(updateElapsedTime,1000);
 window.localHarsiRender=render;
 function isNativeApp(){return Boolean(window.localHarsiReady||window.localHarsiNative||window.Capacitor?.isNativePlatform?.());}
 const desktopApp=Boolean(window.harsiDesktop);
