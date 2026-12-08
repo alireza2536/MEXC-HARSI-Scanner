@@ -32,3 +32,13 @@ test("Retry-After accepts seconds and HTTP dates", () => {
   assert.equal(getRetryAfterMs("invalid", 1_000), null);
   assert.equal(getRetryAfterMs(new Date(5_000).toUTCString(), 1_000), 4_000);
 });
+
+
+test("shared limiter cancels a request waiting for its slot", async () => {
+  const limiter = createSharedMexcUpstreamLimiter({ spacingMs: 200 });
+  await limiter.waitForSlot();
+  const controller = new AbortController();
+  const waiting = limiter.waitForSlot(controller.signal);
+  controller.abort();
+  await assert.rejects(waiting, { name: "AbortError" });
+});
