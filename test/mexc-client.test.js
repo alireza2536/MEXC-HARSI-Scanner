@@ -1152,3 +1152,35 @@ test("MEXC HTTP errors preserve a bounded response-body diagnostic", async () =>
     config.mexcProxyBaseUrl = originalProxy;
   }
 });
+
+
+test("MEXC client automatically splits oversized candle ranges into requests of at most 2000 candles", async () => {
+  const originalFetch = globalThis.fetch;
+  const requestedRanges = [];
+  globalThis.fetch = async (url) => {
+    const parsed = new URL(url);
+    const start = Number(parsed.searchParams.get("start"));
+    const end = Number(parsed.searchParams.get("end"));
+    requestedRanges.push({ start, end });
+    assert.ok(end - start <= (2000 - 1) * 900,
+      `oversized Min15 range reached MEXC: ${end - start} seconds`);
+    return new Response(JSON.stringify({ success: true, data: {
+      time: [start],
+      open: [100], high: [102], low: [99], close: [101], vol: [10], amount: [1010]
+    }}), { status: 200, headers: { "content-type": "application/json" } });
+  };
+  try {
+    const client = createDirectReadyClient();
+    const start = 1_800_000_000;
+    const end = start + (4000 - 1) * 900;
+    const candles = await client.getCandles("TEST_USDT", "Min15", start, end);
+    assert.equal(requestedRanges.length, 2);
+    assert.deepEqual(requestedRanges.map(({ start: from, end: to }) =>
+      Math.floor((to - from) / 900) + 1
+    ), [2000, 2000]);
+    assert.equal(requestedRanges[0].end + 900, requestedRanges[1].start);
+    assert.equal(candles.length, 2);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
