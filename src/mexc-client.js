@@ -196,6 +196,17 @@ export function createMexcRequestLimiter() {
   let cooldownUntil = 0;
   let cooldownRevision = 0;
   let currentGlobalSpacingMs = Math.max(100, Number(config.requestSpacingMs) || 110);
+  let scanInitialGlobalSpacingMs = currentGlobalSpacingMs;
+  let minObservedGlobalSpacingMs = currentGlobalSpacingMs;
+  let maxObservedGlobalSpacingMs = currentGlobalSpacingMs;
+  let spacingChangeCount = 0;
+  const spacingChanges = [];
+  const scheduledSlotsBySpacingMs = Object.create(null);
+  let lastRequestStartAt = null;
+  let requestStartIntervalTotalMs = 0;
+  let requestStartIntervalCount = 0;
+  let requestStartIntervalMinMs = 0;
+  let requestStartIntervalMaxMs = 0;
   let stableWindows = 0;
   let windowRequests = 0;
   let windowFailures = 0;
@@ -246,7 +257,8 @@ export function createMexcRequestLimiter() {
     limiterPlannedWaitCount: 0,
     unattributedWaitTotalMs: 0,
     unattributedWaitMaxMs: 0,
-    unattributedWaitCount: 0
+    unattributedWaitCount: 0,
+    requestStartCount: 0
   };
 
   const endpointPolicy = (requestPath) => {
@@ -258,18 +270,33 @@ export function createMexcRequestLimiter() {
     return { key: "default", spacingMs: 100 };
   };
 
+  const setGlobalSpacing = (nextSpacingMs, reason) => {
+    const next = Math.max(100, Math.min(1000, Number(nextSpacingMs) || 100));
+    if (next === currentGlobalSpacingMs) return;
+    const previous = currentGlobalSpacingMs;
+    currentGlobalSpacingMs = next;
+    spacingChangeCount += 1;
+    minObservedGlobalSpacingMs = Math.min(minObservedGlobalSpacingMs, next);
+    maxObservedGlobalSpacingMs = Math.max(maxObservedGlobalSpacingMs, next);
+    spacingChanges.push({
+      fromMs: previous, toMs: next, reason,
+      afterRequestAttempts: metrics.requestAttempts
+    });
+    if (spacingChanges.length > 20) spacingChanges.shift();
+  };
+
   const finishWindowIfReady = () => {
     if (windowRequests < 20) return;
     const errorRate = windowFailures / windowRequests;
     const averageResponseMs = windowResponseTimeTotalMs / windowRequests;
     const underPressure = windowRateLimits > 0 || errorRate >= 0.10 || averageResponseMs > 1500;
     if (underPressure) {
-      currentGlobalSpacingMs = Math.min(1000, currentGlobalSpacingMs + 20);
+      setGlobalSpacing(currentGlobalSpacingMs + 20, "pressure_increase");
       stableWindows = 0;
     } else if (errorRate < 0.02 && windowRateLimits === 0 && averageResponseMs < 800) {
       stableWindows += 1;
       if (stableWindows >= 3) {
-        currentGlobalSpacingMs = Math.max(100, currentGlobalSpacingMs - 10);
+        setGlobalSpacing(currentGlobalSpacingMs - 10, "stable_decrease");
         stableWindows = 0;
       }
     } else {
@@ -307,7 +334,11 @@ export function createMexcRequestLimiter() {
       );
       const scheduledAt = Math.max(now, nextRequestAt, endpointAt, cooldownUntil);
       const reservationRevision = cooldownRevision;
-      nextRequestAt = scheduledAt + currentGlobalSpacingMs;
+      const reservedSpacingMs = currentGlobalSpacingMs;
+      scheduledSlotsBySpacingMs[reservedSpacingMs] = (scheduledSlotsBySpacingMs[reservedSpacingMs] || 0) + 1;
+      minObservedGlobalSpacingMs = Math.min(minObservedGlobalSpacingMs, reservedSpacingMs);
+      maxObservedGlobalSpacingMs = Math.max(maxObservedGlobalSpacingMs, reservedSpacingMs);
+      nextRequestAt = scheduledAt + reservedSpacingMs;
       nextEndpointRequestAt.set(endpoint.key, scheduledAt + endpoint.spacingMs);
       const wait = scheduledAt - now;
       if (wait > 0) {
@@ -390,6 +421,19 @@ export function createMexcRequestLimiter() {
     nextEndpointRequestAt.clear();
     metrics.cooldownEvents += 1;
   };
+  waitForRequestSlot.recordRequestStart = (startedAt = Date.now()) => {
+    const currentStartAt = Number(startedAt) || Date.now();
+    metrics.requestStartCount += 1;
+    if (lastRequestStartAt !== null) {
+      const intervalMs = Math.max(0, currentStartAt - lastRequestStartAt);
+      requestStartIntervalTotalMs += intervalMs;
+      requestStartIntervalCount += 1;
+      requestStartIntervalMinMs = requestStartIntervalCount === 1
+        ? intervalMs : Math.min(requestStartIntervalMinMs, intervalMs);
+      requestStartIntervalMaxMs = Math.max(requestStartIntervalMaxMs, intervalMs);
+    }
+    lastRequestStartAt = currentStartAt;
+  };
   waitForRequestSlot.recordAttempt = (route = null) => {
     metrics.requestAttempts += 1;
     if (routeStats[route]) routeStats[route].attempts += 1;
@@ -445,6 +489,17 @@ export function createMexcRequestLimiter() {
     failureSamples: failureSamples.map((sample) => ({ ...sample })),
     routes: Object.fromEntries(Object.entries(routeStats).map(([route, values]) => [route, { ...values }])),
     currentGlobalSpacingMs,
+    initialGlobalSpacingMs: scanInitialGlobalSpacingMs,
+    minObservedGlobalSpacingMs,
+    maxObservedGlobalSpacingMs,
+    spacingChangeCount,
+    spacingChanges: spacingChanges.map((change) => ({ ...change })),
+    scheduledSlotsBySpacingMs: { ...scheduledSlotsBySpacingMs },
+    requestStartIntervalCount,
+    requestStartIntervalMinMs,
+    requestStartIntervalMaxMs,
+    requestStartIntervalAverageMs: requestStartIntervalCount > 0
+      ? Number((requestStartIntervalTotalMs / requestStartIntervalCount).toFixed(1)) : 0,
     responseTimeAverageMs: metrics.successfulRequests + metrics.failedAttempts > 0
       ? Number((metrics.responseTimeTotalMs / (metrics.successfulRequests + metrics.failedAttempts)).toFixed(1))
       : 0
@@ -461,6 +516,17 @@ export function createMexcRequestLimiter() {
     windowRateLimits = 0;
     windowResponseTimeTotalMs = 0;
     stableWindows = 0;
+    scanInitialGlobalSpacingMs = currentGlobalSpacingMs;
+    minObservedGlobalSpacingMs = currentGlobalSpacingMs;
+    maxObservedGlobalSpacingMs = currentGlobalSpacingMs;
+    spacingChangeCount = 0;
+    spacingChanges.length = 0;
+    for (const key of Object.keys(scheduledSlotsBySpacingMs)) delete scheduledSlotsBySpacingMs[key];
+    lastRequestStartAt = null;
+    requestStartIntervalTotalMs = 0;
+    requestStartIntervalCount = 0;
+    requestStartIntervalMinMs = 0;
+    requestStartIntervalMaxMs = 0;
   };
   waitForRequestSlot.isDirectRouteHealthy = (group) => routeHealthFor(group).directHealthy;
   waitForRequestSlot.getPreferredRoute = (group) => routeHealthFor(group).preferredRoute;
@@ -841,7 +907,10 @@ export class MexcClient {
         attemptBudget.remaining -= 1;
         attemptBudget.used = (Number(attemptBudget.used) || 0) + 1;
       }
-      if (!routeProbe) this.waitForRequestSlot.recordAttempt?.(requestRoute);
+      if (!routeProbe) {
+        this.waitForRequestSlot.recordAttempt?.(requestRoute);
+        this.waitForRequestSlot.recordRequestStart?.(attemptStartedAt);
+      }
       try {
         const response = await fetch(url, {
           headers: { accept: "application/json" },
