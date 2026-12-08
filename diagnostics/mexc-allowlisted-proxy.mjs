@@ -125,7 +125,12 @@ function cacheKey(path, url) {
   return path + (query.length ? "?" + new URLSearchParams(query).toString() : "");
 }
 
-async function proxyRequest(path, url, response) {
+async function proxyRequest(request, path, url, response) {
+  const upstreamController = new AbortController();
+  const abortUpstreamOnDisconnect = () => {
+    if (!response.writableEnded && !upstreamController.signal.aborted) upstreamController.abort();
+  };
+  response.once("close", abortUpstreamOnDisconnect);
   const ttl = CACHE_TTL_MS[path] || 0;
   const key = cacheKey(path, url);
   const cached = ttl ? cache.get(key) : null;
@@ -143,11 +148,11 @@ async function proxyRequest(path, url, response) {
   for (const [name, value] of url.searchParams) upstreamUrl.searchParams.set(name, value);
   inFlight += 1;
   try {
-    await upstreamLimiter.waitForSlot();
+    await upstreamLimiter.waitForSlot(upstreamController.signal);
     const upstream = await fetch(upstreamUrl, {
       method: "GET",
       headers: { accept: "application/json" },
-      signal: AbortSignal.timeout(UPSTREAM_TIMEOUT_MS)
+      signal: AbortSignal.any([upstreamController.signal, AbortSignal.timeout(UPSTREAM_TIMEOUT_MS)])
     });
     if (upstream.status === 429) {
       const retryAfterMs = getRetryAfterMs(upstream.headers.get("retry-after"));
@@ -160,6 +165,7 @@ async function proxyRequest(path, url, response) {
       }));
     }
     const body = await upstream.text();
+    if (upstreamController.signal.aborted || response.destroyed) return;
     if (Buffer.byteLength(body, "utf8") > MAX_BODY_BYTES) {
       return sendJson(response, 502, { success: false, code: "UPSTREAM_RESPONSE_TOO_LARGE", message: "MEXC response exceeded the allowed size." });
     }
@@ -179,6 +185,7 @@ async function proxyRequest(path, url, response) {
     response.writeHead(upstream.status, headers);
     response.end(body);
   } catch (error) {
+    if (upstreamController.signal.aborted || response.destroyed) return;
     const timedOut = error?.name === "TimeoutError" || error?.name === "AbortError";
     sendJson(response, 502, {
       success: false,
@@ -186,6 +193,7 @@ async function proxyRequest(path, url, response) {
       message: timedOut ? "MEXC upstream request timed out." : "MEXC upstream request failed."
     });
   } finally {
+    response.off("close", abortUpstreamOnDisconnect);
     inFlight -= 1;
   }
 }
@@ -228,7 +236,7 @@ const server = http.createServer(async (request, response) => {
     return sendJson(response, 429, { success: false, code: "PROXY_RATE_LIMIT", message: "Too many requests; retry shortly." }, { "retry-after": "1" });
   }
 
-  await proxyRequest(path, url, response);
+  await proxyRequest(request, path, url, response);
 });
 
 server.listen(PORT, "0.0.0.0", () => {
