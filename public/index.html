@@ -404,7 +404,8 @@
         const timing = data.scanTimingMetrics || {};
         const requests = data.requestMetrics || {};
         lines.push("جزئیات تشخیصی " + name + ": Worker=" + numberOrDash(data.workerCount) +
-          " | Cache hit=" + numberOrDash(data.historyCacheHits) +
+          " | Cache hit واقعی=" + numberOrDash(data.historyCacheHits) +
+          " | Incremental=" + numberOrDash(data.historyIncrementalSymbols) +
           " | Backfill=" + numberOrDash(data.historyBackfills));
         const historyParts = [];
         const addHistory = (label, key) => {
@@ -419,6 +420,8 @@
         addHistory("کش کامل", "historyCompleteCacheSymbols");
         addHistory("کندل دریافتی از MEXC", "historyDownloadedCandles");
         addHistory("کندل جدید و یکتا", "historyUniqueDownloadedCandles");
+        addHistory("کندل تکراری در پاسخ‌های دریافتی", "historyDuplicateDownloadedCandles");
+        addHistory("کندل افزایشی دریافت‌شده", "historyIncrementalCandles");
         addHistory("کندل باقی‌مانده پس از Backfill", "historyRemainingMissingCandles");
         addHistory("بازه باقی‌مانده پس از Backfill", "historyRemainingMissingRanges");
         addHistory("ارزهای دارای تاریخچه ناقص پس از Backfill", "historySymbolsWithRemainingMissingCandles");
