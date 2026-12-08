@@ -85,11 +85,11 @@ function validCrossValues(previousClose, currentClose, vwap) {
 /** True only when the previous candle was at/below VWAP and the current candle is above it. */
 export function isCrossUp(previousClose, currentClose, vwap) {
  const values=validCrossValues(previousClose,currentClose,vwap);
- return values!==null&&values[0]<=values[2]&&values[1]>values[2];
+ return values!==null&&values[0]<values[2]&&values[1]>values[2];
 }
 
 /** True only when the previous candle was at/above VWAP and the current candle is below it. */
 export function isCrossDown(previousClose, currentClose, vwap) {
  const values=validCrossValues(previousClose,currentClose,vwap);
- return values!==null&&values[0]>=values[2]&&values[1]<values[2];
+ return values!==null&&values[0]>values[2]&&values[1]<values[2];
 }
