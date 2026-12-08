@@ -125,12 +125,8 @@ function cacheKey(path, url) {
   return path + (query.length ? "?" + new URLSearchParams(query).toString() : "");
 }
 
-async function proxyRequest(request, path, url, response) {
+async function proxyRequest(path, url, response) {
   const upstreamController = new AbortController();
-  const abortUpstreamOnDisconnect = () => {
-    if (!response.writableEnded && !upstreamController.signal.aborted) upstreamController.abort();
-  };
-  response.once("close", abortUpstreamOnDisconnect);
   const ttl = CACHE_TTL_MS[path] || 0;
   const key = cacheKey(path, url);
   const cached = ttl ? cache.get(key) : null;
@@ -144,6 +140,10 @@ async function proxyRequest(request, path, url, response) {
     return sendJson(response, 503, { success: false, code: "PROXY_BUSY", message: "Proxy is busy; retry shortly." });
   }
 
+  const abortUpstreamOnDisconnect = () => {
+    if (!response.writableEnded && !upstreamController.signal.aborted) upstreamController.abort();
+  };
+  response.once("close", abortUpstreamOnDisconnect);
   const upstreamUrl = new URL(path, UPSTREAM);
   for (const [name, value] of url.searchParams) upstreamUrl.searchParams.set(name, value);
   inFlight += 1;
@@ -236,7 +236,7 @@ const server = http.createServer(async (request, response) => {
     return sendJson(response, 429, { success: false, code: "PROXY_RATE_LIMIT", message: "Too many requests; retry shortly." }, { "retry-after": "1" });
   }
 
-  await proxyRequest(request, path, url, response);
+  await proxyRequest(path, url, response);
 });
 
 server.listen(PORT, "0.0.0.0", () => {
