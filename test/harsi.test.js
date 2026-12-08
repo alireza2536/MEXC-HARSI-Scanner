@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { calculateHarsi, calculateHarsiForCandle, calculateHarsiForOrderedCandle, calculateHarsiIncremental, calculateHarsiWithState, HARSI_MIN5_RSI_LENGTH } from "../src/harsi.js";
+import { calculateHarsi, calculateHarsiIncremental, calculateHarsiWithState, HARSI_MIN5_RSI_LENGTH } from "../src/harsi.js";
 
 function makeCandles(count, symbol = "TEST_USDT") {
   return Array.from({ length: count }, (_, index) => {
@@ -181,47 +181,6 @@ test("HARSI sorts out-of-order input without mutating the caller's array", () =>
 });
 
 
-test("HARSI single-candle calculation exactly matches the full series result when RSI exists", () => {
-  for (const count of [1, 14, 15, 30, 211, 212, 288, 500, 550]) {
-    const candles = makeCandles(count);
-    const fullRows = calculateHarsi(candles);
-    const targetOpenTime = candles.at(-1).open_time;
-    const expected = fullRows.find((row) => row.open_time === targetOpenTime) ?? null;
-    assert.deepEqual(calculateHarsiForCandle(candles, targetOpenTime), expected);
-  }
-});
-
-test("scanner chronological fast path exactly matches the defensive single-candle calculation", () => {
-  for (const count of [1, 30, 211, 212, 288, 500, 550]) {
-    const candles = makeCandles(count);
-    const targetOpenTime = candles.at(-1).open_time;
-    assert.deepEqual(
-      calculateHarsiForOrderedCandle(candles, targetOpenTime),
-      calculateHarsiForCandle(candles, targetOpenTime)
-    );
-  }
-});
-
-test("HARSI single-candle calculation matches full result for out-of-order input", () => {
-  const candles = makeCandles(500);
-  const reversed = [...candles].reverse();
-  const targetOpenTime = candles.at(-1).open_time;
-  const expected = calculateHarsi(candles).find((row) => row.open_time === targetOpenTime);
-  assert.deepEqual(calculateHarsiForCandle(reversed, targetOpenTime), expected);
-  assert.deepEqual(reversed.map((candle) => candle.open_time), candles.slice().reverse().map((candle) => candle.open_time));
-});
-
-test("HARSI single-candle calculation returns null before Wilder warm-up and for an unavailable target", () => {
-  const candles = makeCandles(1);
-  assert.equal(calculateHarsiForCandle(candles, candles.at(-1).open_time), null);
-  assert.equal(calculateHarsiForCandle(makeCandles(288), "not-a-candle"), null);
-});
-
-test("HARSI single-candle calculation requires a target open_time", () => {
-  assert.throws(() => calculateHarsiForCandle(makeCandles(288)), /target candle open_time/);
-});
-
-
 test("scalar HA state exactly matches an independent Wilder RSI and HA reference, including warm-up gaps", () => {
   const candles = makeCandles(550);
   for (let index = 0; index < 215; index += 1) {
@@ -232,11 +191,7 @@ test("scalar HA state exactly matches an independent Wilder RSI and HA reference
   }
   const expected = legacyArrayHarsi(candles);
   assert.deepEqual(calculateHarsi(candles), expected);
-  const target = candles.at(-1).open_time;
-  assert.deepEqual(
-    calculateHarsiForCandle(candles, target),
-    expected.find((row) => row.open_time === target) ?? null
-  );
+
 });
 
 
