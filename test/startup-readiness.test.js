@@ -2,9 +2,10 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 
-const [androidApp, indexHtml] = await Promise.all([
+const [androidApp, indexHtml, sqliteStore] = await Promise.all([
   readFile(new URL("../public/android-app.js", import.meta.url), "utf8"),
-  readFile(new URL("../public/index.html", import.meta.url), "utf8")
+  readFile(new URL("../public/index.html", import.meta.url), "utf8"),
+  readFile(new URL("../src/local-sqlite-store.js", import.meta.url), "utf8")
 ]);
 
 test("startup retries MEXC server time after 3 seconds when Android internet is validated", () => {
@@ -48,4 +49,39 @@ test("deselecting an already selected timeframe does not trigger another server-
   );
   assert.match(removalBranch, /selectedTimeframes\.delete\(value\)/);
   assert.doesNotMatch(removalBranch, /syncServerTime/);
+});
+
+test("startup restores HARSI separately and enriches price/VWAP with grouped reads", () => {
+  const restoreStart = androidApp.indexOf("const [savedRefreshTimes, savedResults]");
+  const restoreEnd = androidApp.indexOf("startupReadiness.sqlite = \"ready\";", restoreStart);
+  assert.notEqual(restoreStart, -1);
+  assert.notEqual(restoreEnd, -1);
+  const restoreBlock = androidApp.slice(restoreStart, restoreEnd);
+  assert.match(restoreBlock, /store\.getAllLatestHarsiResults\(\)/);
+  assert.match(restoreBlock, /getPriceFilterResultsForHarsiBatch/);
+  assert.match(restoreBlock, /getDailyVwapResultsBatch/);
+  assert.match(restoreBlock, /Promise\.all\(\[/);
+  assert.match(restoreBlock, /candleClose: price\?\.candleClose \?\? null/);
+  assert.match(restoreBlock, /vwapDaily: vwap\?\.vwapDaily \?\? null/);
+});
+
+test("HARSI startup query does not perform per-row price or VWAP subqueries", () => {
+  const start = sqliteStore.indexOf("async getAllLatestHarsiResults()");
+  const end = sqliteStore.indexOf("async getPriceFilterResultsForHarsiBatch", start);
+  assert.notEqual(start, -1);
+  assert.notEqual(end, -1);
+  const harsiQuery = sqliteStore.slice(start, end);
+  assert.match(harsiQuery, /SELECT h\.symbol, h\.timeframe, h\.open_time AS candle_open_time, h\.ha_close/);
+  assert.doesNotMatch(harsiQuery, /mexc_price_filter_candles|mexc_daily_vwap/);
+});
+
+test("startup price enrichment matches the exact HARSI candle timestamp", () => {
+  const start = sqliteStore.indexOf("async getPriceFilterResultsForHarsiBatch");
+  const end = sqliteStore.indexOf("async getDailyVwap(", start);
+  assert.notEqual(start, -1);
+  assert.notEqual(end, -1);
+  const priceQuery = sqliteStore.slice(start, end);
+  assert.match(priceQuery, /c\.open_time=r\.open_time/);
+  assert.match(priceQuery, /p\.open_time<r\.open_time/);
+  assert.match(priceQuery, /offset \+= 300/);
 });
