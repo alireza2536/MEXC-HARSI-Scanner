@@ -155,7 +155,7 @@ test("daily VWAP rebuilds the full UTC day when the saved accumulator has a gap"
       sum_price_volume: 18,
       sum_volume: 2,
       daily_candle_count: 1,
-      last_open_time: "2026-11-26T00:00:00.000Z",
+      last_open_time: "2026-11-26T00:15:00.000Z",
       is_valid: true
     }
   });
