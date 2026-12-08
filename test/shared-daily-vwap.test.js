@@ -88,3 +88,79 @@ test("a failed shared VWAP request clears its cache entry so a later call can re
   assert.ok(Math.abs(retry.vwap_daily - 18) < 1e-12);
 });
 
+
+
+test("daily VWAP follow-up adds only candles after the persisted accumulator", async () => {
+  const now = Date.parse("2026-11-26T00:30:00.000Z");
+  const dayStart = Math.floor(Date.parse("2026-11-26T00:00:00.000Z") / 1000);
+  const previous = candle("2026-11-26T00:00:00Z", 10, 8, 9, 2);
+  const next = candle("2026-11-26T00:15:00Z", 20, 16, 18, 4);
+  const previousSum = ((10 + 8 + 9) / 3) * 2;
+  let calls = 0;
+  const requested = [];
+  const result = await getSharedDailyVwap({
+    mexc: {
+      async getCandles(symbol, timeframe, start, end) {
+        calls += 1;
+        requested.push({ symbol, timeframe, start, end });
+        return [next];
+      }
+    },
+    symbol: "BTC_USDT",
+    serverNowMs: now,
+    nowSeconds: Math.floor(now / 1000),
+    cache: new Map(),
+    existingAccumulator: {
+      utc_date: "2026-11-26",
+      sum_price_volume: previousSum,
+      sum_volume: 2,
+      daily_candle_count: 1,
+      last_open_time: previous.open_time,
+      is_valid: true
+    }
+  });
+  assert.equal(calls, 1);
+  assert.deepEqual(requested, [{
+    symbol: "BTC_USDT", timeframe: "Min15",
+    start: dayStart + 900, end: dayStart + 900
+  }]);
+  assert.equal(result.daily_candle_count, 2);
+  assert.equal(result.is_valid, true);
+  assert.equal(result.last_open_time, next.open_time);
+  assert.ok(Math.abs(result.vwap_daily - 15) < 1e-12);
+});
+
+test("daily VWAP rebuilds the full UTC day when the saved accumulator has a gap", async () => {
+  const now = Date.parse("2026-11-26T00:45:00.000Z");
+  const dayStart = Math.floor(Date.parse("2026-11-26T00:00:00.000Z") / 1000);
+  const rows = [
+    candle("2026-11-26T00:00:00Z", 10, 8, 9, 2),
+    candle("2026-11-26T00:15:00Z", 20, 16, 18, 4),
+    candle("2026-11-26T00:30:00Z", 30, 26, 28, 6)
+  ];
+  const requested = [];
+  const result = await getSharedDailyVwap({
+    mexc: {
+      async getCandles(symbol, timeframe, start, end) {
+        requested.push({ start, end });
+        return rows;
+      }
+    },
+    symbol: "BTC_USDT",
+    serverNowMs: now,
+    nowSeconds: Math.floor(now / 1000),
+    cache: new Map(),
+    existingAccumulator: {
+      utc_date: "2026-11-26",
+      sum_price_volume: 18,
+      sum_volume: 2,
+      daily_candle_count: 1,
+      last_open_time: "2026-11-26T00:00:00.000Z",
+      is_valid: true
+    }
+  });
+  assert.deepEqual(requested, [{ start: dayStart, end: dayStart + 1800 }]);
+  assert.equal(result.daily_candle_count, 3);
+  assert.equal(result.is_valid, true);
+  assert.equal(result.last_open_time, rows.at(-1).open_time);
+});
