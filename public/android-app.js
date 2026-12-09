@@ -995,7 +995,9 @@ async function startAndroidLocalAppOnce({ onStatus } = {}) {
     // Start a clean technical report for this refresh. Keep the saved result
     // rows so other timeframes remain visible, but discard all prior-run metrics.
     currentProgress = null;
-    lastSummary = lastSummary ? { results: lastSummary.results || [] } : null;
+    if (typeof lastSummary !== "undefined") {
+      lastSummary = lastSummary ? { results: lastSummary.results || [] } : null;
+    }
     activeJob = "starting";
     lastError = null;
     publish();
