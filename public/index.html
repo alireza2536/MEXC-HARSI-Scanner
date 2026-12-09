@@ -71,11 +71,7 @@
     .vwap-filter-row{display:grid;grid-template-columns:52px minmax(0,1fr);gap:8px;align-items:center;margin:8px 0}
     #vwapTableSection{margin-top:16px}
     #vwapTableSection>.vwap-filter-title{margin-bottom:10px}
-    #vwapResultsTable th,#vwapResultsTable td{width:25%}
-    .vwap-status{display:inline-block;padding:4px 6px;border-radius:7px;font-size:11px;font-weight:700;white-space:nowrap}
-    .vwap-status.above{background:#14532d;color:#bbf7d0}
-    .vwap-status.below{background:#7f1d1d;color:#fecaca}
-    .vwap-status.unknown{background:#26364d;color:#cbd5e1}
+    #vwapResultsTable th,#vwapResultsTable td{width:50%}
     #vwapRows td{direction:ltr}
     .vwap-filter-timeframe{width:52px;min-height:40px;display:flex;align-items:center;justify-content:center;background:#172438;border:1px solid #354862;border-radius:9px;font-size:14px;font-weight:700;direction:ltr}
     .vwap-filter-options{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px}
@@ -258,8 +254,7 @@
     <details class="vwap-filter" id="vwapTableSection" aria-label="جدول VWAP روزانه">
       <summary class="vwap-filter-title">جدول VWAP روزانه</summary>
 
-      <div class="results-toolbar"><input id="vwapCoinSearch" class="coin-search" type="search" inputmode="text" autocomplete="off" spellcheck="false" placeholder="جستجوی نام ارز" aria-label="جستجوی نام ارز"></div>
-      <div class="table-wrap"><table id="vwapResultsTable"><thead><tr><th>نام ارز</th><th>15m</th><th>VWAP</th><th>وضعیت</th></tr></thead><tbody id="vwapRows"></tbody></table></div>
+      <div class="table-wrap"><table id="vwapResultsTable"><thead><tr><th>نام ارز</th><th>VWAP</th></tr></thead><tbody id="vwapRows"></tbody></table></div>
     </details>
   </section>
 </main>
@@ -947,9 +942,6 @@ const sortCell4h=document.getElementById("sortCell4h");
 const coinSearch=document.getElementById("coinSearch");
 let coinSearchTerm="";
 coinSearch.addEventListener("input",()=>{coinSearchTerm=String(coinSearch.value||"").trim().toUpperCase().replace(/[_-]?USDT$/,"").replace(/[_-]/g,"");renderRows();});
-const vwapCoinSearch=document.getElementById("vwapCoinSearch");
-let vwapCoinSearchTerm="";
-vwapCoinSearch.addEventListener("input",()=>{vwapCoinSearchTerm=String(vwapCoinSearch.value||"").trim().toUpperCase().replace(/[_-]?USDT$/,"").replace(/[_-]/g,"");renderVwapRows();});
 function toEnglishDigits(value){
   return String(value??"")
     .replace(/[۰-۹]/g,digit=>String("۰۱۲۳۴۵۶۷۸۹".indexOf(digit)))
@@ -1187,39 +1179,15 @@ function renderVwapRows(sourceRows=null){
   const items=(sourceRows||groupedResults())
     .filter(item=>item.vwapDaily!==null&&item.vwapDaily!==undefined&&Number.isFinite(Number(item.vwapDaily)))
     .filter(vwapConditionMatches)
-    .filter(item=>!vwapCoinSearchTerm||item.symbol.includes(vwapCoinSearchTerm))
     .sort((a,b)=>a.symbol.localeCompare(b.symbol));
   const fragment=document.createDocumentFragment();
   for(const item of items){
     const tr=document.createElement("tr");
     const symbol=document.createElement("td");
     symbol.textContent=item.symbol;
-    const price=document.createElement("td");
-    price.textContent=fmtVwap(item.priceMin15);
     const vwap=document.createElement("td");
     vwap.textContent=fmtVwap(item.vwapDaily);
-    const statusCell=document.createElement("td");
-    const status=document.createElement("span");
-    status.className="vwap-status";
-    const lastPrice=Number(item.priceMin15);
-    const dailyVwap=Number(item.vwapDaily);
-    if(item.priceMin15!==null&&item.priceMin15!==undefined&&Number.isFinite(lastPrice)&&Number.isFinite(dailyVwap)){
-      if(lastPrice>dailyVwap){
-        status.classList.add("above");
-        status.textContent="بالا";
-      }else if(lastPrice<dailyVwap){
-        status.classList.add("below");
-        status.textContent="پایین";
-      }else{
-        status.classList.add("unknown");
-        status.textContent="برابر VWAP";
-      }
-    }else{
-      status.classList.add("unknown");
-      status.textContent="نامشخص";
-    }
-    statusCell.append(status);
-    tr.append(symbol,price,vwap,statusCell);
+    tr.append(symbol,vwap);
     fragment.append(tr);
   }
   body.replaceChildren(fragment);
