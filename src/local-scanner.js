@@ -1,4 +1,4 @@
-import { calculateHarsiWithState, HARSI_MIN5_RSI_LENGTH, getHarsiCalculationVersion } from "./harsi.js";
+import { calculateHarsiWithState, HARSI_MIN5_RSI_LENGTH, getHarsiCalculationVersion, isValidHarsiCalculationState } from "./harsi.js";
 import { getLiveCandleWindow } from "./live-candle-window.js";
 import {
   hasValidCandleOhlc,
@@ -196,6 +196,42 @@ export function getConsecutiveCandleTail(candles, expectedLastOpenTime, interval
   return ordered.slice(startIndex);
 }
 
+function hasValidStoredCandlePair(candles, symbol, lastOpenMs, intervalMs) {
+  if (!Array.isArray(candles) || candles.length !== 2) return false;
+  let previousOpenMs = null;
+  for (const candle of candles) {
+    const openMs = Date.parse(candle?.open_time || "");
+    const closeMs = Date.parse(candle?.close_time || "");
+    if (!Number.isFinite(openMs) || !Number.isFinite(closeMs) || closeMs <= openMs
+        || (candle.symbol && candle.symbol !== symbol) || !hasValidCandleOhlc(candle)
+        || (previousOpenMs !== null && openMs - previousOpenMs !== intervalMs)) return false;
+    previousOpenMs = openMs;
+  }
+  return previousOpenMs === lastOpenMs;
+}
+
+function hasValidStoredHarsiRows(rows, symbol, lastOpenMs, intervalMs, processedCandles, rsiLength) {
+  const expectedRowCount = Math.min(18, Math.max(0, processedCandles - rsiLength));
+  if (!Array.isArray(rows) || rows.length !== expectedRowCount) return false;
+  const numericFields = ["rsi_open", "rsi_high", "rsi_low", "rsi_close",
+    "ha_open", "ha_high", "ha_low", "ha_close"];
+  let previousOpenMs = null;
+  for (const row of rows) {
+    const openMs = Date.parse(row?.open_time || "");
+    const closeMs = Date.parse(row?.close_time || "");
+    if (!row || row.symbol !== symbol || !Number.isFinite(openMs) || !Number.isFinite(closeMs)
+        || closeMs <= openMs || !numericFields.every((field) => Number.isFinite(row[field]))
+        || !["rsi_open", "rsi_high", "rsi_low", "rsi_close"].every((field) => row[field] >= -50 && row[field] <= 50)
+        || !["ha_open", "ha_high", "ha_low", "ha_close"].every((field) => row[field] >= -50 && row[field] <= 50)
+        || row.rsi_high < row.rsi_low
+        || row.ha_high < Math.max(row.ha_open, row.ha_close)
+        || row.ha_low > Math.min(row.ha_open, row.ha_close)
+        || (previousOpenMs !== null && openMs - previousOpenMs !== intervalMs)) return false;
+    previousOpenMs = openMs;
+  }
+  return rows.length === 0 || previousOpenMs === lastOpenMs;
+}
+
 function log(event, details = {}) {
   console.info(JSON.stringify({ at: new Date().toISOString(), event, ...details }));
 }
@@ -295,12 +331,12 @@ async function getIncrementalHistory(mexc, store, symbol, currentOpen, signal, t
     const lastCandle = savedCandles.at(-1) || null;
     const lastOpenMs = Date.parse(saved?.lastOpenTime || "");
     const validState = saved?.calculationVersion === version
-      && state?.calculationVersion === version
-      && Number.isSafeInteger(state?.processedCandles)
+      && isValidHarsiCalculationState(state, rsiLength)
       && state.processedCandles > 0
-      && state.harsiState && typeof state.harsiState === "object"
       && Number.isFinite(lastOpenMs)
-      && lastCandle && Date.parse(lastCandle.open_time) === lastOpenMs;
+      && hasValidStoredCandlePair(savedCandles, symbol, lastOpenMs, intervalMs)
+      && hasValidStoredHarsiRows(savedRows, symbol, lastOpenMs, intervalMs,
+        state.processedCandles, rsiLength);
     if (validState && lastOpenMs <= expectedLastOpenMs) {
       if (lastOpenMs === expectedLastOpenMs) {
         return { candles: [], current: lastCandle, previous: savedCandles.at(-2) || null,
