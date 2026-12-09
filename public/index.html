@@ -251,7 +251,6 @@
     <div id="diagnosticsBackdrop" class="diagnostics-backdrop" hidden>
       <section class="diagnostics-dialog" role="dialog" aria-modal="true" aria-labelledby="diagnosticsTitle">
         <h2 id="diagnosticsTitle">گزارش فنی و زمان‌بندی اسکن</h2>
-        <p class="muted" style="margin:0;font-size:12px">پس از پایان اسکن، متن گزارش را کپی کنید و همین‌جا بفرستید.</p>
         <textarea id="diagnosticsText" readonly spellcheck="false" aria-label="گزارش فنی"></textarea>
         <div class="diagnostics-actions">
           <button id="copyDiagnostics" type="button">کپی گزارش</button>
@@ -354,7 +353,7 @@
     const scanFinished = performance.filter(entry =>
       /\[Harsi performance\] scan finished/i.test(entry.item.line)
     ).at(-1);
-    const lines = ["گزارش فنی اسکن"];
+    const lines = [];
     const fourHourEligibilityChecks = diagnosticLogs
       .filter(item => item && item.level === "info" && /\[Harsi timeframe eligibility\]/i.test(item.line))
       .map(item => ({ item, data: parseDiagnostic(item) }))
@@ -581,8 +580,6 @@
             " | ناموفق " + numberOrDash(preparationRequests.failedAttempts));
         }
       }
-    } else {
-      lines.push("", "هنوز اطلاعات عملکرد اسکن ثبت نشده است.");
     }
 
     const uniqueCoinErrors = new Map();
@@ -630,7 +627,7 @@
     }
     const compactGeneral = [...seenGeneral.values()];
     if (compactGeneral.length) lines.push("", "خطاها و هشدارهای عمومی:", ...compactGeneral);
-    if (!uniqueCoinErrors.size && !compactGeneral.length) lines.push("", "خطای ثبت‌شده‌ای وجود ندارد.");
+    
     output.value = lines.join("\n");
     output.scrollTop = 0;
   };
