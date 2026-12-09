@@ -1206,10 +1206,10 @@ function renderVwapRows(sourceRows=null){
     if(item.priceMin15!==null&&item.priceMin15!==undefined&&Number.isFinite(lastPrice)&&Number.isFinite(dailyVwap)){
       if(lastPrice>dailyVwap){
         status.classList.add("above");
-        status.textContent="بالای VWAP";
+        status.textContent="بالا";
       }else if(lastPrice<dailyVwap){
         status.classList.add("below");
-        status.textContent="پایین VWAP";
+        status.textContent="پایین";
       }else{
         status.classList.add("unknown");
         status.textContent="برابر VWAP";
