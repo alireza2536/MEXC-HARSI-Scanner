@@ -1013,6 +1013,7 @@ const fmtVwap=(value)=>{
   if(value===null||value===undefined||!Number.isFinite(Number(value)))return "—";
   const number=Number(value);
   if(number===0)return "0";
+  if(Math.abs(number)>=1)return number.toLocaleString("en-US",{maximumFractionDigits:1});
   const decimalPlaces=Math.max(0,2-Math.floor(Math.log10(Math.abs(number))));
   return Number(number.toFixed(decimalPlaces)).toLocaleString("en-US",{maximumFractionDigits:decimalPlaces});
 };
