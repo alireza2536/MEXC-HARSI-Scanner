@@ -197,16 +197,43 @@ export function calculateHarsi(candles, rsiLength = HARSI_RSI_LENGTH) {
  * The state includes processedCandles so short histories can continue their
  * RSI warm-up correctly across later update batches.
  */
+export function isValidHarsiCalculationState(state, rsiLength = HARSI_RSI_LENGTH) {
+  if (!Number.isSafeInteger(rsiLength) || rsiLength < 1
+      || !state || typeof state !== "object" || Array.isArray(state)
+      || state.calculationVersion !== getHarsiCalculationVersion(rsiLength)
+      || !Number.isSafeInteger(state.processedCandles) || state.processedCandles < 0) return false;
+  if (state.processedCandles === 0) return state.harsiState === null;
+  const harsiState = state.harsiState;
+  if (!harsiState || typeof harsiState !== "object" || Array.isArray(harsiState)) return false;
+  for (const key of ["closeState", "highState", "lowState"]) {
+    const rsiState = harsiState[key];
+    if (!rsiState || typeof rsiState !== "object" || Array.isArray(rsiState)
+        || !Number.isFinite(rsiState.previousValue)
+        || !Number.isSafeInteger(rsiState.changeCount)
+        || rsiState.changeCount !== state.processedCandles - 1
+        || !Number.isFinite(rsiState.initialGainTotal) || rsiState.initialGainTotal < 0
+        || !Number.isFinite(rsiState.initialLossTotal) || rsiState.initialLossTotal < 0) return false;
+    if (rsiState.changeCount >= rsiLength) {
+      if (!Number.isFinite(rsiState.previousAverageGain) || rsiState.previousAverageGain < 0
+          || !Number.isFinite(rsiState.previousAverageLoss) || rsiState.previousAverageLoss < 0) return false;
+    } else if (rsiState.previousAverageGain !== null || rsiState.previousAverageLoss !== null) return false;
+  }
+  if (state.processedCandles > rsiLength) {
+    return Number.isFinite(harsiState.previousCloseRsi)
+      && harsiState.previousCloseRsi >= 0 && harsiState.previousCloseRsi <= 100
+      && Number.isFinite(harsiState.previousHaOpen)
+      && Number.isFinite(harsiState.previousHaClose);
+  }
+  return harsiState.previousCloseRsi === null
+    && harsiState.previousHaOpen === null && harsiState.previousHaClose === null;
+}
+
 export function calculateHarsiWithState(candles, previousState = null, rsiLength = HARSI_RSI_LENGTH) {
   if (!Array.isArray(candles)) {
     throw new TypeError("Candles must be an array.");
   }
-  if (previousState !== null && (
-    previousState.calculationVersion !== getHarsiCalculationVersion(rsiLength)
-    || !Number.isSafeInteger(previousState.processedCandles)
-    || previousState.processedCandles < 0
-  )) {
-    throw new Error("Stored HARSI state is incompatible with the current calculation version.");
+  if (previousState !== null && !isValidHarsiCalculationState(previousState, rsiLength)) {
+    throw new Error("Stored HARSI state is invalid or incompatible with the current calculation version.");
   }
 
   const processedCandles = previousState?.processedCandles || 0;
