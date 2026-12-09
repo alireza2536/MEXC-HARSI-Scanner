@@ -133,9 +133,9 @@ test("Min5 calculation state is persisted transactionally and can be restored", 
     calculationVersion:"jayrogers-harsi-wilder-rsi-210-v2",
     processedCandles:4000,
     harsiState:{
-      closeState:{previousValue:100,previousAverageGain:1,previousAverageLoss:1,changeCount:2322,initialGainTotal:0,initialLossTotal:0},
-      highState:{previousValue:101,previousAverageGain:1,previousAverageLoss:1,changeCount:2322,initialGainTotal:0,initialLossTotal:0},
-      lowState:{previousValue:99,previousAverageGain:1,previousAverageLoss:1,changeCount:2322,initialGainTotal:0,initialLossTotal:0},
+      closeState:{previousValue:100,previousAverageGain:1,previousAverageLoss:1,changeCount:3999,initialGainTotal:0,initialLossTotal:0},
+      highState:{previousValue:101,previousAverageGain:1,previousAverageLoss:1,changeCount:3999,initialGainTotal:0,initialLossTotal:0},
+      lowState:{previousValue:99,previousAverageGain:1,previousAverageLoss:1,changeCount:3999,initialGainTotal:0,initialLossTotal:0},
       previousCloseRsi:50,previousHaOpen:0,previousHaClose:0
     }
   };
@@ -444,13 +444,13 @@ test("HARSI calculation state is persisted and restored for every supported time
       calculationVersion,
       processedCandles: 100,
       harsiState: {
-        closeState: { previousValue: 100, previousAverageGain: 1, previousAverageLoss: 1,
+        closeState: { previousValue: 100, previousAverageGain: null, previousAverageLoss: null,
           changeCount: 99, initialGainTotal: 0, initialLossTotal: 0 },
-        highState: { previousValue: 101, previousAverageGain: 1, previousAverageLoss: 1,
+        highState: { previousValue: 101, previousAverageGain: null, previousAverageLoss: null,
           changeCount: 99, initialGainTotal: 0, initialLossTotal: 0 },
-        lowState: { previousValue: 99, previousAverageGain: 1, previousAverageLoss: 1,
+        lowState: { previousValue: 99, previousAverageGain: null, previousAverageLoss: null,
           changeCount: 99, initialGainTotal: 0, initialLossTotal: 0 },
-        previousCloseRsi: 50, previousHaOpen: 0, previousHaClose: 0
+        previousCloseRsi: null, previousHaOpen: null, previousHaClose: null
       }
     };
     const store = createLocalSqliteStore(db);
