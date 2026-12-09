@@ -1363,6 +1363,15 @@ function render(job){
   }
   if(incomingStatus==="starting"){
     scanStartRefreshTimes={...(job.timeframeRefreshTimes||successfulRefreshTimes)};
+    // A technical report belongs to one refresh only. Clear prior-run errors,
+    // failed connection requests, and progress summaries as soon as a new run starts.
+    latestProgress=null;
+    lastScanErrors=[];
+    lastErrorCounts={};
+    localDisplayErrors=[];
+    renderNewCoins([]);
+    renderScanErrors([], {});
+    renderConnectionDiagnostics([]);
   }
   const summary=job.summary;
   scanActive=["starting","running","cancelling"].includes(job.status);
