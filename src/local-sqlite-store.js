@@ -1,4 +1,5 @@
 import { HISTORY_CANDLES_BY_TIMEFRAME } from "./candle-history-cache.js";
+import { HARSI_MIN5_RSI_LENGTH, isValidHarsiCalculationState } from "./harsi.js";
 
 const DATABASE_NAME = "harsi_local";
 const DATABASE_VERSION = 1;
@@ -517,7 +518,7 @@ export function createLocalSqliteStore(sqliteConnection) {
       return (result.values || []).map((row) => Object.fromEntries(
         Object.entries(row).map(([key,value]) => [
           key, ["rsi_open","rsi_high","rsi_low","rsi_close","ha_open","ha_high","ha_low","ha_close"].includes(key)
-            ? Number(value) : value
+            ? (value == null ? Number.NaN : Number(value)) : value
         ])
       ));
     },
@@ -533,7 +534,8 @@ export function createLocalSqliteStore(sqliteConnection) {
       );
       return (result.values || []).reverse().map((row) => Object.fromEntries(
         Object.entries(row).map(([key,value]) => [
-          key, ["open_price","high_price","low_price","close_price"].includes(key) ? Number(value) : value
+          key, ["open_price","high_price","low_price","close_price"].includes(key)
+            ? (value == null ? Number.NaN : Number(value)) : value
         ])
       ));
     },
@@ -550,8 +552,8 @@ export function createLocalSqliteStore(sqliteConnection) {
               || !["Min5", "Min15", "Min60", "Min240"].includes(item.timeframe)
               || typeof item.lastOpenTime !== "string" || !Number.isFinite(Date.parse(item.lastOpenTime))
               || item.state?.calculationVersion !== "jayrogers-harsi-wilder-rsi-210-v2"
-              || !Number.isSafeInteger(item.state?.processedCandles) || item.state.processedCandles < 1
-              || !item.state.harsiState || typeof item.state.harsiState !== "object") {
+              || !isValidHarsiCalculationState(item.state, HARSI_MIN5_RSI_LENGTH)
+              || item.state.processedCandles < 1) {
             throw new TypeError("Invalid HARSI calculation state.");
           }
           return { statement: `INSERT INTO mexc_harsi_calculation_state
