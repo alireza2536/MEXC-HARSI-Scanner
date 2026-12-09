@@ -352,7 +352,6 @@ async function startAndroidLocalAppOnce({ onStatus } = {}) {
   async function runScan(timeframes) {
     if (running) return;
     running = true;
-    scanStartedAt = Date.now();
     controller = new AbortController();
     activeJob = "running";
     lastError = null;
@@ -985,6 +984,10 @@ async function startAndroidLocalAppOnce({ onStatus } = {}) {
     let releaseRefresh;
     const thisRefresh = new Promise((resolve) => { releaseRefresh = resolve; });
     refreshInFlight = thisRefresh;
+    // The visible processing timer starts when the user requests an update,
+    // including foreground-service startup and scan preparation. runScan must
+    // not reset this timestamp when network processing begins.
+    scanStartedAt = Date.now();
     cancelRequested = false;
     commitStarted = false;
     const selected = [...new Set(timeframes)].filter((value) => ["Min5", "Min15", "Min60", "Min240"].includes(value));
