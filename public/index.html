@@ -1320,8 +1320,11 @@ const connectionDiagnostics=document.getElementById("connectionDiagnostics");
 const connectionDiagnosticsList=document.getElementById("connectionDiagnosticsList");
 function renderConnectionDiagnostics(items=[]){
   connectionDiagnosticsList.replaceChildren();
+  // Keep the connection panel strictly for actionable failures. Successful
+  // requests (and their symbol names) are intentionally omitted.
+  const failedItems=items.filter(item=>item?.state==="failed");
   const labels={waiting:"در صف ارسال",requesting:"در حال دریافت پاسخ",success:"موفق",failed:"ناموفق"};
-  for(const item of items){
+  for(const item of failedItems){
     const card=document.createElement("div");
     card.className="connection-diagnostic-item";
     const heading=document.createElement("div");
@@ -1339,7 +1342,7 @@ function renderConnectionDiagnostics(items=[]){
     card.append(heading,meta);
     connectionDiagnosticsList.append(card);
   }
-  connectionDiagnostics.hidden=items.length===0;
+  connectionDiagnostics.hidden=failedItems.length===0;
 }
 function render(job){
   const incomingStatus=job.status;
