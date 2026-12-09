@@ -69,6 +69,10 @@
     .vwap-filter{margin:0 0 14px;padding:14px;background:#0b1422;border:1px solid #26364d;border-radius:14px}
     .vwap-filter-title{display:flex;align-items:center;justify-content:center;margin:0;padding:11px 12px;text-align:center;font-size:14px;font-weight:700;cursor:pointer;list-style:none;user-select:none;background:#172438;border:1px solid #354862;border-radius:9px;color:#e5edf8;transition:background .15s,border-color .15s,color .15s}.vwap-filter-title::-webkit-details-marker{display:none}.vwap-filter[open]>.vwap-filter-title{margin-bottom:10px;background:#1D4ED8;border-color:#1D4ED8;color:#fff}
     .vwap-filter-row{display:grid;grid-template-columns:52px minmax(0,1fr);gap:8px;align-items:center;margin:8px 0}
+    #vwapTableSection{margin-top:16px}
+    #vwapTableSection>.vwap-filter-title{margin-bottom:10px}
+    #vwapResultsTable th,#vwapResultsTable td{width:33.333%}
+    #vwapRows td{direction:ltr}
     .vwap-filter-timeframe{width:52px;min-height:40px;display:flex;align-items:center;justify-content:center;background:#172438;border:1px solid #354862;border-radius:9px;font-size:14px;font-weight:700;direction:ltr}
     .vwap-filter-options{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px}
     .vwap-filter-options button{display:flex;align-items:center;justify-content:center;width:100%;height:40px;min-height:40px;box-sizing:border-box;padding:7px 2px;border:1px solid #354862;border-radius:9px;background:#172438;color:#e5edf8;font-size:11px;font-weight:700;line-height:1.2;white-space:nowrap}
@@ -178,37 +182,6 @@
   </section>
 
   <section class="panel">
-    <details class="vwap-filter" aria-label="فیلتر عبور قیمت">
-      <summary class="vwap-filter-title">فیلتر عبور قیمت</summary>
-      <div class="vwap-filter-row" data-vwap-timeframe="Min5">
-        <span class="vwap-filter-timeframe">5m</span>
-        <div class="vwap-filter-options">
-          <button type="button" data-vwap-condition="crossUp" aria-pressed="false">Cross Up</button>
-          <button type="button" data-vwap-condition="crossDown" aria-pressed="false">Cross Down</button>
-        </div>
-      </div>
-      <div class="vwap-filter-row" data-vwap-timeframe="Min15">
-        <span class="vwap-filter-timeframe">15m</span>
-        <div class="vwap-filter-options">
-          <button type="button" data-vwap-condition="crossUp" aria-pressed="false">Cross Up</button>
-          <button type="button" data-vwap-condition="crossDown" aria-pressed="false">Cross Down</button>
-        </div>
-      </div>
-      <div class="vwap-filter-row" data-vwap-timeframe="Min60">
-        <span class="vwap-filter-timeframe">1h</span>
-        <div class="vwap-filter-options">
-          <button type="button" data-vwap-condition="crossUp" aria-pressed="false">Cross Up</button>
-          <button type="button" data-vwap-condition="crossDown" aria-pressed="false">Cross Down</button>
-        </div>
-      </div>
-      <div class="vwap-filter-row" data-vwap-timeframe="Min240">
-        <span class="vwap-filter-timeframe">4h</span>
-        <div class="vwap-filter-options">
-          <button type="button" data-vwap-condition="crossUp" aria-pressed="false">Cross Up</button>
-          <button type="button" data-vwap-condition="crossDown" aria-pressed="false">Cross Down</button>
-        </div>
-      </div>
-    </details>
     <details class="ha-filter" aria-label="فیلتر HARSI">
       <summary class="ha-filter-title">فیلتر HARSI</summary>
       <div class="ha-filter-fields" id="haFilterFields">
@@ -270,6 +243,19 @@
       <table id="resultsTable"><colgroup><col id="coinCol" style="width:20%"><col id="col5m" style="width:20%"><col id="col15m" style="width:20%"><col id="col1h" style="width:20%"><col id="col4h" style="width:20%"></colgroup><thead><tr><th>نام ارز</th><th id="heading5m"><div class="results-heading"><span>5m</span><small id="time5m" class="results-update-time">—</small></div></th><th id="heading15m"><div class="results-heading"><span>15m</span><small id="time15m" class="results-update-time">—</small></div></th><th id="heading1h"><div class="results-heading"><span>1h</span><small id="time1h" class="results-update-time">—</small></div></th><th id="heading4h"><div class="results-heading"><span>4h</span><small id="time4h" class="results-update-time">—</small></div></th></tr><tr class="results-sort-row"><th></th><th id="sortCell5m"><button id="sort5m" class="ha-sort-toggle" type="button" aria-label="مرتب‌سازی نزولی 5m" title="مرتب‌سازی نزولی 5m">↓</button></th><th id="sortCell15m"><button id="sort15m" class="ha-sort-toggle" type="button" aria-label="مرتب‌سازی نزولی 15m" title="مرتب‌سازی نزولی 15m">↓</button></th><th id="sortCell1h"><button id="sort1h" class="ha-sort-toggle" type="button" aria-label="مرتب‌سازی نزولی 1h" title="مرتب‌سازی نزولی 1h">↓</button></th><th id="sortCell4h"><button id="sort4h" class="ha-sort-toggle" type="button" aria-label="مرتب‌سازی نزولی 4h" title="مرتب‌سازی نزولی 4h">↓</button></th></tr></thead>
       <tbody id="rows"></tbody></table>
     </div>
+    <details class="vwap-filter" id="vwapTableSection" aria-label="جدول VWAP روزانه">
+      <summary class="vwap-filter-title">جدول VWAP روزانه</summary>
+      <p class="muted" style="margin:0 0 10px;text-align:center">VWAP روزانه مشترک، محاسبه‌شده بر اساس کندل‌های ۱۵ دقیقه</p>
+      <details class="vwap-filter" aria-label="فیلتر عبور قیمت">
+        <summary class="vwap-filter-title">فیلتر عبور قیمت</summary>
+        <div class="vwap-filter-row" data-vwap-timeframe="Min5"><span class="vwap-filter-timeframe">5m</span><div class="vwap-filter-options"><button type="button" data-vwap-condition="crossUp" aria-pressed="false">Cross Up</button><button type="button" data-vwap-condition="crossDown" aria-pressed="false">Cross Down</button></div></div>
+        <div class="vwap-filter-row" data-vwap-timeframe="Min15"><span class="vwap-filter-timeframe">15m</span><div class="vwap-filter-options"><button type="button" data-vwap-condition="crossUp" aria-pressed="false">Cross Up</button><button type="button" data-vwap-condition="crossDown" aria-pressed="false">Cross Down</button></div></div>
+        <div class="vwap-filter-row" data-vwap-timeframe="Min60"><span class="vwap-filter-timeframe">1h</span><div class="vwap-filter-options"><button type="button" data-vwap-condition="crossUp" aria-pressed="false">Cross Up</button><button type="button" data-vwap-condition="crossDown" aria-pressed="false">Cross Down</button></div></div>
+        <div class="vwap-filter-row" data-vwap-timeframe="Min240"><span class="vwap-filter-timeframe">4h</span><div class="vwap-filter-options"><button type="button" data-vwap-condition="crossUp" aria-pressed="false">Cross Up</button><button type="button" data-vwap-condition="crossDown" aria-pressed="false">Cross Down</button></div></div>
+      </details>
+      <div class="results-toolbar"><input id="vwapCoinSearch" class="coin-search" type="search" inputmode="text" autocomplete="off" spellcheck="false" placeholder="جستجوی ارز در جدول VWAP" aria-label="جستجوی ارز در جدول VWAP"></div>
+      <div class="table-wrap"><table id="vwapResultsTable"><thead><tr><th>نام ارز</th><th>قیمت آخرین کندل ۱۵m</th><th>VWAP روزانه</th></tr></thead><tbody id="vwapRows"></tbody></table></div>
+    </details>
   </section>
 </main>
 <script>
@@ -709,6 +695,7 @@ for(const row of document.querySelectorAll(".vwap-filter-row")){
         option.setAttribute("aria-pressed",String(active));
       }
       renderRows();
+      renderVwapRows();
     });
   }
 }
@@ -955,6 +942,9 @@ const sortCell4h=document.getElementById("sortCell4h");
 const coinSearch=document.getElementById("coinSearch");
 let coinSearchTerm="";
 coinSearch.addEventListener("input",()=>{coinSearchTerm=String(coinSearch.value||"").trim().toUpperCase().replace(/[_-]?USDT$/,"").replace(/[_-]/g,"");renderRows();});
+const vwapCoinSearch=document.getElementById("vwapCoinSearch");
+let vwapCoinSearchTerm="";
+vwapCoinSearch.addEventListener("input",()=>{vwapCoinSearchTerm=String(vwapCoinSearch.value||"").trim().toUpperCase().replace(/[_-]?USDT$/,"").replace(/[_-]/g,"");renderVwapRows();});
 function toEnglishDigits(value){
   return String(value??"")
     .replace(/[۰-۹]/g,digit=>String("۰۱۲۳۴۵۶۷۸۹".indexOf(digit)))
@@ -1129,7 +1119,6 @@ function renderRows(changedSymbols=null){
       const range=activeRanges[timeframe],value=item[timeframe];
       return range&&value!==null&&(range.min===null||value>=range.min)&&(range.max===null||value<=range.max);
     })) continue;
-    if(!vwapConditionMatches(item)) continue;
     if(coinSearchTerm&&!item.symbol.includes(coinSearchTerm)) continue;
     results.push(item);
   }
@@ -1175,6 +1164,29 @@ function renderRows(changedSymbols=null){
   }
   const numberFormat=new Intl.NumberFormat("en-US");
   filterMessage.textContent=numberFormat.format(results.length)+" ارز دارای شرط";
+  renderVwapRows(all);
+}
+function renderVwapRows(sourceRows=null){
+  const body=document.getElementById("vwapRows");
+  if(!body)return;
+  const items=(sourceRows||groupedResults())
+    .filter(item=>item.vwapDaily!==null&&item.vwapDaily!==undefined&&Number.isFinite(Number(item.vwapDaily)))
+    .filter(vwapConditionMatches)
+    .filter(item=>!vwapCoinSearchTerm||item.symbol.includes(vwapCoinSearchTerm))
+    .sort((a,b)=>a.symbol.localeCompare(b.symbol));
+  const fragment=document.createDocumentFragment();
+  for(const item of items){
+    const tr=document.createElement("tr");
+    const symbol=document.createElement("td");
+    symbol.textContent=item.symbol;
+    const price=document.createElement("td");
+    price.textContent=fmt(item.priceMin15);
+    const vwap=document.createElement("td");
+    vwap.textContent=fmt(item.vwapDaily);
+    tr.append(symbol,price,vwap);
+    fragment.append(tr);
+  }
+  body.replaceChildren(fragment);
 }
 function getExportRows(filteredOnly){
   const visibleTimeframes=activeRanges
@@ -1187,10 +1199,7 @@ function getExportRows(filteredOnly){
         return range&&value!==null&&(range.min===null||value>=range.min)&&(range.max===null||value<=range.max);
       }))
     : all;
-  if(filteredOnly){
-    results=results.filter(vwapConditionMatches);
-    if(coinSearchTerm) results=results.filter(item=>item.symbol.includes(coinSearchTerm));
-  }
+  if(filteredOnly&&coinSearchTerm) results=results.filter(item=>item.symbol.includes(coinSearchTerm));
   const direction=sortDirections[sortBy];
   return [...results].sort((a,b)=>{
     const av=a[sortBy],bv=b[sortBy];
