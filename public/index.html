@@ -182,6 +182,13 @@
   </section>
 
   <section class="panel">
+      <details class="vwap-filter" aria-label="فیلتر عبور قیمت">
+        <summary class="vwap-filter-title">فیلتر عبور قیمت</summary>
+        <div class="vwap-filter-row" data-vwap-timeframe="Min5"><span class="vwap-filter-timeframe">5m</span><div class="vwap-filter-options"><button type="button" data-vwap-condition="crossUp" aria-pressed="false">Cross Up</button><button type="button" data-vwap-condition="crossDown" aria-pressed="false">Cross Down</button></div></div>
+        <div class="vwap-filter-row" data-vwap-timeframe="Min15"><span class="vwap-filter-timeframe">15m</span><div class="vwap-filter-options"><button type="button" data-vwap-condition="crossUp" aria-pressed="false">Cross Up</button><button type="button" data-vwap-condition="crossDown" aria-pressed="false">Cross Down</button></div></div>
+        <div class="vwap-filter-row" data-vwap-timeframe="Min60"><span class="vwap-filter-timeframe">1h</span><div class="vwap-filter-options"><button type="button" data-vwap-condition="crossUp" aria-pressed="false">Cross Up</button><button type="button" data-vwap-condition="crossDown" aria-pressed="false">Cross Down</button></div></div>
+        <div class="vwap-filter-row" data-vwap-timeframe="Min240"><span class="vwap-filter-timeframe">4h</span><div class="vwap-filter-options"><button type="button" data-vwap-condition="crossUp" aria-pressed="false">Cross Up</button><button type="button" data-vwap-condition="crossDown" aria-pressed="false">Cross Down</button></div></div>
+      </details>
     <details class="ha-filter" aria-label="فیلتر HARSI">
       <summary class="ha-filter-title">فیلتر HARSI</summary>
       <div class="ha-filter-fields" id="haFilterFields">
@@ -246,13 +253,7 @@
     <details class="vwap-filter" id="vwapTableSection" aria-label="جدول VWAP روزانه">
       <summary class="vwap-filter-title">جدول VWAP روزانه</summary>
       <p class="muted" style="margin:0 0 10px;text-align:center">VWAP روزانه مشترک، محاسبه‌شده بر اساس کندل‌های ۱۵ دقیقه</p>
-      <details class="vwap-filter" aria-label="فیلتر عبور قیمت">
-        <summary class="vwap-filter-title">فیلتر عبور قیمت</summary>
-        <div class="vwap-filter-row" data-vwap-timeframe="Min5"><span class="vwap-filter-timeframe">5m</span><div class="vwap-filter-options"><button type="button" data-vwap-condition="crossUp" aria-pressed="false">Cross Up</button><button type="button" data-vwap-condition="crossDown" aria-pressed="false">Cross Down</button></div></div>
-        <div class="vwap-filter-row" data-vwap-timeframe="Min15"><span class="vwap-filter-timeframe">15m</span><div class="vwap-filter-options"><button type="button" data-vwap-condition="crossUp" aria-pressed="false">Cross Up</button><button type="button" data-vwap-condition="crossDown" aria-pressed="false">Cross Down</button></div></div>
-        <div class="vwap-filter-row" data-vwap-timeframe="Min60"><span class="vwap-filter-timeframe">1h</span><div class="vwap-filter-options"><button type="button" data-vwap-condition="crossUp" aria-pressed="false">Cross Up</button><button type="button" data-vwap-condition="crossDown" aria-pressed="false">Cross Down</button></div></div>
-        <div class="vwap-filter-row" data-vwap-timeframe="Min240"><span class="vwap-filter-timeframe">4h</span><div class="vwap-filter-options"><button type="button" data-vwap-condition="crossUp" aria-pressed="false">Cross Up</button><button type="button" data-vwap-condition="crossDown" aria-pressed="false">Cross Down</button></div></div>
-      </details>
+
       <div class="results-toolbar"><input id="vwapCoinSearch" class="coin-search" type="search" inputmode="text" autocomplete="off" spellcheck="false" placeholder="جستجوی ارز در جدول VWAP" aria-label="جستجوی ارز در جدول VWAP"></div>
       <div class="table-wrap"><table id="vwapResultsTable"><thead><tr><th>نام ارز</th><th>قیمت آخرین کندل ۱۵m</th><th>VWAP روزانه</th></tr></thead><tbody id="vwapRows"></tbody></table></div>
     </details>
