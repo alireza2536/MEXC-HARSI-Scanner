@@ -501,8 +501,7 @@ async function startAndroidLocalAppOnce({ onStatus } = {}) {
       const preparationStartedAt = Date.now();
       console.info("[Harsi startup] requesting eligible contracts");
       const allEligibleContracts = await sharedMexc.getEligibleUsdtContracts(config.maxPrice);
-      // Temporary 10-symbol validation build requested for installation testing.
-      // The production scanner always processes the full eligible MEXC universe.
+      // Process the complete eligible USDT-M contract universe returned by MEXC.
       const eligibleContracts = allEligibleContracts;
       console.info("[Harsi startup] eligible contracts received", {
         exchangeCount: allEligibleContracts.length,
