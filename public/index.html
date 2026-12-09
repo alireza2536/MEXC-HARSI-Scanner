@@ -1009,6 +1009,13 @@ function flushResultsRender(){
 let activeRanges=null;
 let latestProgress=null;
 const fmt=(value)=>value===null||value===undefined?"—":Number(value).toLocaleString("en-US",{maximumFractionDigits:8});
+const fmtVwap=(value)=>{
+  if(value===null||value===undefined||!Number.isFinite(Number(value)))return "—";
+  const number=Number(value);
+  if(number===0)return "0";
+  const decimalPlaces=Math.max(0,2-Math.floor(Math.log10(Math.abs(number))));
+  return Number(number.toFixed(decimalPlaces)).toLocaleString("en-US",{maximumFractionDigits:decimalPlaces});
+};
 const fmtHa=(value)=>value===null||value===undefined?"—":Number(value).toFixed(1);
 function groupedResults(){
   const bySymbol=new Map();
@@ -1186,9 +1193,9 @@ function renderVwapRows(sourceRows=null){
     const symbol=document.createElement("td");
     symbol.textContent=item.symbol;
     const price=document.createElement("td");
-    price.textContent=fmt(item.priceMin15);
+    price.textContent=fmtVwap(item.priceMin15);
     const vwap=document.createElement("td");
-    vwap.textContent=fmt(item.vwapDaily);
+    vwap.textContent=fmtVwap(item.vwapDaily);
     const statusCell=document.createElement("td");
     const status=document.createElement("span");
     status.className="vwap-status";
