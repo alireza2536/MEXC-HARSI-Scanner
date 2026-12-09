@@ -364,3 +364,71 @@ test("unchanged Min15, Min60 and Min240 scans avoid candle requests and HARSI wr
     if (timeframe === "Min15") assert.equal(summary.results[0].vwapDaily, 123.45);
   }
 });
+
+
+test("corrupt saved HARSI state or rows trigger a full-history rebuild", async () => {
+  const symbol = "CORRUPT_STATE_USDT";
+  const timeframe = "Min5";
+  const nowMs = Date.parse("2026-12-01T12:05:00.000Z");
+  const currentOpen = Math.floor(nowMs / 1000 / 300) * 300;
+  const history = candles(symbol, timeframe, currentOpen - 300, 400);
+  const calculated = calculateHarsiWithState(history, null, HARSI_MIN5_RSI_LENGTH);
+  for (const corruption of ["state", "rows"]) {
+    const savedState = structuredClone(calculated.state);
+    const savedRows = calculated.rows.slice(-18).map((row) => ({ ...row }));
+    if (corruption === "state") savedState.harsiState.closeState.previousAverageGain = null;
+    else savedRows.at(-1).ha_close = 75;
+    const savedCandles = history.slice(-2);
+    const writes = [];
+    let historyRequests = 0;
+    const store = {
+      async initialize() {},
+      async getHarsiCalculationState() {
+        return { lastOpenTime: savedCandles.at(-1).open_time,
+          calculationVersion: calculated.state.calculationVersion, state: savedState };
+      },
+      async getPriceFilterCandles() { return savedCandles; },
+      async getHarsiRamRows() { return savedRows; },
+      async persistHarsiRamBatch(items) { writes.push(...items); },
+      async persistHarsiCalculationStates() {},
+      async persistPriceFilterCandles() {}
+    };
+    const mexc = {
+      async getServerTimeMs() { return nowMs; },
+      async getEligibleUsdtContracts() { return [{ symbol, lastPrice: 3 }]; },
+      async getCandles(s, tf, start, end) {
+        historyRequests += 1;
+        return history.filter((candle) => {
+          const open = Date.parse(candle.open_time) / 1000;
+          return open >= start && open <= end;
+        });
+      }
+    };
+    const summary = await runLocalHarsiScan({
+      mexc, store, maxPrice: 30, nowMs, timeframe,
+      eligibleContracts: [{ symbol, lastPrice: 3 }],
+      workerCount: 1, minWorkerCount: 1, maxWorkerCount: 1
+    });
+    assert.equal(historyRequests, 2, corruption);
+    assert.equal(summary.updatedContracts, 1, corruption);
+    assert.equal(summary.failedContracts, 0, corruption);
+    assert.equal(writes.length, 1, corruption);
+    assert.deepEqual(writes[0].rows, calculated.rows.slice(-18), corruption);
+    assert.equal(summary.results[0].haClose, calculated.rows.at(-1).ha_close, corruption);
+  }
+});
+
+test("multi-batch Incremental HARSI exactly matches a full-history calculation", () => {
+  const symbol = "HARSI_PARITY_USDT";
+  const history = candles(symbol, "Min5", 1798761900, 517);
+  const full = calculateHarsiWithState(history, null, HARSI_MIN5_RSI_LENGTH);
+  let state = null;
+  const incrementalRows = [];
+  for (const batch of [history.slice(0, 173), history.slice(173, 389), history.slice(389)]) {
+    const next = calculateHarsiWithState(batch, state, HARSI_MIN5_RSI_LENGTH);
+    incrementalRows.push(...next.rows);
+    state = next.state;
+  }
+  assert.deepEqual(incrementalRows, full.rows);
+  assert.deepEqual(state, full.state);
+});
