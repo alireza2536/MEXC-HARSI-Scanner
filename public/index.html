@@ -1117,6 +1117,8 @@ function updateResultRow(tr,item,index){
     const value=item[timeframe];
     const cell=cells[cellIndex+1];
     cell.className=value===null||value===undefined?"ha-zero":value>0?"ha-positive":value<0?"ha-negative":"ha-zero";
+    cell.dir="ltr";
+    cell.style.unicodeBidi="isolate";
     cell.textContent=fmtHa(value);
   }
 }
