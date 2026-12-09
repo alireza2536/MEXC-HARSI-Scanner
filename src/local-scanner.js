@@ -211,9 +211,8 @@ function hasValidStoredCandlePair(candles, symbol, lastOpenMs, intervalMs) {
 }
 
 function hasValidStoredHarsiRows(rows, symbol, lastOpenMs, intervalMs, processedCandles, rsiLength) {
-  if (!Array.isArray(rows) || rows.length > 18) return false;
-  if (processedCandles > rsiLength && rows.length === 0) return false;
-  if (processedCandles <= rsiLength && rows.length !== 0) return false;
+  const expectedRowCount = Math.min(18, Math.max(0, processedCandles - rsiLength));
+  if (!Array.isArray(rows) || rows.length !== expectedRowCount) return false;
   const numericFields = ["rsi_open", "rsi_high", "rsi_low", "rsi_close",
     "ha_open", "ha_high", "ha_low", "ha_close"];
   let previousOpenMs = null;
