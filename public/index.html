@@ -462,6 +462,23 @@
           requestParts.push("موفق " + numberOrDash(requests.successfulRequests));
           requestParts.push("ناموفق " + numberOrDash(requests.failedAttempts));
           requestParts.push("محدودیت نرخ API " + numberOrDash(requests.rateLimitResponses));
+          const retryAfterCount = Number(requests.retryAfterHeaderCount) || 0;
+          requestParts.push("هدر Retry-After در پاسخ MEXC: " + (retryAfterCount > 0
+            ? "دریافت شد (" + numberOrDash(retryAfterCount) + " بار)"
+            : "دریافت نشد (۰ بار)"));
+          if (retryAfterCount > 0) {
+            requestParts.push("زمان اعلام‌شده Retry-After: مجموع " + msValue(requests.retryAfterDelayTotalMs) +
+              " | بیشترین " + msValue(requests.retryAfterDelayMaxMs));
+            requestParts.push("تمدید مکث با Retry-After: " + numberOrDash(requests.retryAfterExtendedCooldownCount) +
+              " بار | زمان اضافه " + msValue(requests.retryAfterExtraDelayTotalMs));
+            const retryAfterSamples = Array.isArray(requests.retryAfterSamples) ? requests.retryAfterSamples : [];
+            if (retryAfterSamples.length) {
+              requestParts.push("نمونه هدرهای دریافت‌شده: " + retryAfterSamples.slice(-6).map(sample =>
+                [sample.headerValue, sample.route, sample.path, sample.status ? "HTTP " + sample.status : ""]
+                  .filter(Boolean).join("/")
+              ).join("; "));
+            }
+          }
         }
         const failureLabels = {
           timeout: "Timeout", transport: "Network", http_429: "HTTP 429",
