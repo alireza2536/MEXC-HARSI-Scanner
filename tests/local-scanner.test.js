@@ -332,6 +332,18 @@ test("Min15, Min60 and Min240 scans incrementally process only newly closed cand
       },
       async getPriceFilterCandles() { return savedCandles; },
       async getHarsiRamRows() { return savedRows; },
+      async getDailyVwapAccumulator() {
+        if (timeframe !== "Min15") return null;
+        const previousDayCandles = dailyCandles.slice(0, -2);
+        return {
+          sum_price_volume: previousDayCandles.reduce((sum,candle) =>
+            sum + ((candle.high_price + candle.low_price + candle.close_price) / 3) * candle.volume, 0),
+          sum_volume: previousDayCandles.reduce((sum,candle) => sum + candle.volume, 0),
+          daily_candle_count: previousDayCandles.length,
+          last_open_time: previousDayCandles.at(-1).open_time,
+          is_valid: true
+        };
+      },
       async persistHarsiRamBatch(items) { writes.push(...items); },
       async persistHarsiCalculationStates(items) { states.push(...items); },
       async persistPriceFilterCandles(items) { priceWrites.push(...items); },
@@ -354,6 +366,7 @@ test("Min15, Min60 and Min240 scans incrementally process only newly closed cand
       eligibleContracts: [{ symbol, lastPrice: 3 }],
       workerCount: 1, minWorkerCount: 1, maxWorkerCount: 1
     });
+    assert.equal(requests.length, 1, `${timeframe} should not issue a duplicate daily VWAP request`);
     const incrementalRequests = requests.filter((request) =>
       timeframe !== "Min15" || request.start > dayStart
     );
