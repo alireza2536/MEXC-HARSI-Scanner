@@ -195,7 +195,7 @@ export function createMexcRequestLimiter() {
   let nextProbeRequestAt = 0;
   let cooldownUntil = 0;
   let cooldownRevision = 0;
-  let currentGlobalSpacingMs = 50;
+  let currentGlobalSpacingMs = 100;
   let scanInitialGlobalSpacingMs = currentGlobalSpacingMs;
   let minObservedGlobalSpacingMs = currentGlobalSpacingMs;
   let maxObservedGlobalSpacingMs = currentGlobalSpacingMs;
@@ -272,12 +272,12 @@ export function createMexcRequestLimiter() {
     if (path.includes("/contract/detail")) return { key: "detail", spacingMs: 5000 };
     if (path.includes("/contract/ticker")) return { key: "ticker", spacingMs: 200 };
     if (path.includes("/contract/ping")) return { key: "ping", spacingMs: 50 };
-    if (path.includes("/contract/kline/")) return { key: "kline", spacingMs: 50 };
+    if (path.includes("/contract/kline/")) return { key: "kline", spacingMs: 100 };
     return { key: "default", spacingMs: 50 };
   };
 
   const setGlobalSpacing = (nextSpacingMs, reason) => {
-    const next = 50; // Keep the requested 50ms global spacing; cooldowns still protect against API pressure.
+    const next = 100; // Keep the requested 100ms global spacing; cooldowns still protect against API pressure.
     if (next === currentGlobalSpacingMs) return;
     const previous = currentGlobalSpacingMs;
     currentGlobalSpacingMs = next;
