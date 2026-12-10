@@ -1396,6 +1396,9 @@ function render(job){
     if(terminalStatuses.includes(incomingStatus)) terminalJobStatusSeen=true;
   }
   if(incomingStatus==="starting"){
+    // Keep technical diagnostics limited to the current scan; discard previous scan history.
+    diagnosticLogs.length=0;
+    persistDiagnosticLogs();
     scanStartRefreshTimes={...(job.timeframeRefreshTimes||successfulRefreshTimes)};
     // A technical report belongs to one refresh only. Clear prior-run errors,
     // failed connection requests, and progress summaries as soon as a new run starts.
