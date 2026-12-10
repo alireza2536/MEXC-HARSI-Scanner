@@ -370,8 +370,8 @@ async function startAndroidLocalAppOnce({ onStatus } = {}) {
 
     try {
       const initialWorkerCount = 18;
-      const minWorkerCount = 15;
-      const maxWorkerCount = 30;
+      const minWorkerCount = 18;
+      const maxWorkerCount = 18;
       requestLimiter.resetMetrics?.();
       const dailyVwapCache = new Map();
       const progressByTimeframe = new Map();
@@ -546,6 +546,8 @@ async function startAndroidLocalAppOnce({ onStatus } = {}) {
           "globalQueueWaitTotalMs", "globalQueueWaitCount",
           "endpointPacingWaitTotalMs", "endpointPacingWaitCount",
           "cooldownWaitTotalMs", "cooldownWaitCount",
+          "retryAfterHeaderCount", "retryAfterDelayTotalMs", "retryAfterExtraDelayTotalMs",
+          "retryAfterExtendedCooldownCount",
           "unattributedWaitTotalMs", "unattributedWaitCount", "cooldownEvents"
         ];
         const delta = Object.fromEntries(cumulativeMetricKeys.map((key) => [
@@ -580,6 +582,7 @@ async function startAndroidLocalAppOnce({ onStatus } = {}) {
         const responseCount = delta.successfulRequests + delta.failedAttempts;
         return {
           ...delta, routes, failureCategories, failureSamples,
+          retryAfterSamples: (after.retryAfterSamples || []).filter((sample) => Number(sample.timestamp) >= startedAt).slice(-12),
           responseTimeAverageMs: responseCount > 0
             ? Number((delta.responseTimeTotalMs / responseCount).toFixed(1)) : 0,
           responseTimeMaxMs: after.responseTimeMaxMs,
