@@ -1,4 +1,4 @@
-const FIXED_WORKER_COUNT = 10;
+const FIXED_WORKER_COUNT = 7;
 
 function snapshot(metrics = {}) {
   const keys = [
