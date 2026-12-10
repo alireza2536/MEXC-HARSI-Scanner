@@ -36,7 +36,7 @@
     .ha-positive{color:#22c55e;font-weight:700}
     .ha-negative{color:#f87171;font-weight:700}
     .ha-zero{color:#94a3b8;font-weight:700}
-    .results-heading{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;min-height:42px}.results-update-time{color:#94a3b8;font-size:10px;line-height:1.4;direction:ltr;white-space:nowrap;font-weight:400}.results-sort-row th{padding-top:8px;padding-bottom:8px;vertical-align:middle}.results-toolbar{display:flex;align-items:center;gap:8px;margin:10px 0 4px}.coin-search{display:block;flex:1 1 auto;width:100%;min-width:0;height:42px;box-sizing:border-box;margin:0;padding:7px 10px;border:1px solid #40536d;border-radius:10px;background:#172438;color:#e5edf8;text-align:center;font:inherit;font-size:12px;direction:ltr;outline:none}.coin-search::placeholder{color:#9fb0c7;opacity:1}.coin-search:focus{border-color:#60a5fa}.ha-sort-toggle{width:28px;height:24px;padding:0;margin:0;border-radius:7px;background:#26364d;color:#e5edf8;font-size:19px;line-height:1}
+    .results-heading{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;min-height:42px}.results-update-time{color:#94a3b8;font-size:10px;line-height:1.4;direction:ltr;white-space:pre-line;font-weight:400}.results-sort-row th{padding-top:8px;padding-bottom:8px;vertical-align:middle}.results-toolbar{display:flex;align-items:center;gap:8px;margin:10px 0 4px}.coin-search{display:block;flex:1 1 auto;width:100%;min-width:0;height:42px;box-sizing:border-box;margin:0;padding:7px 10px;border:1px solid #40536d;border-radius:10px;background:#172438;color:#e5edf8;text-align:center;font:inherit;font-size:12px;direction:ltr;outline:none}.coin-search::placeholder{color:#9fb0c7;opacity:1}.coin-search:focus{border-color:#60a5fa}.ha-sort-toggle{width:28px;height:24px;padding:0;margin:0;border-radius:7px;background:#26364d;color:#e5edf8;font-size:19px;line-height:1}
     .ha-sort-toggle:hover{background:#354862}
     .error{color:#ff9999;white-space:pre-wrap;overflow-wrap:anywhere;text-align:center;font-size:15px}
     .connection-diagnostics{margin-top:12px;border:1px solid #354862;border-radius:12px;background:#0b1422;overflow:hidden}
@@ -1075,8 +1075,8 @@ function updateResultsUpdateTimes(){
     if(!date||!Number.isFinite(date.getTime())){label.textContent="—";continue;}
     const time=date.toLocaleTimeString("en-GB",{hour:"2-digit",minute:"2-digit",hour12:false});
     const sameDay=date.getFullYear()===now.getFullYear()&&date.getMonth()===now.getMonth()&&date.getDate()===now.getDate();
-    const day=sameDay?"":date.toLocaleDateString("en-GB",{day:"2-digit",month:"2-digit"})+" ";
-    label.textContent=day+time;
+    const day=sameDay?"":date.toLocaleDateString("en-GB",{day:"2-digit",month:"2-digit"});
+    label.textContent=sameDay?time:time+"\n"+day;
   }
 }
 const resultRowsBySymbol=new Map();
