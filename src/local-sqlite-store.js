@@ -75,6 +75,15 @@ const SCHEMA = [
     timeframe TEXT PRIMARY KEY,
     candle_open_time TEXT NOT NULL,
     updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+  )`,
+  `CREATE TABLE IF NOT EXISTS mexc_contract_registry (
+    symbol TEXT PRIMARY KEY,
+    first_seen_at TEXT NOT NULL,
+    last_seen_at TEXT NOT NULL,
+    state INTEGER NOT NULL,
+    is_new INTEGER NOT NULL DEFAULT 0,
+    create_time INTEGER,
+    opening_time INTEGER
   )`
 ];
 
@@ -318,7 +327,7 @@ export function createLocalSqliteStore(sqliteConnection) {
       }, signal);
     },
     async commitScan(
-      { timeframes = [], refreshEntries = [], serverNowIso = new Date().toISOString(), activeSymbols } = {},
+      { timeframes = [], refreshEntries = [], serverNowIso = new Date().toISOString(), activeSymbols, contractDetails = [] } = {},
       signal,
       { onStage = null, onBeforeCommit = null } = {}
     ) {
@@ -334,8 +343,14 @@ export function createLocalSqliteStore(sqliteConnection) {
       if (validatedActiveSymbols.length !== activeSymbols.length) {
         throw new TypeError("The active MEXC symbol universe contains duplicates.");
       }
+      if (!Array.isArray(contractDetails)
+          || contractDetails.some((item) => !item || typeof item.symbol !== "string" || !item.symbol.trim()
+            || !Number.isInteger(Number(item.state)))) {
+        throw new TypeError("A validated MEXC contract detail snapshot is required.");
+      }
       const dailyVwapCleanupOperations = [];
       const inactiveSymbolCleanupOperations = [];
+      const contractRegistryOperations = [];
       const refreshOperations = [];
 
       for (const { timeframe, candleCloseTime } of refreshEntries) {
@@ -361,6 +376,9 @@ export function createLocalSqliteStore(sqliteConnection) {
       const finalizationStartedAt = Date.now();
       const timingMetrics = {};
       let removedSymbols = [];
+      let newListings = [];
+      let inactiveContracts = [];
+      let reactivatedContracts = [];
       try {
         await serializeWrite(async () => {
           const runFinalizationStage = async (name, metricKey, operations) => {
@@ -375,7 +393,59 @@ export function createLocalSqliteStore(sqliteConnection) {
           };
           throwIfAborted(signal);
           onStage?.("بررسی و پاک‌سازی سوابق ارزهای حذف‌شده از MEXC");
-          const inactiveLookup = await sqliteConnection.query(
+          const registryLookup = await sqliteConnection.query(
+            "SELECT symbol, state, first_seen_at FROM mexc_contract_registry"
+          );
+          const previousRegistry = registryLookup.values || [];
+          const previousBySymbol = new Map(previousRegistry.map((row) => [row.symbol, row]));
+          const currentBySymbol = new Map(contractDetails.map((item) => [item.symbol, item]));
+          const registryWasInitialized = previousRegistry.length > 0;
+          newListings = [];
+          inactiveContracts = [];
+          reactivatedContracts = [];
+          const nowMs = Date.parse(serverNowIso);
+          for (const contract of contractDetails) {
+            const previous = previousBySymbol.get(contract.symbol);
+            const createdAt = Number(contract.createTime);
+            const recentlyCreated = Number.isFinite(createdAt) && Number.isFinite(nowMs)
+              && createdAt > 0 && createdAt <= nowMs && nowMs - createdAt <= 30 * 86400000;
+            if (!previous && (registryWasInitialized || contract.isNew === true || recentlyCreated)
+                && Number(contract.state) === 0) {
+              newListings.push(contract.symbol);
+            } else if (previous && Number(previous.state) !== 0 && Number(contract.state) === 0) {
+              reactivatedContracts.push(contract.symbol);
+            }
+            if (previous && Number(previous.state) === 0 && Number(contract.state) !== 0) {
+              inactiveContracts.push({ symbol: contract.symbol, state: Number(contract.state) });
+            }
+            contractRegistryOperations.push({
+              statement: `INSERT INTO mexc_contract_registry
+                (symbol, first_seen_at, last_seen_at, state, is_new, create_time, opening_time)
+                VALUES (?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(symbol) DO UPDATE SET
+                  last_seen_at = excluded.last_seen_at,
+                  state = excluded.state,
+                  is_new = excluded.is_new,
+                  create_time = COALESCE(excluded.create_time, mexc_contract_registry.create_time),
+                  opening_time = COALESCE(excluded.opening_time, mexc_contract_registry.opening_time)`,
+              values: [contract.symbol, previous?.first_seen_at || serverNowIso, serverNowIso,
+                Number(contract.state), contract.isNew === true ? 1 : 0,
+                Number.isFinite(createdAt) ? createdAt : null,
+                Number.isFinite(Number(contract.openingTime)) ? Number(contract.openingTime) : null]
+            });
+          }
+          const missingFromExchange = previousRegistry
+            .filter((row) => !currentBySymbol.has(row.symbol) && Number(row.state) === 0)
+            .map((row) => row.symbol);
+          for (const symbol of missingFromExchange) {
+            inactiveContracts.push({ symbol, state: -1 });
+            contractRegistryOperations.push({
+              statement: "UPDATE mexc_contract_registry SET state = -1 WHERE symbol = ?",
+              values: [symbol]
+            });
+          }
+          const activeSymbolSet = new Set(validatedActiveSymbols);
+          const storedLookup = await sqliteConnection.query(
             `SELECT symbol FROM (
               SELECT symbol FROM mexc_harsi_ram
               UNION SELECT symbol FROM mexc_harsi_calculation_state
@@ -383,10 +453,10 @@ export function createLocalSqliteStore(sqliteConnection) {
               UNION SELECT symbol FROM mexc_daily_vwap_accumulator
             ) stored_symbols`
           );
-          const activeSymbolSet = new Set(validatedActiveSymbols);
-          removedSymbols = [...new Set((inactiveLookup.values || [])
+          removedSymbols = [...new Set((storedLookup.values || [])
             .map((row) => row.symbol)
             .filter((symbol) => typeof symbol === "string" && symbol.trim() && !activeSymbolSet.has(symbol)))];
+          removedSymbols = [...new Set([...removedSymbols, ...inactiveContracts.map((item) => item.symbol)])];
           const symbolTables = [
             "mexc_harsi_ram",
             "mexc_harsi_calculation_state",
@@ -402,9 +472,14 @@ export function createLocalSqliteStore(sqliteConnection) {
             }
           }
           await runFinalizationStage(
-            "پاک‌سازی سوابق ارزهای حذف‌شده",
+            "پاک‌سازی سوابق ارزهای غیرفعال‌شده",
             "inactiveSymbolCleanupMs",
             inactiveSymbolCleanupOperations
+          );
+          await runFinalizationStage(
+            "ثبت فهرست قراردادهای MEXC",
+            "contractRegistryMs",
+            contractRegistryOperations
           );
           await runFinalizationStage("پاک‌سازی تجمیع‌گر VWAP روزانه", "dailyVwapCleanupMs", dailyVwapCleanupOperations);
           await runFinalizationStage("ذخیره زمان‌های به‌روزرسانی", "refreshStateWriteMs", refreshOperations);
@@ -430,6 +505,9 @@ export function createLocalSqliteStore(sqliteConnection) {
       return {
         operationCount: inactiveSymbolCleanupOperations.length + dailyVwapCleanupOperations.length + refreshOperations.length,
         removedSymbols,
+        newListings: [...new Set(newListings || [])],
+        inactiveContracts: [...new Map((inactiveContracts || []).map((item) => [item.symbol, item])).values()],
+        reactivatedContracts: [...new Set(reactivatedContracts || [])],
         timeframes: [...touchedTimeframes],
         timingMetrics: { ...timingMetrics }
       };
