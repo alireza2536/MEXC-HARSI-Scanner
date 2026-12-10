@@ -889,9 +889,20 @@ function addDisplayError(message){
 let lastScanErrors=[];
 let lastErrorCounts={};
 const errorCategoryLabels={mexc_limit:"محدودیت درخواست MEXC",timeout:"پایان مهلت (Timeout)",network:"خطای شبکه",invalid_data:"داده یا پاسخ نامعتبر",storage:"خطای ذخیره‌سازی",mexc_api:"خطای API مکسی",other:"سایر خطاها"};
+function isNewCoinEntry(item){
+  if(!item||typeof item!=="object")return false;
+  const category=String(item.category||"").toLowerCase();
+  const message=String(item.message||"").toLowerCase();
+  return category==="insufficient_history"
+    || category==="empty_candle_response"
+    || item.newlyListedSymbol===true
+    || item.emptyCandleResponse===true
+    || (String(item.stage||"").toLowerCase()==="history"
+      && /(no candle history|newly listed|empty candle)/.test(message));
+}
 function renderNewCoins(errors){
   const symbols=[...new Set((Array.isArray(errors)?errors:[])
-    .filter(item=>item.category==="insufficient_history")
+    .filter(isNewCoinEntry)
     .map(item=>String(item.symbol||"").replace(/_USDT$/i,"").trim())
     .filter(Boolean))].sort((a,b)=>a.localeCompare(b));
   newCoinsDetails.hidden=symbols.length===0;
@@ -906,9 +917,9 @@ function renderNewCoins(errors){
 function renderScanErrors(errors,errorCounts){
   lastScanErrors=(Array.isArray(errors)?errors:[]).filter(item=>!localDisplayErrors.includes(item));
   lastErrorCounts=errorCounts&&typeof errorCounts==="object"?{...errorCounts}:{};
-  const entries=(Array.isArray(errors)?errors:[]).filter(item=>item.category!=="insufficient_history");
+  const entries=(Array.isArray(errors)?errors:[]).filter(item=>!isNewCoinEntry(item));
   const counts=Object.fromEntries(Object.entries(errorCounts&&typeof errorCounts==="object"?errorCounts:{})
-    .filter(([key])=>key!=="insufficient_history"));
+    .filter(([key])=>key!=="insufficient_history"&&key!=="empty_candle_response"));
   const total=Object.values(counts).reduce((sum,value)=>sum+(Number(value)||0),0);
   scanErrorDetails.hidden=total===0&&entries.length===0;
   const coinErrorCount=entries.filter(item=>item.symbol&&item.symbol!=="برنامه").length;
