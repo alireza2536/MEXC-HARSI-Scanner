@@ -891,6 +891,13 @@ async function startAndroidLocalAppOnce({ onStatus } = {}) {
         }
       }
       for (const removedSymbol of removedSymbolSet) dailyVwapResultsBySymbol.delete(removedSymbol);
+      const contractStateMessage = (state) => ({
+        1: "قرارداد وارد مرحله تحویل/سررسید شده است.",
+        2: "قرارداد تحویل‌شده یا تسویه‌شده است.",
+        3: "وضعیت قرارداد در MEXC آفلاین است.",
+        4: "قرارداد در MEXC موقتاً متوقف شده است.",
+        "-1": "نماد از فهرست قراردادهای MEXC ناپدید شده است."
+      }[String(state)] || ("وضعیت قرارداد در MEXC تغییر کرده است (state=" + state + ")."));
       lastSummary = {
         // A currency selected in two timeframes is still one eligible currency.
         eligibleContracts: Math.max(0, ...summaries.map((item) => Number(item.eligibleContracts) || 0)),
@@ -903,7 +910,7 @@ async function startAndroidLocalAppOnce({ onStatus } = {}) {
         errors: [...new Map([
           ...summaries.flatMap((item) => item.errors || []),
           ...(finalizationResult.newListings || []).map((symbol) => ({ category: "new_listing", symbol, message: "قرارداد جدید در فهرست رسمی MEXC شناسایی شد." })),
-          ...(finalizationResult.inactiveContracts || []).map((item) => ({ category: "contract_inactive", symbol: item.symbol, message: item.state === -1 ? "نماد از فهرست قراردادهای MEXC ناپدید شده است." : "وضعیت قرارداد در MEXC تغییر کرده است (state=" + item.state + ")." })),
+          ...(finalizationResult.inactiveContracts || []).map((item) => ({ category: "contract_inactive", symbol: item.symbol, message: contractStateMessage(item.state) })),
           ...(finalizationResult.reactivatedContracts || []).map((symbol) => ({ category: "contract_reactivated", symbol, message: "قرارداد دوباره در وضعیت فعال قرار گرفت." }))
         ].map((item) => [String(item.category || "") + "|" + String(item.symbol || "").toUpperCase() + "|" + (item.stage || "scan"), item])).values()].slice(0, 150),
         marketChanges: [
@@ -912,8 +919,7 @@ async function startAndroidLocalAppOnce({ onStatus } = {}) {
           })),
           ...(finalizationResult.inactiveContracts || []).map((item) => ({
             category: "contract_inactive", symbol: item.symbol,
-            message: item.state === -1 ? "نماد از فهرست قراردادهای MEXC ناپدید شده است."
-              : "وضعیت قرارداد در MEXC تغییر کرده است (state=" + item.state + ")."
+            message: contractStateMessage(item.state)
           })),
           ...(finalizationResult.reactivatedContracts || []).map((symbol) => ({
             category: "contract_reactivated", symbol, message: "قرارداد دوباره در وضعیت فعال قرار گرفت."
