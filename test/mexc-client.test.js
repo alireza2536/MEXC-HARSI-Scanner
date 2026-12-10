@@ -1297,6 +1297,12 @@ test("MEXC API-level rate limit honors Retry-After when it exceeds the configure
       `Retry-After of 80ms should dominate the 10ms default, got ${metrics.cooldownWaitTotalMs}ms`
     );
     assert.equal(metrics.cooldownEvents, 1);
+    assert.equal(metrics.retryAfterHeaderCount, 1);
+    assert.equal(metrics.retryAfterDelayTotalMs, 80);
+    assert.equal(metrics.retryAfterExtendedCooldownCount, 1);
+    assert.equal(metrics.retryAfterExtraDelayTotalMs, 70);
+    assert.equal(metrics.retryAfterSamples[0].headerValue, "0.08");
+    assert.equal(metrics.retryAfterSamples[0].status, 200);
   } finally {
     globalThis.fetch = originalFetch;
     config.rateLimitCooldownMs = originalCooldown;
