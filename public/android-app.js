@@ -65,6 +65,7 @@ async function startAndroidLocalAppOnce({ onStatus } = {}) {
   };
   let timeframeRefreshTimes = {};
   let startupSavedResults = [];
+  let startupSavedVwapResults = [];
 
   function updateStartupNetworkReadiness(deviceNetworkStatus) {
     if (deviceNetworkStatus?.connected === true && deviceNetworkStatus?.validated === true) {
@@ -180,6 +181,7 @@ async function startAndroidLocalAppOnce({ onStatus } = {}) {
         }
       })()
     ]);
+    startupSavedVwapResults = Object.entries(startupVwapRows).map(([symbol, row]) => ({ symbol, vwapDaily: row.vwapDaily }));
     startupSavedResults = savedResults.map((item) => {
       const key = `${item.timeframe}|${item.symbol}`;
       const price = startupPriceRows[key];
@@ -204,7 +206,9 @@ async function startAndroidLocalAppOnce({ onStatus } = {}) {
   let statusRevision = 0;
   // Restore the last committed SQLite results immediately on launch. A new
   // scan updates this snapshot; it must not be required just to show saved rows.
-  let lastSummary = startupSavedResults.length ? { results: startupSavedResults } : null;
+  let lastSummary = (startupSavedResults.length || startupSavedVwapResults.length)
+    ? { results: startupSavedResults, vwapResults: startupSavedVwapResults }
+    : null;
   let lastError = null;
   let activeJob = "idle";
   let completedAt = null;
@@ -793,6 +797,9 @@ async function startAndroidLocalAppOnce({ onStatus } = {}) {
       // Read HARSI/VWAP results independently from the price-filter candles.
       // Keep their result maps separate so either lookup can fail without
       // suppressing or overwriting the other result set.
+      const dailyVwapResultsBySymbol = new Map(
+        (lastSummary?.vwapResults || []).map((item) => [String(item.symbol).toUpperCase(), item])
+      );
       for (const summary of summaries) {
         const timeframe = summary.timeframe;
         const utcDate = new Date(serverNowMs).toISOString().slice(0, 10);
@@ -838,6 +845,9 @@ async function startAndroidLocalAppOnce({ onStatus } = {}) {
           })()
         ]);
 
+        for (const [symbol, row] of Object.entries(vwapRows)) {
+          dailyVwapResultsBySymbol.set(String(symbol).toUpperCase(), { symbol, vwapDaily: row.vwapDaily });
+        }
         summary.results = summary.results.map((item) => {
           const harsi = harsiRows[item.symbol];
           const vwap = vwapRows[item.symbol];
@@ -870,6 +880,7 @@ async function startAndroidLocalAppOnce({ onStatus } = {}) {
           mergedResults.set(`${item.timeframe}|${String(item.symbol).toUpperCase()}`, item);
         }
       }
+      for (const removedSymbol of removedSymbolSet) dailyVwapResultsBySymbol.delete(removedSymbol);
       lastSummary = {
         // A currency selected in two timeframes is still one eligible currency.
         eligibleContracts: Math.max(0, ...summaries.map((item) => Number(item.eligibleContracts) || 0)),
@@ -895,7 +906,9 @@ async function startAndroidLocalAppOnce({ onStatus } = {}) {
           ...(summary.timingMetrics || {})
         })),
         finalizationTimingMetrics: finalizationResult.timingMetrics,
-        results: [...mergedResults.values()]
+        results: [...mergedResults.values()],
+        // Dedicated VWAP display dataset from mexc_daily_vwap_accumulator.
+        vwapResults: [...dailyVwapResultsBySymbol.values()]
       };
       completedAt = lastSummary.completedAt;
       activeJob = "completed";
