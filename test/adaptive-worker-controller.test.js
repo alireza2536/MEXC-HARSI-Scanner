@@ -53,7 +53,7 @@ test("stable windows never increase worker count", () => {
     assert.equal(controller.getWorkerCount(), 7);
   }
   assert.equal(result.changed, false);
-  assert.deepEqual(controller.getBounds(), { min: 10, max: 10 });
+  assert.deepEqual(controller.getBounds(), { min: 7, max: 7 });
 });
 
 test("attempted custom worker values cannot override the seven-worker lock", () => {
@@ -61,5 +61,5 @@ test("attempted custom worker values cannot override the seven-worker lock", () 
     initialWorkerCount: 30, minWorkerCount: 1, maxWorkerCount: 30
   });
   assert.equal(controller.getWorkerCount(), 7);
-  assert.deepEqual(controller.getBounds(), { min: 10, max: 10 });
+  assert.deepEqual(controller.getBounds(), { min: 7, max: 7 });
 });
