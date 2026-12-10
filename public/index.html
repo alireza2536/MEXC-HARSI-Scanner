@@ -1066,12 +1066,12 @@ function updateResultsColumns(){
   sortCell1h.hidden=false;
   heading4h.hidden=false; col4h.hidden=false;
   sortCell4h.hidden=false;
-  // All five result columns use the same width.
-  coinCol.style.width="20%";
-  col5m.style.width="20%";
-  col15m.style.width="20%";
-  col1h.style.width="20%";
-  col4h.style.width="20%";
+  // Match the approved HARSI layout: coin column 24%, four timeframes 19% each.
+  coinCol.style.width="24%";
+  col5m.style.width="19%";
+  col15m.style.width="19%";
+  col1h.style.width="19%";
+  col4h.style.width="19%";
 }
 function updateResultsUpdateTimes(){
   const now=new Date();
