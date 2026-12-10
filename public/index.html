@@ -77,10 +77,11 @@
     .vwap-filter-row{display:grid;grid-template-columns:52px minmax(0,1fr);gap:8px;align-items:center;margin:8px 0}
     #vwapTableSection{margin-top:16px}
     #vwapTableSection>.vwap-filter-title{margin-bottom:10px}
-    .vwap-search-row{display:grid;grid-template-columns:minmax(0,1fr);gap:8px;margin:10px 0}
+    .vwap-search-row{display:grid;grid-template-columns:minmax(0,1fr) 42px;gap:8px;margin:10px 0}
     #vwapSearchInput{width:100%;min-width:0;min-height:42px;box-sizing:border-box;padding:9px 12px;border:1px solid #354862;border-radius:9px;background:#111d2e;color:#e5edf8;font-size:14px;text-align:center}
     #vwapSearchInput::placeholder{color:#91a1b8}
-    #vwapSearchInput:focus-visible{outline:2px solid #93c5fd;outline-offset:2px}
+    #vwapSearchInput:focus-visible,#vwapSearchClear:focus-visible{outline:2px solid #93c5fd;outline-offset:2px}
+    #vwapSearchClear{width:42px;min-width:42px;height:42px;min-height:42px;padding:0;border:1px solid #40536d;border-radius:9px;background:#26364d;color:#fff;font-size:25px;line-height:1;cursor:pointer}
     #vwapResultsTable th,#vwapResultsTable td{width:50%}
     #vwapRows td{direction:ltr}
     .vwap-filter-timeframe{width:52px;min-height:40px;display:flex;align-items:center;justify-content:center;background:#172438;border:1px solid #354862;border-radius:9px;font-size:14px;font-weight:700;direction:ltr}
@@ -267,7 +268,7 @@
     <details class="vwap-filter" id="vwapTableSection" aria-label="جدول VWAP روزانه">
       <summary class="vwap-filter-title">جدول VWAP روزانه</summary>
 
-      <div class="vwap-search-row"><input id="vwapSearchInput" type="search" placeholder="برای فیلتر، نام ارز را تایپ کنید..." aria-label="جستجوی زنده در جدول VWAP" autocomplete="off"></div>
+      <div class="vwap-search-row"><input id="vwapSearchInput" type="search" placeholder="برای فیلتر، نام ارز را تایپ کنید..." aria-label="جستجوی زنده در جدول VWAP" autocomplete="off"><button id="vwapSearchClear" type="button" aria-label="پاک کردن نام ارز" title="پاک کردن جستجو">×</button></div>
       <div class="table-wrap"><table id="vwapResultsTable"><thead><tr><th>نام ارز</th><th>VWAP</th></tr></thead><tbody id="vwapRows"></tbody></table></div>
     </details>
   </section>
@@ -1268,6 +1269,12 @@ function applyVwapSearch(){
 }
 // Filter the VWAP table immediately as the user types; no Enter or button required.
 vwapSearchInput?.addEventListener("input",applyVwapSearch);
+document.getElementById("vwapSearchClear")?.addEventListener("click",()=>{
+  if(!vwapSearchInput)return;
+  vwapSearchInput.value="";
+  applyVwapSearch();
+  vwapSearchInput.focus();
+});
 function renderVwapRows(){
   const body=document.getElementById("vwapRows");
   if(!body)return;
