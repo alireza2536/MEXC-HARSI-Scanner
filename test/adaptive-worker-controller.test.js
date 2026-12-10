@@ -12,13 +12,13 @@ function metrics({
   return { requestAttempts, successfulRequests, failedAttempts, rateLimitResponses, responseTimeTotalMs };
 }
 
-test("scanner worker concurrency is locked to exactly ten", () => {
+test("scanner worker concurrency is locked to exactly seven", () => {
   const controller = createAdaptiveWorkerController();
-  assert.equal(controller.getWorkerCount(), 10);
-  assert.deepEqual(controller.getBounds(), { min: 10, max: 10 });
+  assert.equal(controller.getWorkerCount(), 7);
+  assert.deepEqual(controller.getBounds(), { min: 7, max: 7 });
 });
 
-test("worker count remains ten under rate limits", () => {
+test("worker count remains seven under rate limits", () => {
   const controller = createAdaptiveWorkerController();
   for (let i = 0; i < 8; i += 1) {
     controller.observe(metrics({
@@ -56,7 +56,7 @@ test("stable windows never increase worker count", () => {
   assert.deepEqual(controller.getBounds(), { min: 10, max: 10 });
 });
 
-test("attempted custom worker values cannot override the ten-worker lock", () => {
+test("attempted custom worker values cannot override the seven-worker lock", () => {
   const controller = createAdaptiveWorkerController({
     initialWorkerCount: 30, minWorkerCount: 1, maxWorkerCount: 30
   });
