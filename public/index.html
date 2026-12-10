@@ -1081,8 +1081,10 @@ function updateResultsUpdateTimes(){
     if(!date||!Number.isFinite(date.getTime())){label.textContent="—";continue;}
     const time=date.toLocaleTimeString("en-GB",{hour:"2-digit",minute:"2-digit",hour12:false});
     const sameDay=date.getFullYear()===now.getFullYear()&&date.getMonth()===now.getMonth()&&date.getDate()===now.getDate();
-    const day=sameDay?"":date.toLocaleDateString("en-GB",{day:"2-digit",month:"2-digit"});
-    label.textContent=sameDay?time:time+"\n"+day;
+    const parts=new Intl.DateTimeFormat("fa-IR-u-ca-persian-nu-latn",{day:"2-digit",month:"2-digit"}).formatToParts(date);
+    const day=parts.find(part=>part.type==="day")?.value||"";
+    const month=parts.find(part=>part.type==="month")?.value||"";
+    label.textContent=sameDay?time:time+"\n"+month+"/"+day;
   }
 }
 const resultRowsBySymbol=new Map();
@@ -1093,7 +1095,7 @@ function createResultRow(item,index){
   td.className="coin-card-cell";
   const card=document.createElement("div");
   card.className="coin-card";
-  card.style.gridTemplateColumns="repeat(5,minmax(0,1fr))";
+  card.style.gridTemplateColumns="24% repeat(4,19%)";
   const coinCell=document.createElement("span");
   card.append(coinCell);
   for(let column=0;column<4;column++) card.append(document.createElement("span"));
@@ -1109,9 +1111,10 @@ function updateResultRow(tr,item,index){
   const card=tr.firstElementChild.firstElementChild;
   card.className="coin-card"+(index%2===0?" alt":"");
   const cells=card.children;
-  cells[0].textContent=item.symbol;
-  const symbolLength=String(item.symbol||"").length;
-  cells[0].style.setProperty("--coin-name-size",(symbolLength>8?10:12)+"px");
+  const displaySymbol=String(item.symbol||"").replace(/[_-]?USDT$/i,"");
+  cells[0].textContent=displaySymbol;
+  const symbolLength=displaySymbol.length;
+  cells[0].style.setProperty("--coin-name-size",(symbolLength>8?9:12)+"px");
   for(const [cellIndex,timeframe] of RESULT_TIMEFRAMES.entries()){
     const value=item[timeframe];
     const cell=cells[cellIndex+1];
