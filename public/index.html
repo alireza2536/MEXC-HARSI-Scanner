@@ -123,6 +123,9 @@
     .ha-topbar .export-menu{top:46px;right:0;min-width:245px;max-width:min(86vw,320px);max-height:70vh;overflow-y:auto}
     .export-menu .menu-version{display:block;margin:4px 2px 8px;padding:9px 10px;border-bottom:1px solid #354862;color:#bfdbfe;font-size:12px;line-height:1.8;text-align:right;overflow-wrap:anywhere}
     .export-menu .menu-section{display:block;margin:4px 0;padding:10px;border:1px solid #354862;border-radius:9px;background:#0b1422}
+    .export-menu .new-coins-details{margin:4px 0;border-color:#8a6b24;background:#111c2d}
+    .export-menu .new-coins-details>summary{padding:12px 14px;text-align:right;font-size:13px}
+    .export-menu .new-coins-details .scan-error-list{max-height:240px;overflow-y:auto;padding:0 10px 10px}
     .export-menu .menu-section>summary{color:#bfdbfe;font-size:12px;font-weight:700;cursor:pointer;text-align:right}
     .export-menu .menu-section .connection-diagnostics-list{padding:10px 0 0}
     .export-menu #diagnosticsToggle{display:block;width:100%;margin:2px 0;padding:12px 14px;text-align:right;background:transparent;color:#e5edf8;border-radius:8px;font-size:13px}
@@ -153,6 +156,10 @@
             <div id="connectionDiagnosticsList" class="connection-diagnostics-list"></div>
           </details>
           <button id="diagnosticsToggle" type="button">گزارش فنی</button>
+    <details id="newCoinsDetails" class="new-coins-details" hidden>
+      <summary id="newCoinsSummary">ارزهای جدید: ۰</summary>
+      <div id="newCoinsList" class="scan-error-list"></div>
+    </details>
           <button id="exportFiltered" type="button">ذخیره نتایج فیلترشده</button>
         </div>
       </div>
@@ -174,10 +181,6 @@
     </div>
     <div id="timeframeProgress" class="timeframe-progress" aria-live="polite" hidden></div>
     <p id="error" class="error" hidden></p>
-    <details id="newCoinsDetails" class="new-coins-details" hidden>
-      <summary id="newCoinsSummary">ارزهای جدید: ۰</summary>
-      <div id="newCoinsList" class="scan-error-list"></div>
-    </details>
     <details id="scanErrorDetails" class="scan-error-details" hidden>
       <summary id="scanErrorSummary">جزئیات خطاها</summary>
       <div class="scan-error-content">
