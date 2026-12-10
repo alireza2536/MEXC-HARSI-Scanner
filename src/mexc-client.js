@@ -195,7 +195,7 @@ export function createMexcRequestLimiter() {
   let nextProbeRequestAt = 0;
   let cooldownUntil = 0;
   let cooldownRevision = 0;
-  let currentGlobalSpacingMs = Math.max(100, Number(config.requestSpacingMs) || 110);
+  let currentGlobalSpacingMs = Math.max(50, Number(config.requestSpacingMs) || 50);
   let scanInitialGlobalSpacingMs = currentGlobalSpacingMs;
   let minObservedGlobalSpacingMs = currentGlobalSpacingMs;
   let maxObservedGlobalSpacingMs = currentGlobalSpacingMs;
@@ -271,13 +271,13 @@ export function createMexcRequestLimiter() {
     const path = String(requestPath || "");
     if (path.includes("/contract/detail")) return { key: "detail", spacingMs: 5000 };
     if (path.includes("/contract/ticker")) return { key: "ticker", spacingMs: 200 };
-    if (path.includes("/contract/ping")) return { key: "ping", spacingMs: 100 };
-    if (path.includes("/contract/kline/")) return { key: "kline", spacingMs: 100 };
-    return { key: "default", spacingMs: 100 };
+    if (path.includes("/contract/ping")) return { key: "ping", spacingMs: 50 };
+    if (path.includes("/contract/kline/")) return { key: "kline", spacingMs: 50 };
+    return { key: "default", spacingMs: 50 };
   };
 
   const setGlobalSpacing = (nextSpacingMs, reason) => {
-    const next = Math.max(100, Math.min(1000, Number(nextSpacingMs) || 100));
+    const next = Math.max(50, Math.min(1000, Number(nextSpacingMs) || 50));
     if (next === currentGlobalSpacingMs) return;
     const previous = currentGlobalSpacingMs;
     currentGlobalSpacingMs = next;
