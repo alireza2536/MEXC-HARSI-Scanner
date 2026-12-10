@@ -261,6 +261,25 @@ function addScanCount(metrics, key, count = 1) {
   metrics[key] = (metrics[key] || 0) + count;
 }
 
+function getMissingHistoryStats(candles, requiredStartOpen, intervalMs, historyLimit) {
+  const availableOpenTimes = new Set((candles || [])
+    .map((candle) => Date.parse(candle?.open_time))
+    .filter(Number.isFinite));
+  let missingCandles = 0;
+  let missingRanges = 0;
+  let inMissingRange = false;
+  for (let index = 0; index < historyLimit; index += 1) {
+    const expectedOpen = requiredStartOpen + index * intervalMs;
+    const missing = !availableOpenTimes.has(expectedOpen);
+    if (missing) {
+      missingCandles += 1;
+      if (!inMissingRange) missingRanges += 1;
+    }
+    inMissingRange = missing;
+  }
+  return { missingCandles, missingRanges };
+}
+
 function scanTimer() { return Date.now(); }
 
 export async function getLocalHistoricalCandles(mexc, symbol, currentOpen, signal, timeframe, candleSeconds, timingMetrics = null) {
@@ -309,9 +328,17 @@ export async function getLocalHistoricalCandles(mexc, symbol, currentOpen, signa
   if (candles.length < 1) throw new Error("No closed candles are available for this symbol and timeframe.");
   if (signal?.aborted) throw new DOMException("Scan was stopped.", "AbortError");
   addScanCount(timingMetrics, "historyDownloadedCandles", availableCandles.length);
+  const missingStats = getMissingHistoryStats(availableCandles, requiredStartOpen, intervalMs, historyLimit);
   addScanCount(timingMetrics, "historyExpectedCandles", historyLimit);
-  addScanCount(timingMetrics, "historyMissingCandles", Math.max(0, historyLimit - availableCandles.length));
-  return { candles, availableCandles, newCandles: [], cacheHit: false };
+  addScanCount(timingMetrics, "historyMissingCandles", missingStats.missingCandles);
+  addScanCount(timingMetrics, "historyRemainingMissingCandles", missingStats.missingCandles);
+  addScanCount(timingMetrics, "historyRemainingMissingRanges", missingStats.missingRanges);
+  if (missingStats.missingCandles > 0) {
+    addScanCount(timingMetrics, "historySymbolsWithRemainingMissingCandles");
+    addScanCount(timingMetrics, "historyIncompleteSymbols");
+  }
+  return { candles, availableCandles, newCandles: [], cacheHit: false,
+    missingStats };
 }
 
 async function getIncrementalHistory(mexc, store, symbol, currentOpen, signal, timeframe, candleSeconds, timingMetrics) {
