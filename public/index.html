@@ -311,6 +311,11 @@
     };
   }
   window.__harsiDiagnosticLogs = diagnosticLogs;
+  // Expose a safe reset hook for the scan renderer, which lives outside this IIFE.
+  window.__clearHarsiDiagnosticLogs = () => {
+    diagnosticLogs.length = 0;
+    persistDiagnosticLogs();
+  };
   const backdrop = document.getElementById("diagnosticsBackdrop");
   const output = document.getElementById("diagnosticsText");
   const diagnosticsToggle = document.getElementById("diagnosticsToggle");
@@ -1400,8 +1405,7 @@ function render(job){
   }
   if(incomingStatus==="starting"){
     // Keep technical diagnostics limited to the current scan; discard previous scan history.
-    diagnosticLogs.length=0;
-    persistDiagnosticLogs();
+    window.__clearHarsiDiagnosticLogs?.();
     scanStartRefreshTimes={...(job.timeframeRefreshTimes||successfulRefreshTimes)};
     // A technical report belongs to one refresh only. Clear prior-run errors,
     // failed connection requests, and progress summaries as soon as a new run starts.
