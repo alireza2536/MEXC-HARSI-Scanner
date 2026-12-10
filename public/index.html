@@ -764,7 +764,7 @@ function showUpToDate(timeframes){
   const nextUpdateAt=refreshedAt!==null&&interval
     ?(Math.floor(refreshedAt/interval)+1)*interval:null;
   const nextText=nextUpdateAt===null?"":new Date(nextUpdateAt).toLocaleTimeString("en-GB",{hour:"2-digit",minute:"2-digit"});
-  upToDateMessage.textContent="آخرین بروزرسانی موفق این تایم‌فریم در جدول ثبت شده است."+(nextText?" انتخاب مجدد از ساعت "+nextText+" امکان‌پذیر می‌شود.":"");
+  upToDateMessage.textContent=nextText?"انتخاب بعدی: "+nextText:"";
   upToDateBackdrop.hidden=false;
 }
 function closeUpToDate(){upToDateBackdrop.hidden=true;}
