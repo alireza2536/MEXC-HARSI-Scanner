@@ -141,7 +141,7 @@ test("empty older history chunk is tolerated when a later chunk contains candles
   assert.equal(result.availableCandles.length, 3);
 });
 
-test("all empty history chunks identify a newly listed symbol", async () => {
+test("all empty history chunks report missing timeframe history without asserting a new listing", async () => {
   const interval = SECONDS.Min5;
   const currentOpen = 1_800_000_000;
   await assert.rejects(
@@ -152,6 +152,7 @@ test("all empty history chunks identify a newly listed symbol", async () => {
         throw error;
       }
     }, "NEW_USDT", currentOpen, undefined, "Min5", interval),
-    (error) => error.emptyCandleResponse === true && error.newlyListedSymbol === true
+    (error) => error.emptyCandleResponse === true && error.historyMissing === true
+      && error.newlyListedSymbol !== true
   );
 });
