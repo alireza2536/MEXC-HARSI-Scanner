@@ -15,7 +15,7 @@ export const config = {
   mexcDirectBaseUrl: (runtimeEnv.MEXC_DIRECT_BASE_URL || runtimeEnv.VITE_MEXC_DIRECT_BASE_URL || "https://contract.mexc.com").replace(/\/$/, ""),
   mexcProxyBaseUrl: (runtimeEnv.MEXC_PROXY_BASE_URL || runtimeEnv.VITE_MEXC_PROXY_BASE_URL || runtimeEnv.MEXC_BASE_URL || runtimeEnv.VITE_MEXC_BASE_URL || "https://mexc-harsi-proxy.onrender.com").replace(/\/$/, ""),
   maxPrice: numberFromEnv("MAX_PRICE_USDT", numberFromEnv("VITE_MAX_PRICE_USDT", 10)),
-  requestSpacingMs: numberFromEnv("MEXC_REQUEST_SPACING_MS", 110),
+  requestSpacingMs: numberFromEnv("MEXC_REQUEST_SPACING_MS", 50),
   requestTimeoutMs: numberFromEnv("MEXC_REQUEST_TIMEOUT_MS", 60000),
   // Direct candle calls get a longer bounded timeout than lightweight API routes.
   directCandleTimeoutMs: numberFromEnv("MEXC_DIRECT_CANDLE_TIMEOUT_MS", 12000),
