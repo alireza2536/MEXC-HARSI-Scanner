@@ -28,9 +28,9 @@ test("adaptive workers start at 18 and stay within the 15-30 bounds", () => {
   assert.deepEqual(controller.getBounds(), { min: 15, max: 30 });
 });
 
-test("fixed 18-worker bounds prevent adaptive scale-up", () => {
+test("fixed 10-worker bounds prevent adaptive scale-up", () => {
   const controller = createAdaptiveWorkerController({
-    initialWorkerCount: 18, minWorkerCount: 18, maxWorkerCount: 18
+    initialWorkerCount: 10, minWorkerCount: 10, maxWorkerCount: 10
   });
   for (let window = 1; window <= 9; window += 1) {
     controller.observe(metrics({
@@ -39,8 +39,8 @@ test("fixed 18-worker bounds prevent adaptive scale-up", () => {
       responseTimeTotalMs: window * 20 * 400
     }));
   }
-  assert.equal(controller.getWorkerCount(), 18);
-  assert.deepEqual(controller.getBounds(), { min: 18, max: 18 });
+  assert.equal(controller.getWorkerCount(), 10);
+  assert.deepEqual(controller.getBounds(), { min: 10, max: 10 });
 });
 
 test("a 429 response reduces workers by two but never below the configured minimum", () => {
