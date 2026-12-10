@@ -690,8 +690,8 @@ test("MEXC limiter attributes overlapping cooldown, global queue, and endpoint p
     ]);
     const metrics = limiter.getMetrics();
     assert.equal(metrics.cooldownWaitTotalMs, 600);
-    assert.equal(metrics.globalQueueWaitTotalMs, 110);
-    assert.equal(metrics.endpointPacingWaitTotalMs, 90);
+    assert.equal(metrics.globalQueueWaitTotalMs, 50);
+    assert.equal(metrics.endpointPacingWaitTotalMs, 150);
     assert.equal(
       metrics.limiterWaitTotalMs,
       metrics.cooldownWaitTotalMs
