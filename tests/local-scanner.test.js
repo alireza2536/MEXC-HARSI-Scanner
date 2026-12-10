@@ -196,6 +196,66 @@ test("Min15 builds and persists shared daily VWAP separately from HARSI RAM resu
   assert.equal(vwapWrites[0].is_valid, true);
 });
 
+test("daily VWAP reuses an exact incremental Min15 delta without another MEXC request", async () => {
+  const serverNowMs = Date.parse("2026-12-02T03:35:00.000Z");
+  const dayStart = Date.parse("2026-12-02T00:00:00.000Z");
+  const previousCandles = Array.from({length:12},(_,i)=>({
+    open_time:new Date(dayStart+i*900000).toISOString(),
+    open_price:100+i,high_price:102+i,low_price:98+i,close_price:100+i,volume:10
+  }));
+  const incrementalCandles = Array.from({length:2},(_,i)=>({
+    open_time:new Date(dayStart+(12+i)*900000).toISOString(),
+    open_price:112+i,high_price:114+i,low_price:110+i,close_price:112+i,volume:10
+  }));
+  const existingAccumulator = {
+    utc_date:"2026-12-02",sum_price_volume:previousCandles.reduce((sum,c)=>sum+((c.high_price+c.low_price+c.close_price)/3)*c.volume,0),
+    sum_volume:120,daily_candle_count:12,
+    last_open_time:previousCandles.at(-1).open_time,is_valid:true
+  };
+  let requests = 0;
+  const result = await getSharedDailyVwap({
+    mexc:{async getCandles(){requests++;return [];}},
+    symbol:"VWAP_INCREMENTAL_USDT",serverNowMs,
+    incrementalCandles,existingAccumulator,cache:new Map()
+  });
+  assert.equal(requests,0);
+  assert.equal(result.daily_candle_count,14);
+  assert.equal(result.last_open_time,incrementalCandles.at(-1).open_time);
+  assert.equal(result.is_valid,true);
+  assert.ok(Number.isFinite(result.vwap_daily));
+});
+
+test("daily VWAP falls back to MEXC when the incremental delta has a gap", async () => {
+  const serverNowMs = Date.parse("2026-12-02T03:35:00.000Z");
+  const dayStart = Date.parse("2026-12-02T00:00:00.000Z");
+  const previousCandles = Array.from({length:12},(_,i)=>({
+    open_time:new Date(dayStart+i*900000).toISOString(),
+    open_price:100+i,high_price:102+i,low_price:98+i,close_price:100+i,volume:10
+  }));
+  const gapDelta = [{
+    open_time:new Date(dayStart+13*900000).toISOString(),
+    open_price:113,high_price:115,low_price:111,close_price:113,volume:10
+  }];
+  const fallbackRows = Array.from({length:14},(_,i)=>({
+    open_time:new Date(dayStart+i*900000).toISOString(),
+    open_price:100+i,high_price:102+i,low_price:98+i,close_price:100+i,volume:10
+  }));
+  const existingAccumulator = {
+    sum_price_volume:previousCandles.reduce((sum,c)=>sum+((c.high_price+c.low_price+c.close_price)/3)*c.volume,0),
+    sum_volume:120,daily_candle_count:12,
+    last_open_time:previousCandles.at(-1).open_time,is_valid:true
+  };
+  let requests = 0;
+  const result = await getSharedDailyVwap({
+    mexc:{async getCandles(){requests++;return fallbackRows;}},
+    symbol:"VWAP_GAP_USDT",serverNowMs,
+    incrementalCandles:gapDelta,existingAccumulator,cache:new Map()
+  });
+  assert.equal(requests,1);
+  assert.equal(result.daily_candle_count,14);
+  assert.equal(result.is_valid,true);
+});
+
 test("daily VWAP is computed only from valid fully closed 15m candles", async () => {
   const serverNowMs=Date.parse("2026-12-02T03:05:00.000Z");
   const dayStart=Date.parse("2026-12-02T00:00:00.000Z");
