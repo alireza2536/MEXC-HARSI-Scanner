@@ -29,8 +29,11 @@
     #message{margin:0;color:#e5edf8;text-align:right;font-size:15px}
     #errorCount{color:#ff9999;white-space:nowrap;font-weight:700;font-size:15px}
     .table-wrap{width:100%;max-width:100%;overflow-x:hidden}#resultsTable{width:100%;min-width:0;max-width:100%;table-layout:fixed}table{width:100%;border-collapse:collapse;table-layout:fixed;min-width:0}th,td{width:25%;min-width:0;text-align:center;padding:8px 2px;border-bottom:1px solid #26364d;font-size:12px;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}th{color:#9fb0c7}th:first-child,td:first-child{text-align:center}
-    #rows td.coin-card-cell{width:100%;padding:3px 2px;border-bottom:0}
-    .coin-card{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));width:100%;min-width:0;align-items:center;gap:0;padding:6px 0;border:1px solid #26364d;border-radius:8px;text-align:center;font-size:12px;font-variant-numeric:tabular-nums;box-sizing:border-box}
+    /* Use the same five-column grid for headers and result cards so every timeframe shares identical column boundaries. */
+    #resultsTable thead tr{display:grid;grid-template-columns:30% repeat(4,17.5%);width:100%}
+    #resultsTable thead th{width:auto;min-width:0;padding-left:0;padding-right:0}
+    #rows td.coin-card-cell{width:100%;padding:3px 0;border-bottom:0}
+    .coin-card{display:grid;grid-template-columns:30% repeat(4,17.5%);width:100%;min-width:0;align-items:center;gap:0;padding:6px 0;border:1px solid #26364d;border-radius:8px;text-align:center;font-size:12px;font-variant-numeric:tabular-nums;box-sizing:border-box}
     .coin-card.alt{background:#26364d}
     .coin-card > span{min-width:0;text-align:center}.coin-card > span:first-child{white-space:nowrap;overflow:visible;font-size:var(--coin-name-size,12px);font-weight:600;letter-spacing:-.25px}
     .ha-positive{color:#22c55e;font-weight:700}
@@ -1106,7 +1109,7 @@ function updateResultRow(tr,item,index){
   const cells=card.children;
   cells[0].textContent=item.symbol;
   const symbolLength=String(item.symbol||"").length;
-  cells[0].style.setProperty("--coin-name-size",Math.max(7.5,12-Math.max(0,symbolLength-8)*0.35)+"px");
+  cells[0].style.setProperty("--coin-name-size",Math.max(7.5,12-(symbolLength>8?2:0)-Math.max(0,symbolLength-8)*0.35)+"px");
   for(const [cellIndex,timeframe] of RESULT_TIMEFRAMES.entries()){
     const value=item[timeframe];
     const cell=cells[cellIndex+1];
