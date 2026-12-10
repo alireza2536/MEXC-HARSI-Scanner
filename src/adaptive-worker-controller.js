@@ -1,115 +1,32 @@
-const DEFAULTS = Object.freeze({
-  initialWorkerCount: 5,
-  minWorkerCount: 5,
-  maxWorkerCount: 5,
-  windowRequestCount: 20,
-  stableWindowsToIncrease: 3
-});
-
-function readMetric(metrics, key) {
-  const value = Number(metrics?.[key]);
-  return Number.isFinite(value) ? value : 0;
-}
+const FIXED_WORKER_COUNT = 5;
 
 function snapshot(metrics = {}) {
-  return {
-    requestAttempts: readMetric(metrics, "requestAttempts"),
-    successfulRequests: readMetric(metrics, "successfulRequests"),
-    failedAttempts: readMetric(metrics, "failedAttempts"),
-    rateLimitResponses: readMetric(metrics, "rateLimitResponses"),
-    responseTimeTotalMs: readMetric(metrics, "responseTimeTotalMs")
-  };
+  const keys = [
+    "requestAttempts", "successfulRequests", "failedAttempts",
+    "rateLimitResponses", "responseTimeTotalMs"
+  ];
+  return Object.fromEntries(keys.map((key) => {
+    const value = Number(metrics?.[key]);
+    return [key, Number.isFinite(value) ? value : 0];
+  }));
 }
 
-function difference(current, previous) {
-  return Object.fromEntries(Object.keys(current).map((key) => [
-    key, Math.max(0, current[key] - previous[key])
-  ]));
-}
-
-export function createAdaptiveWorkerController({
-  initialMetrics = {}
-} = {}) {
-  // Operational requirement: scanner concurrency is permanently fixed at five.
-  const minimum = 5;
-  const maximum = 5;
-  const start = 5;
-  const sampleSize = DEFAULTS.windowRequestCount;
-  const stableWindowTarget = DEFAULTS.stableWindowsToIncrease;
-
-  function hold(reason, currentMetrics, reduceWorkers = false) {
-    stableWindows = 0;
-    lastMetrics = currentMetrics;
-    const previous = workerCount;
-    if (reduceWorkers) workerCount = Math.max(minimum, workerCount - 2);
-    lastDecision = {
-      changed: workerCount !== previous,
-      previous,
-      current: workerCount,
-      reason
-    };
-    return lastDecision;
-  }
+export function createAdaptiveWorkerController({ initialMetrics = {} } = {}) {
+  let lastMetrics = snapshot(initialMetrics);
 
   function observe(metrics = {}) {
-    const current = snapshot(metrics);
-    const delta = difference(current, lastMetrics);
-
-    // Reduce scan concurrency on confirmed exchange pressure. The scanner
-    // parks workers above this target and wakes them again if the target rises.
-    if (delta.rateLimitResponses > 0) {
-      return hold("rate_limit_reduce", current, true);
-    }
-
-    if (delta.requestAttempts < sampleSize) {
-      lastDecision = { changed: false, previous: workerCount, current: workerCount, reason: "collecting_metrics" };
-      return lastDecision;
-    }
-
-    const completedAttempts = delta.successfulRequests + delta.failedAttempts;
-    const errorRate = delta.requestAttempts > 0
-      ? delta.failedAttempts / delta.requestAttempts
-      : 0;
-    const averageResponseMs = completedAttempts > 0
-      ? delta.responseTimeTotalMs / completedAttempts
-      : 0;
-    const underPressure = errorRate >= 0.10
-      || averageResponseMs > 1500;
-
-    if (underPressure) {
-      return hold("pressure_reduce", current, true);
-    }
-
-    const stable = errorRate < 0.02
-      && averageResponseMs < 800;
-
-    lastMetrics = current;
-    if (stable) {
-      stableWindows += 1;
-      if (stableWindows >= stableWindowTarget && workerCount < maximum) {
-        const previous = workerCount;
-        workerCount = Math.min(maximum, workerCount + 2);
-        stableWindows = 0;
-        lastDecision = {
-          changed: true,
-          previous,
-          current: workerCount,
-          reason: "stable_window_increase"
-        };
-        return lastDecision;
-      }
-      lastDecision = { changed: false, previous: workerCount, current: workerCount, reason: "stable_window" };
-      return lastDecision;
-    }
-
-    stableWindows = 0;
-    lastDecision = { changed: false, previous: workerCount, current: workerCount, reason: "not_stable" };
-    return lastDecision;
+    lastMetrics = snapshot(metrics);
+    return {
+      changed: false,
+      previous: FIXED_WORKER_COUNT,
+      current: FIXED_WORKER_COUNT,
+      reason: "fixed_worker_count"
+    };
   }
 
   return Object.freeze({
-    getWorkerCount: () => workerCount,
-    getBounds: () => ({ min: minimum, max: maximum }),
+    getWorkerCount: () => FIXED_WORKER_COUNT,
+    getBounds: () => ({ min: FIXED_WORKER_COUNT, max: FIXED_WORKER_COUNT }),
     observe
   });
 }
