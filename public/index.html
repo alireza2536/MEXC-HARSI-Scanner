@@ -1060,12 +1060,13 @@ function updateResultsColumns(){
   sortCell1h.hidden=false;
   heading4h.hidden=false; col4h.hidden=false;
   sortCell4h.hidden=false;
-  const width="20%";
-  coinCol.style.width=width;
-  col5m.style.width=width;
-  col15m.style.width=width;
-  col1h.style.width=width;
-  col4h.style.width=width;
+  // Keep the header columns exactly aligned with each result card:
+  // 30% for the symbol and 17.5% for each of the four timeframes.
+  coinCol.style.width="30%";
+  col5m.style.width="17.5%";
+  col15m.style.width="17.5%";
+  col1h.style.width="17.5%";
+  col4h.style.width="17.5%";
 }
 function updateResultsUpdateTimes(){
   const now=new Date();
