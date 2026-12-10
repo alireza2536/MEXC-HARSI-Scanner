@@ -146,17 +146,41 @@ SQLite روی دستگاه برای نگهداری نتایج و وضعیت‌ه
 - `.github/workflows/`: گردش‌کارهای خودکار تست و ساخت Android در GitHub Actions.
 ## ۱۱. نصب، تست و ساخت
 
-نیازمند Node.js نسخه ۲۲ یا بالاتر است.
+### پیش‌نیازها
+- Node.js نسخه ۲۲ یا بالاتر
+- Java JDK نسخه ۲۱ برای ساخت Android
+- Android SDK و ابزارهای موردنیاز Gradle
 
+### نصب وابستگی‌ها
 ```bash
 npm install
+```
+
+### اجرای تست‌ها
+```bash
 npm test
+```
+
+### ساخت نسخه وب
+```bash
 npm run build
+```
+
+### ایجاد و آماده‌سازی پروژه Android
+```bash
+npm run android:add
+node scripts/prepare-android-background.js
 npm run android:sync
 ```
 
-برای ساخت نسخه Android Release، پروژه Android را با Gradle و task مربوط به Release build کنید. نتیجه تست و نصب روی دستگاه باید جداگانه بررسی شود.
+### ساخت APK
+پس از آماده‌سازی پروژه Android، می‌توان با Gradle نسخه موردنظر را ساخت.
 
+برای ساخت Release امضاشده در GitHub Actions، چهار Secret مربوط به فایل Keystore، رمز آن، نام Alias و رمز کلید باید تنظیم شده باشند.
+
+### اعتبارسنجی
+- موفقیت تست‌های خودکار، ساخت وب و ساخت APK باید جداگانه بررسی شود.
+- ساخت موفق APK به معنی تأیید نصب و عملکرد واقعی برنامه روی دستگاه Android نیست.
 ## ۱۲. روند ممیزی و معیار پذیرش
 
 ممیزی باید مرحله‌ای و با تأیید کاربر پیش برود:
