@@ -407,8 +407,10 @@ export function createLocalSqliteStore(sqliteConnection) {
           for (const contract of contractDetails) {
             const previous = previousBySymbol.get(contract.symbol);
             const createdAt = Number(contract.createTime);
-            const recentlyCreated = Number.isFinite(createdAt) && Number.isFinite(nowMs)
-              && createdAt > 0 && createdAt <= nowMs && nowMs - createdAt <= 30 * 86400000;
+            const openedAt = Number(contract.openingTime);
+            const listingTime = Number.isFinite(openedAt) && openedAt > 0 ? openedAt : createdAt;
+            const recentlyCreated = Number.isFinite(listingTime) && Number.isFinite(nowMs)
+              && listingTime > 0 && listingTime <= nowMs && nowMs - listingTime <= 30 * 86400000;
             if (!previous && (registryWasInitialized || contract.isNew === true || recentlyCreated)
                 && Number(contract.state) === 0) {
               newListings.push(contract.symbol);
@@ -457,6 +459,10 @@ export function createLocalSqliteStore(sqliteConnection) {
             .map((row) => row.symbol)
             .filter((symbol) => typeof symbol === "string" && symbol.trim() && !activeSymbolSet.has(symbol)))];
           removedSymbols = [...new Set([...removedSymbols, ...inactiveContracts.map((item) => item.symbol)])];
+          const alreadyReportedInactive = new Set(inactiveContracts.map((item) => item.symbol));
+          for (const symbol of removedSymbols) {
+            if (!alreadyReportedInactive.has(symbol)) inactiveContracts.push({ symbol, state: -1 });
+          }
           const symbolTables = [
             "mexc_harsi_ram",
             "mexc_harsi_calculation_state",
@@ -503,7 +509,8 @@ export function createLocalSqliteStore(sqliteConnection) {
         timingMetrics.totalFinalizationMs = Date.now() - finalizationStartedAt;
       }
       return {
-        operationCount: inactiveSymbolCleanupOperations.length + dailyVwapCleanupOperations.length + refreshOperations.length,
+        operationCount: inactiveSymbolCleanupOperations.length + contractRegistryOperations.length
+          + dailyVwapCleanupOperations.length + refreshOperations.length,
         removedSymbols,
         newListings: [...new Set(newListings || [])],
         inactiveContracts: [...new Map((inactiveContracts || []).map((item) => [item.symbol, item])).values()],
