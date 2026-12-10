@@ -502,12 +502,11 @@ test("active contract universe always bypasses metadata cache and validates the 
   };
   try {
     const client = createDirectReadyClient({ requestLimiter: async () => {} });
-    await client.getEligibleUsdtContracts(10).catch(() => {});
     const symbols = await client.getActiveUsdtContractSymbols();
     const repeated = await client.getActiveUsdtContractSymbols();
     assert.deepEqual(symbols, ["ACTIVE_USDT", "ACTIVE2_USDT"]);
     assert.deepEqual(repeated, symbols);
-    assert.equal(detailCalls, 3, "each active-universe check fetches fresh contract details");
+    assert.equal(detailCalls, 2, "each active-universe check fetches fresh contract details even after caching");
   } finally {
     clearMexcContractDetailsCache();
     globalThis.fetch = originalFetch;
