@@ -10,7 +10,8 @@ import { buildDailyVwapAccumulator } from "./vwap.js";
 
 export async function getSharedDailyVwap({
   mexc, symbol, serverNowMs, nowSeconds, cache = new Map(),
-  cachedCandles = null, existingAccumulator = null, timingMetrics = null
+  cachedCandles = null, incrementalCandles = null,
+  existingAccumulator = null, timingMetrics = null
 }) {
   const utcDayStart = new Date(serverNowMs);
   utcDayStart.setUTCHours(0, 0, 0, 0);
@@ -60,6 +61,44 @@ export async function getSharedDailyVwap({
             && previousCount === Math.floor((previousLastMs - dayStartSeconds * 1000) / intervalMs) + 1
             && previousLastMs === expectedPreviousLast) {
           const startSeconds = Math.floor(previousLastMs / 1000) + 900;
+          // The Min15 HARSI update already downloaded this exact delta. Reuse it
+          // only when every expected candle is present, valid, ordered and has
+          // positive volume; otherwise retain the network fallback below.
+          const cachedDelta = Array.isArray(incrementalCandles)
+            ? incrementalCandles.filter((candle) => {
+              const open = Date.parse(candle?.open_time);
+              return Number.isFinite(open) && open >= startSeconds * 1000
+                && open <= lastClosed15mOpen * 1000;
+            })
+            : [];
+          const cachedDeltaIsExact = cachedDelta.length === nextCount
+            && cachedDelta.every((candle, index) =>
+              hasValidCandleOhlc(candle)
+              && Number(candleVolume(candle)) > 0
+              && Date.parse(candle.open_time) === previousLastMs + (index + 1) * intervalMs
+            );
+          if (cachedDeltaIsExact) {
+            const cachedDeltaAccumulator = buildDailyVwapAccumulator(
+              cachedDelta, utcDate, nextCount
+            );
+            if (cachedDeltaAccumulator.is_valid
+                && Date.parse(cachedDelta.at(-1).open_time) === lastClosed15mOpen * 1000) {
+              const sumPriceVolume = existingAccumulator.sum_price_volume
+                + cachedDeltaAccumulator.sum_price_volume;
+              const sumVolume = existingAccumulator.sum_volume
+                + cachedDeltaAccumulator.sum_volume;
+              return {
+                utc_date: utcDate,
+                sum_price_volume: sumPriceVolume,
+                sum_volume: sumVolume,
+                daily_candle_count: expectedCount,
+                last_open_time: lastClosedIso,
+                is_valid: sumVolume > 0,
+                vwap_daily: sumVolume > 0 ? sumPriceVolume / sumVolume : null
+              };
+            }
+          }
+
           const requestStartedAt = scanTimer();
           let response;
           try {
@@ -693,6 +732,7 @@ export async function runLocalHarsiScan({ mexc, store, maxPrice, nowMs, eligible
               mexc, symbol: contract.symbol, serverNowMs, nowSeconds,
               cache: dailyVwapCache,
               cachedCandles: incrementalHistory.availableCandles,
+              incrementalCandles: incrementalHistory.availableCandles,
               existingAccumulator,
               timingMetrics
             });
