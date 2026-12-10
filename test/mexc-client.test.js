@@ -626,7 +626,7 @@ test("endpoint-specific request pacing enforces ticker and contract-detail limit
     await limiter(undefined, "/api/v1/contract/ticker");
     await limiter(undefined, "/api/v1/contract/ticker");
     const tickerMetrics = limiter.getMetrics();
-    assert.equal(tickerMetrics.currentGlobalSpacingMs, 50);
+    assert.equal(tickerMetrics.currentGlobalSpacingMs, 100);
     assert.equal(tickerMetrics.globalQueueWaitTotalMs > 0, true);
     assert.equal(tickerMetrics.endpointPacingWaitTotalMs > 0, true);
     assert.equal(
@@ -690,8 +690,8 @@ test("MEXC limiter attributes overlapping cooldown, global queue, and endpoint p
     ]);
     const metrics = limiter.getMetrics();
     assert.equal(metrics.cooldownWaitTotalMs, 600);
-    assert.equal(metrics.globalQueueWaitTotalMs, 50);
-    assert.equal(metrics.endpointPacingWaitTotalMs, 150);
+    assert.equal(metrics.globalQueueWaitTotalMs, 100);
+    assert.equal(metrics.endpointPacingWaitTotalMs, 100);
     assert.equal(
       metrics.limiterWaitTotalMs,
       metrics.cooldownWaitTotalMs
@@ -738,7 +738,7 @@ test("a new cooldown invalidates queued reservations and preserves spacing after
 });
 
 
-test("global request pacing stays fixed at 50ms", async () => {
+test("global request pacing stays fixed at 100ms", async () => {
   const { createMexcRequestLimiter } = await import("../src/mexc-client.js");
   const limiter = createMexcRequestLimiter();
   for (let index = 0; index < 60; index += 1) {
@@ -746,20 +746,20 @@ test("global request pacing stays fixed at 50ms", async () => {
     limiter.recordSuccess(2000);
   }
   const metrics = limiter.getMetrics();
-  assert.equal(metrics.currentGlobalSpacingMs, 50);
-  assert.equal(metrics.maxObservedGlobalSpacingMs, 50);
+  assert.equal(metrics.currentGlobalSpacingMs, 100);
+  assert.equal(metrics.maxObservedGlobalSpacingMs, 100);
 });
 
 test("limiter reports configured and observed pacing plus actual request start intervals", async () => {
   const { createMexcRequestLimiter } = await import("../src/mexc-client.js");
   const originalSpacing = config.requestSpacingMs;
-  config.requestSpacingMs = 50;
+  config.requestSpacingMs = 100;
   const limiter = createMexcRequestLimiter();
   try {
     const initial = limiter.getMetrics();
-    assert.equal(initial.initialGlobalSpacingMs, 50);
-    assert.equal(initial.minObservedGlobalSpacingMs, 50);
-    assert.equal(initial.maxObservedGlobalSpacingMs, 50);
+    assert.equal(initial.initialGlobalSpacingMs, 100);
+    assert.equal(initial.minObservedGlobalSpacingMs, 100);
+    assert.equal(initial.maxObservedGlobalSpacingMs, 100);
     assert.equal(initial.spacingChangeCount, 0);
     limiter.recordRequestStart(1_900_000_000_000);
     limiter.recordRequestStart(1_900_000_000_113);
@@ -772,7 +772,7 @@ test("limiter reports configured and observed pacing plus actual request start i
     limiter.resetMetrics();
     const reset = limiter.getMetrics();
     assert.equal(reset.requestStartIntervalCount, 0);
-    assert.equal(reset.initialGlobalSpacingMs, 50);
+    assert.equal(reset.initialGlobalSpacingMs, 100);
   } finally {
     config.requestSpacingMs = originalSpacing;
   }
