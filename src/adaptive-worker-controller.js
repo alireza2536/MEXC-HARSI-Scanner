@@ -28,23 +28,14 @@ function difference(current, previous) {
 }
 
 export function createAdaptiveWorkerController({
-  initialWorkerCount = DEFAULTS.initialWorkerCount,
-  minWorkerCount = DEFAULTS.minWorkerCount,
-  maxWorkerCount = DEFAULTS.maxWorkerCount,
-  windowRequestCount = DEFAULTS.windowRequestCount,
-  stableWindowsToIncrease = DEFAULTS.stableWindowsToIncrease,
   initialMetrics = {}
 } = {}) {
-  const minimum = Math.max(1, Math.floor(Number(minWorkerCount) || DEFAULTS.minWorkerCount));
-  const maximum = Math.max(minimum, Math.min(30, Math.floor(Number(maxWorkerCount) || DEFAULTS.maxWorkerCount)));
-  const start = Math.max(minimum, Math.min(maximum, Math.floor(Number(initialWorkerCount) || DEFAULTS.initialWorkerCount)));
-  const sampleSize = Math.max(1, Math.floor(Number(windowRequestCount) || DEFAULTS.windowRequestCount));
-  const stableWindowTarget = Math.max(1, Math.floor(Number(stableWindowsToIncrease) || DEFAULTS.stableWindowsToIncrease));
-
-  let workerCount = start;
-  let stableWindows = 0;
-  let lastMetrics = snapshot(initialMetrics);
-  let lastDecision = { changed: false, previous: start, current: start, reason: "initial" };
+  // Operational requirement: scanner concurrency is permanently fixed at five.
+  const minimum = 5;
+  const maximum = 5;
+  const start = 5;
+  const sampleSize = DEFAULTS.windowRequestCount;
+  const stableWindowTarget = DEFAULTS.stableWindowsToIncrease;
 
   function hold(reason, currentMetrics, reduceWorkers = false) {
     stableWindows = 0;
