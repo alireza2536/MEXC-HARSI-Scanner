@@ -893,7 +893,10 @@ function isNewCoinEntry(item){
   if(!item||typeof item!=="object")return false;
   const category=String(item.category||"").toLowerCase();
   const message=String(item.message||"").toLowerCase();
-  return category==="insufficient_history"
+  return category==="new_listing"
+    || category==="contract_inactive"
+    || category==="contract_reactivated"
+    || category==="insufficient_history"
     || category==="empty_candle_response"
     || item.newlyListedSymbol===true
     || item.emptyCandleResponse===true
@@ -901,17 +904,27 @@ function isNewCoinEntry(item){
       && /(no candle history|newly listed|empty candle)/.test(message));
 }
 function renderNewCoins(errors){
-  const symbols=[...new Set((Array.isArray(errors)?errors:[])
-    .filter(isNewCoinEntry)
-    .map(item=>String(item.symbol||"").replace(/_USDT$/i,"").trim())
-    .filter(Boolean))].sort((a,b)=>a.localeCompare(b));
-  newCoinsDetails.hidden=symbols.length===0;
-  newCoinsSummary.textContent="ارزهای جدید: "+symbols.length.toLocaleString("en-US");
+  const entries=(Array.isArray(errors)?errors:[]).filter(isNewCoinEntry);
+  const unique=new Map(entries.map(item=>[
+    String(item.category||"history")+"|"+String(item.symbol||"").toUpperCase(),item
+  ]));
+  const items=[...unique.values()].sort((a,b)=>String(a.symbol).localeCompare(String(b.symbol)));
+  const newCount=items.filter(item=>["new_listing","insufficient_history","empty_candle_response"].includes(String(item.category||""))).length;
+  const inactiveCount=items.filter(item=>item.category==="contract_inactive").length;
+  const reactivatedCount=items.filter(item=>item.category==="contract_reactivated").length;
+  newCoinsDetails.hidden=items.length===0;
+  newCoinsSummary.textContent="تغییرات فهرست: "+newCount.toLocaleString("en-US")+" جدید · "+inactiveCount.toLocaleString("en-US")+" غیرفعال · "+reactivatedCount.toLocaleString("en-US")+" فعال‌شده";
   newCoinsList.replaceChildren();
-  for(const symbol of symbols){
+  for(const item of items){
     const card=document.createElement("div");card.className="scan-error-item";
-    const heading=document.createElement("strong");heading.textContent=symbol;
-    card.append(heading);newCoinsList.append(card);
+    const heading=document.createElement("strong");
+    const symbol=String(item.symbol||"").replace(/_USDT$/i,"").trim();
+    const status=item.category==="contract_inactive"?"غیرفعال/حذف‌شده"
+      :item.category==="contract_reactivated"?"فعال‌شده مجدد":"ارز جدید";
+    heading.textContent=symbol+" · "+status;
+    card.append(heading);
+    if(item.message){const detail=document.createElement("small");detail.textContent=String(item.message);card.append(detail);}
+    newCoinsList.append(card);
   }
 }
 function renderScanErrors(errors,errorCounts){
