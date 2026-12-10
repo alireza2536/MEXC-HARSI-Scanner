@@ -1460,7 +1460,6 @@ function render(job){
       ? job.progress.resultsDelta
       : (Array.isArray(job.progress.results)?job.progress.results:[]);
     if(progressResults.length){
-      syncVwapResults(progressResults);
       let resultsChanged=false;
       const changedSymbols=new Set();
       for(const item of progressResults){
@@ -1483,7 +1482,8 @@ function render(job){
     scanErrors=summary.errors||[];
     scanErrorCounts=summary.errorCounts||{};
     const summaryResults=Array.isArray(summary.results)?summary.results:[];
-    syncVwapResults(summaryResults,{replace:true});
+    const summaryVwapResults=Array.isArray(summary.vwapResults)?summary.vwapResults:[];
+    syncVwapResults(summaryVwapResults,{replace:true});
     const summaryByKey=new Map(summaryResults.map(item=>[String(item.timeframe)+"|"+String(item.symbol).toUpperCase(),item]));
     let summaryResultsChanged=latestResultsByKey.size!==summaryByKey.size;
     if(!summaryResultsChanged){
@@ -1501,6 +1501,8 @@ function render(job){
       latestResultsByKey.clear();
       for(const [key,item] of summaryByKey) latestResultsByKey.set(key,item);
       flushResultsRender();
+    }else{
+      renderVwapRows();
     }
     latestProgress=null;
   }
