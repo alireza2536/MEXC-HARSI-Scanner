@@ -529,3 +529,51 @@ test("saved daily VWAP can be read by symbol and UTC date", async () => {
   assert.deepEqual(db.queries.at(-1).values, ["BTC_USDT", "2026-12-01"]);
   assert.equal(await store.getDailyVwap("BTC_USDT", "invalid-date"), null);
 });
+
+
+test("contract registry reports first-seen listings, inactive states and disappeared symbols", async () => {
+  const db = fakeConnection();
+  let registryRows = [];
+  let storedRows = [];
+  const originalQuery = db.query.bind(db);
+  db.query = async function(statement, values) {
+    if (statement.includes("FROM mexc_contract_registry")) return { values: registryRows };
+    if (statement.includes("stored_symbols")) return { values: storedRows };
+    return originalQuery(statement, values);
+  };
+  const store = createLocalSqliteStore(db);
+  await store.initialize();
+  await store.beginScanTransaction();
+  const first = await store.commitScan({
+    activeSymbols: ["NEW_USDT"],
+    contractDetails: [{
+      symbol: "NEW_USDT", state: 0, isNew: true,
+      createTime: Date.parse("2026-12-09T00:00:00.000Z"), openingTime: null
+    }],
+    serverNowIso: "2026-12-10T12:00:00.000Z"
+  });
+  assert.deepEqual(first.newListings, ["NEW_USDT"]);
+  assert.deepEqual(first.inactiveContracts, []);
+
+  registryRows = [
+    { symbol: "NEW_USDT", state: 0, first_seen_at: "2026-12-10T12:00:00.000Z" },
+    { symbol: "PAUSED_USDT", state: 0, first_seen_at: "2026-12-10T12:00:00.000Z" },
+    { symbol: "REMOVED_USDT", state: 0, first_seen_at: "2026-12-10T12:00:00.000Z" }
+  ];
+  storedRows = [{ symbol: "PAUSED_USDT" }, { symbol: "REMOVED_USDT" }];
+  await store.beginScanTransaction();
+  const next = await store.commitScan({
+    activeSymbols: ["NEW_USDT"],
+    contractDetails: [
+      { symbol: "NEW_USDT", state: 0 },
+      { symbol: "PAUSED_USDT", state: 4 }
+    ],
+    serverNowIso: "2026-12-10T12:15:00.000Z"
+  });
+  assert.deepEqual(next.newListings, []);
+  assert.deepEqual(next.inactiveContracts, [
+    { symbol: "PAUSED_USDT", state: 4 },
+    { symbol: "REMOVED_USDT", state: -1 }
+  ]);
+  assert.deepEqual(next.removedSymbols.sort(), ["PAUSED_USDT", "REMOVED_USDT"]);
+});
