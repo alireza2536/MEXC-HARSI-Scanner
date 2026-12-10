@@ -983,6 +983,18 @@ updateFilterRows();
 let sortDirections={Min5:"desc",Min15:"desc",Min60:"desc",Min240:"desc"};
 let sortBy="Min5";
 const latestResultsByKey=new Map();
+const latestVwapBySymbol=new Map();
+function syncVwapResults(sourceRows,{replace=false}={}){
+  if(replace) latestVwapBySymbol.clear();
+  for(const item of sourceRows||[]){
+    const symbol=String(item.symbol||"").trim().toUpperCase().replace(/[_-]?USDT$/i,"").replace(/[_-]/g,"");
+    if(!symbol) continue;
+    const value=Number(item.vwapDaily);
+    if(item.vwapDaily!==null&&item.vwapDaily!==undefined&&Number.isFinite(value)){
+      latestVwapBySymbol.set(symbol,{symbol,vwapDaily:value});
+    }
+  }
+}
 let resultsRenderTimer=null;
 let pendingResultsRenderSymbols=new Set();
 function scheduleResultsRender(changedSymbols=[]){
@@ -1183,14 +1195,13 @@ function renderRows(changedSymbols=null){
   }
   const numberFormat=new Intl.NumberFormat("en-US");
   filterMessage.textContent=numberFormat.format(results.length)+" ارز دارای شرط";
-  renderVwapRows(all);
+  renderVwapRows();
 }
-function renderVwapRows(sourceRows=null){
+function renderVwapRows(){
   const body=document.getElementById("vwapRows");
   if(!body)return;
-  const items=(sourceRows||groupedResults())
-    .filter(item=>item.vwapDaily!==null&&item.vwapDaily!==undefined&&Number.isFinite(Number(item.vwapDaily)))
-    .filter(vwapConditionMatches)
+  // VWAP display is populated from its own symbol-keyed dataset, not HARSI grouped rows.
+  const items=[...latestVwapBySymbol.values()]
     .sort((a,b)=>a.symbol.localeCompare(b.symbol));
   const fragment=document.createDocumentFragment();
   for(const item of items){
@@ -1449,6 +1460,7 @@ function render(job){
       ? job.progress.resultsDelta
       : (Array.isArray(job.progress.results)?job.progress.results:[]);
     if(progressResults.length){
+      syncVwapResults(progressResults);
       let resultsChanged=false;
       const changedSymbols=new Set();
       for(const item of progressResults){
@@ -1471,6 +1483,7 @@ function render(job){
     scanErrors=summary.errors||[];
     scanErrorCounts=summary.errorCounts||{};
     const summaryResults=Array.isArray(summary.results)?summary.results:[];
+    syncVwapResults(summaryResults,{replace:true});
     const summaryByKey=new Map(summaryResults.map(item=>[String(item.timeframe)+"|"+String(item.symbol).toUpperCase(),item]));
     let summaryResultsChanged=latestResultsByKey.size!==summaryByKey.size;
     if(!summaryResultsChanged){
