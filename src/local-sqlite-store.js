@@ -318,7 +318,7 @@ export function createLocalSqliteStore(sqliteConnection) {
       }, signal);
     },
     async commitScan(
-      { timeframes = [], refreshEntries = [], serverNowIso = new Date().toISOString() } = {},
+      { timeframes = [], refreshEntries = [], serverNowIso = new Date().toISOString(), activeSymbols } = {},
       signal,
       { onStage = null, onBeforeCommit = null } = {}
     ) {
@@ -326,7 +326,16 @@ export function createLocalSqliteStore(sqliteConnection) {
       await initialize();
       if (!scanTransactionActive) throw new Error("No active scan transaction to commit.");
       const touchedTimeframes = new Set(timeframes);
+      if (!Array.isArray(activeSymbols) || activeSymbols.length === 0
+          || activeSymbols.some((symbol) => typeof symbol !== "string" || !symbol.trim())) {
+        throw new TypeError("A non-empty, validated active MEXC symbol universe is required for scan finalization.");
+      }
+      const validatedActiveSymbols = [...new Set(activeSymbols)];
+      if (validatedActiveSymbols.length !== activeSymbols.length) {
+        throw new TypeError("The active MEXC symbol universe contains duplicates.");
+      }
       const dailyVwapCleanupOperations = [];
+      const inactiveSymbolCleanupOperations = [];
       const refreshOperations = [];
 
       for (const { timeframe, candleCloseTime } of refreshEntries) {
@@ -349,9 +358,9 @@ export function createLocalSqliteStore(sqliteConnection) {
         statement: "DELETE FROM mexc_daily_vwap_accumulator WHERE utc_date < ?",
         values: [vwapCutoffDate]
       });
-      const totalOperationCount = dailyVwapCleanupOperations.length + refreshOperations.length;
       const finalizationStartedAt = Date.now();
       const timingMetrics = {};
+      let removedSymbols = [];
       try {
         await serializeWrite(async () => {
           const runFinalizationStage = async (name, metricKey, operations) => {
@@ -364,6 +373,39 @@ export function createLocalSqliteStore(sqliteConnection) {
               timingMetrics[metricKey] = Date.now() - stageStartedAt;
             }
           };
+          throwIfAborted(signal);
+          onStage?.("بررسی و پاک‌سازی سوابق ارزهای حذف‌شده از MEXC");
+          const inactiveLookup = await sqliteConnection.query(
+            `SELECT symbol FROM (
+              SELECT symbol FROM mexc_harsi_ram
+              UNION SELECT symbol FROM mexc_harsi_calculation_state
+              UNION SELECT symbol FROM mexc_price_filter_candles
+              UNION SELECT symbol FROM mexc_daily_vwap_accumulator
+            ) stored_symbols`
+          );
+          const activeSymbolSet = new Set(validatedActiveSymbols);
+          removedSymbols = [...new Set((inactiveLookup.values || [])
+            .map((row) => row.symbol)
+            .filter((symbol) => typeof symbol === "string" && symbol.trim() && !activeSymbolSet.has(symbol)))];
+          const symbolTables = [
+            "mexc_harsi_ram",
+            "mexc_harsi_calculation_state",
+            "mexc_price_filter_candles",
+            "mexc_daily_vwap_accumulator"
+          ];
+          for (const symbol of removedSymbols) {
+            for (const table of symbolTables) {
+              inactiveSymbolCleanupOperations.push({
+                statement: `DELETE FROM ${table} WHERE symbol = ?`,
+                values: [symbol]
+              });
+            }
+          }
+          await runFinalizationStage(
+            "پاک‌سازی سوابق ارزهای حذف‌شده",
+            "inactiveSymbolCleanupMs",
+            inactiveSymbolCleanupOperations
+          );
           await runFinalizationStage("پاک‌سازی تجمیع‌گر VWAP روزانه", "dailyVwapCleanupMs", dailyVwapCleanupOperations);
           await runFinalizationStage("ذخیره زمان‌های به‌روزرسانی", "refreshStateWriteMs", refreshOperations);
           throwIfAborted(signal);
@@ -386,7 +428,8 @@ export function createLocalSqliteStore(sqliteConnection) {
         timingMetrics.totalFinalizationMs = Date.now() - finalizationStartedAt;
       }
       return {
-        operationCount: totalOperationCount,
+        operationCount: inactiveSymbolCleanupOperations.length + dailyVwapCleanupOperations.length + refreshOperations.length,
+        removedSymbols,
         timeframes: [...touchedTimeframes],
         timingMetrics: { ...timingMetrics }
       };
