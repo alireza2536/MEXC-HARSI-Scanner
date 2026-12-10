@@ -626,7 +626,7 @@ test("endpoint-specific request pacing enforces ticker and contract-detail limit
     await limiter(undefined, "/api/v1/contract/ticker");
     await limiter(undefined, "/api/v1/contract/ticker");
     const tickerMetrics = limiter.getMetrics();
-    assert.equal(tickerMetrics.currentGlobalSpacingMs >= 100, true);
+    assert.equal(tickerMetrics.currentGlobalSpacingMs, 50);
     assert.equal(tickerMetrics.globalQueueWaitTotalMs > 0, true);
     assert.equal(tickerMetrics.endpointPacingWaitTotalMs > 0, true);
     assert.equal(
@@ -738,11 +738,16 @@ test("a new cooldown invalidates queued reservations and preserves spacing after
 });
 
 
-test("adaptive request pacing never drops below 50ms", async () => {
+test("global request pacing stays fixed at 50ms", async () => {
   const { createMexcRequestLimiter } = await import("../src/mexc-client.js");
   const limiter = createMexcRequestLimiter();
+  for (let index = 0; index < 60; index += 1) {
+    limiter.recordResponseTime(2000);
+    limiter.recordSuccess(2000);
+  }
   const metrics = limiter.getMetrics();
-  assert.ok(metrics.currentGlobalSpacingMs >= 50);
+  assert.equal(metrics.currentGlobalSpacingMs, 50);
+  assert.equal(metrics.maxObservedGlobalSpacingMs, 50);
 });
 
 test("limiter reports configured and observed pacing plus actual request start intervals", async () => {
