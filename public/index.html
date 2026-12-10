@@ -1078,12 +1078,12 @@ function updateResultsColumns(){
   sortCell1h.hidden=false;
   heading4h.hidden=false; col4h.hidden=false;
   sortCell4h.hidden=false;
-  // Match the approved HARSI layout: coin column 24%, four timeframes 19% each.
-  coinCol.style.width="24%";
-  col5m.style.width="19%";
-  col15m.style.width="19%";
-  col1h.style.width="19%";
-  col4h.style.width="19%";
+  // Match the approved HARSI layout: coin column 28%, four timeframes 18% each.
+  coinCol.style.width="28%";
+  col5m.style.width="18%";
+  col15m.style.width="18%";
+  col1h.style.width="18%";
+  col4h.style.width="18%";
 }
 function updateResultsUpdateTimes(){
   const now=new Date();
@@ -1107,7 +1107,7 @@ function createResultRow(item,index){
   td.className="coin-card-cell";
   const card=document.createElement("div");
   card.className="coin-card";
-  card.style.gridTemplateColumns="24% repeat(4,19%)";
+  card.style.gridTemplateColumns="28% repeat(4,18%)";
   const coinCell=document.createElement("span");
   card.append(coinCell);
   for(let column=0;column<4;column++) card.append(document.createElement("span"));
