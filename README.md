@@ -117,19 +117,33 @@ SQLite روی دستگاه برای نگهداری نتایج و وضعیت‌ه
 
 ## ۱۰. ساختار فایل‌های مهم
 
-- `public/index.html`: ساختار رابط برنامه
-- `public/android-app.js`: رابط Android و هماهنگی چرخه اسکن
-- `src/local-scanner.js`: چرخه اسکن، دریافت و پردازش نمادها
-- `src/local-sqlite-store.js`: ذخیره ۱۸ خروجی HARSI در `mexc_harsi_ram` و نگهداری Daily VWAP
-- `src/candle-history-cache.js`: مدیریت تاریخچه موقت کندل‌ها
-- `src/harsi.js`: محاسبات HARSI
-- `src/vwap.js`: محاسبات Daily VWAP
-- `src/mexc-client.js`: ارتباط API و proxy
-- `android-native/BackgroundScanPlugin.java` و `android-native/HarsiScanService.java`: اجزای بومی Android برای اجرای پس‌زمینه
-- `tests/` و `test/`: مجموعه‌های تست؛ هم‌پوشانی احتمالی آن‌ها باید در ممیزی بررسی شود.
+### رابط برنامه و Android
+- `public/index.html`: ساختار رابط کاربری، جدول‌ها، فیلترها و کنترل‌های برنامه.
+- `public/android-app.js`: راه‌اندازی برنامه Android، هماهنگی چرخه اسکن، مدیریت وضعیت و اتصال به SQLite.
+- `android-native/BackgroundScanPlugin.java`: پل ارتباطی Java و رابط برنامه برای کنترل سرویس پس‌زمینه و وضعیت شبکه.
+- `android-native/HarsiScanService.java`: سرویس Foreground، اعلان پیشرفت و مدیریت Wake Lock.
+- `scripts/prepare-android-background.js`: نصب فایل‌های بومی، ثبت Plugin و تنظیم مجوزها و سرویس Android.
+- `capacitor.config.json`: تنظیمات Capacitor.
 
-این فهرست نقشه اولیه است؛ پس از ممیزی ارجاع‌ها و حذف کدهای بلااستفاده به‌روزرسانی خواهد شد.
+### محاسبات و اسکن
+- `src/local-scanner.js`: هماهنگی دریافت داده‌ها، محاسبه HARSI، Daily VWAP و پردازش نمادها.
+- `src/harsi.js`: محاسبات HARSI و وضعیت محاسبات افزایشی.
+- `src/vwap.js`: محاسبه Daily VWAP و ساخت تجمیع‌گر آن.
+- `src/live-candle-window.js`: تعیین محدوده زمانی کندل و تاریخچه موردنیاز.
+- `src/candle-history-cache.js`: اعتبارسنجی، ادغام و تقسیم محدوده تاریخچه کندل‌ها.
+- `src/adaptive-worker-controller.js`: کنترل تطبیقی تعداد Workerها.
 
+### ارتباط و ذخیره‌سازی
+- `src/mexc-client.js`: ارتباط با API صرافی، مسیرهای Direct و Proxy و محدودکننده درخواست‌ها.
+- `src/config.js`: تنظیمات آدرس‌ها، زمان انتظار و محدودیت درخواست‌ها.
+- `src/local-sqlite-store.js`: ساختار SQLite، مهاجرت‌ها و ذخیره وضعیت HARSI، خروجی‌ها، کندل‌های فیلتر قیمت و تجمیع‌گر Daily VWAP.
+
+### تشخیص و تست
+- `diagnostics/`: ابزارهای اعتبارسنجی Proxy، پارامترهای کندل و محدودکننده درخواست‌های خروجی.
+- `test/` و `tests/`: تست‌های محاسبات، اسکن، ذخیره‌سازی، ارتباط شبکه و رفتارهای برنامه.
+- `package.json`: وابستگی‌ها و فرمان‌های Build و Test.
+- `vite.config.js`: تنظیمات Build برنامه.
+- `.github/workflows/`: گردش‌کارهای خودکار تست و ساخت Android در GitHub Actions.
 ## ۱۱. نصب، تست و ساخت
 
 نیازمند Node.js نسخه ۲۲ یا بالاتر است.
