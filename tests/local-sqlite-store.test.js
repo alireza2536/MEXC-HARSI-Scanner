@@ -409,6 +409,40 @@ test("price-filter persistence keeps exactly the newest two candles after one or
   await store.rollbackScanTransaction();
 });
 
+test("scan finalization removes only inactive symbols from per-symbol tables transactionally", async () => {
+  const db = fakeConnection();
+  db.queryRows = [{ symbol: "DELISTED_USDT" }, { symbol: "ACTIVE_USDT" }];
+  const store = createLocalSqliteStore(db);
+  await store.initialize();
+  await store.beginScanTransaction();
+  const result = await store.commitScan({
+    timeframes: ["Min15"],
+    refreshEntries: [{ timeframe: "Min15", candleCloseTime: "2026-12-01T12:00:00.000Z" }],
+    serverNowIso: "2026-12-01T12:00:00.000Z",
+    activeSymbols: ["ACTIVE_USDT"]
+  });
+  const operations = db.sets.flatMap((batch) => batch.set);
+  const inactiveDeletes = operations.filter((operation) =>
+    operation.statement.startsWith("DELETE FROM") && operation.values?.[0] === "DELISTED_USDT"
+  );
+  assert.equal(inactiveDeletes.length, 4);
+  assert.deepEqual(inactiveDeletes.map((operation) => operation.statement.match(/DELETE FROM (\\w+)/)?.[1]).sort(), [
+    "mexc_daily_vwap_accumulator", "mexc_harsi_calculation_state", "mexc_harsi_ram", "mexc_price_filter_candles"
+  ]);
+  assert.deepEqual(result.removedSymbols, ["DELISTED_USDT"]);
+  assert.ok(!operations.some((operation) => operation.statement.startsWith("DELETE FROM mexc_timeframe_refresh_state")));
+  assert.deepEqual(db.events, ["begin", "commit"]);
+});
+
+test("scan finalization refuses missing or empty active symbol universes", async () => {
+  const store = createLocalSqliteStore(fakeConnection());
+  await store.initialize();
+  await store.beginScanTransaction();
+  await assert.rejects(store.commitScan({}), /validated active MEXC symbol universe/);
+  await assert.rejects(store.commitScan({ activeSymbols: [] }), /validated active MEXC symbol universe/);
+  await store.rollbackScanTransaction();
+});
+
 test("Daily VWAP and timeframe refresh metadata remain persisted independently", async () => {
   const db = fakeConnection();
   const store = createLocalSqliteStore(db);
