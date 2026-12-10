@@ -426,7 +426,7 @@ test("scan finalization removes only inactive symbols from per-symbol tables tra
     operation.statement.startsWith("DELETE FROM") && operation.values?.[0] === "DELISTED_USDT"
   );
   assert.equal(inactiveDeletes.length, 4);
-  assert.deepEqual(inactiveDeletes.map((operation) => operation.statement.match(/DELETE FROM (\\w+)/)?.[1]).sort(), [
+  assert.deepEqual(inactiveDeletes.map((operation) => operation.statement.match(/DELETE FROM (\w+)/)?.[1]).sort(), [
     "mexc_daily_vwap_accumulator", "mexc_harsi_calculation_state", "mexc_harsi_ram", "mexc_price_filter_candles"
   ]);
   assert.deepEqual(result.removedSymbols, ["DELISTED_USDT"]);
@@ -455,7 +455,8 @@ test("Daily VWAP and timeframe refresh metadata remain persisted independently",
   await store.commitScan({
     timeframes: ["Min15"],
     refreshEntries: [{ timeframe: "Min15", candleCloseTime: "2026-12-01T12:00:00.000Z" }],
-    serverNowIso: "2026-12-01T12:00:00.000Z"
+    serverNowIso: "2026-12-01T12:00:00.000Z",
+    activeSymbols: ["BTC_USDT"]
   });
   const sql = db.sets.flatMap((batch) => batch.set).map((op) => op.statement).join("\n");
   assert.match(sql, /INSERT INTO mexc_daily_vwap_accumulator/);
