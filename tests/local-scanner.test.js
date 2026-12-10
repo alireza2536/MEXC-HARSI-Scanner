@@ -274,7 +274,7 @@ test("daily VWAP is computed only from valid fully closed 15m candles", async ()
 });
 
 
-test("empty Min5 history is reported as a new coin, not a failed contract", async () => {
+test("empty Min5 history is reported as missing timeframe history, not a new listing or failed contract", async () => {
   const nowMs = Date.parse("2026-12-01T12:05:00.000Z");
   const calls = [];
   const store = { async initialize() {} };
@@ -298,9 +298,9 @@ test("empty Min5 history is reported as a new coin, not a failed contract", asyn
   assert.equal(summary.failedContracts, 0);
   assert.equal(summary.skippedContracts, 1);
   assert.equal(summary.errors.length, 1);
-  assert.equal(summary.errors[0].category, "insufficient_history");
+  assert.equal(summary.errors[0].category, "history_missing");
   assert.equal(summary.errors[0].symbol, "RITUAL_USDT");
-  assert.equal(summary.errorCounts.insufficient_history, 1);
+  assert.equal(summary.errorCounts.history_missing, 1);
 });
 
 
