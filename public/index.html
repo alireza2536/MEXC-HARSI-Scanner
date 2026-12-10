@@ -905,9 +905,14 @@ function isNewCoinEntry(item){
 }
 function renderNewCoins(errors){
   const entries=(Array.isArray(errors)?errors:[]).filter(isNewCoinEntry);
-  const unique=new Map(entries.map(item=>[
-    String(item.category||"history")+"|"+String(item.symbol||"").toUpperCase(),item
-  ]));
+  const priority={new_listing:4,contract_inactive:4,contract_reactivated:4,insufficient_history:1,empty_candle_response:1};
+  const unique=new Map();
+  for(const item of entries){
+    const symbol=String(item.symbol||"").trim().toUpperCase();
+    if(!symbol)continue;
+    const previous=unique.get(symbol);
+    if(!previous||(priority[item.category]||0)>(priority[previous.category]||0))unique.set(symbol,item);
+  }
   const items=[...unique.values()].sort((a,b)=>String(a.symbol).localeCompare(String(b.symbol)));
   const newCount=items.filter(item=>["new_listing","insufficient_history","empty_candle_response"].includes(String(item.category||""))).length;
   const inactiveCount=items.filter(item=>item.category==="contract_inactive").length;
