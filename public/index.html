@@ -323,7 +323,7 @@
   const renderLogs = () => {
     const allErrors = Array.isArray(lastScanErrors) ? lastScanErrors : [];
     const coinErrors = allErrors.filter(item =>
-      item && item.symbol && item.symbol !== "برنامه" && item.category !== "insufficient_history"
+      item && item.symbol && item.symbol !== "برنامه" && !["insufficient_history","history_missing"].includes(item.category)
     );
     const generalErrors = allErrors.filter(item =>
       item && (!item.symbol || item.symbol === "برنامه") && item.category !== "insufficient_history"
@@ -888,7 +888,7 @@ function addDisplayError(message){
 }
 let lastScanErrors=[];
 let lastErrorCounts={};
-const errorCategoryLabels={mexc_limit:"محدودیت درخواست MEXC",timeout:"پایان مهلت (Timeout)",network:"خطای شبکه",invalid_data:"داده یا پاسخ نامعتبر",storage:"خطای ذخیره‌سازی",mexc_api:"خطای API مکسی",other:"سایر خطاها"};
+const errorCategoryLabels={history_missing:"تاریخچه کندلی در این تایم‌فریم موجود نیست",mexc_limit:"محدودیت درخواست MEXC",timeout:"پایان مهلت (Timeout)",network:"خطای شبکه",invalid_data:"داده یا پاسخ نامعتبر",storage:"خطای ذخیره‌سازی",mexc_api:"خطای API مکسی",other:"سایر خطاها"};
 function isNewCoinEntry(item){
   if(!item||typeof item!=="object")return false;
   const category=String(item.category||"").toLowerCase();
@@ -900,8 +900,9 @@ function isNewCoinEntry(item){
     || category==="empty_candle_response"
     || item.newlyListedSymbol===true
     || item.emptyCandleResponse===true
+    || (category==="history_missing" && item.officialNewListing===true)
     || (String(item.stage||"").toLowerCase()==="history"
-      && /(no candle history|newly listed|empty candle)/.test(message));
+      && /(newly listed)/.test(message));
 }
 function renderNewCoins(errors){
   const entries=(Array.isArray(errors)?errors:[]).filter(isNewCoinEntry);
