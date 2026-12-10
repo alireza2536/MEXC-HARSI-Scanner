@@ -354,9 +354,11 @@ export async function getLocalHistoricalCandles(mexc, symbol, currentOpen, signa
     }
   }
   if (downloaded.length === 0) {
-    const error = new Error(`No candle history available for newly listed symbol ${symbol}`);
+    // Empty history is timeframe-specific evidence only. Listing status is
+    // determined from the official contract registry during scan finalization.
+    const error = new Error(`No candle history available for ${symbol} on ${timeframe}`);
     error.emptyCandleResponse = true;
-    error.newlyListedSymbol = true;
+    error.historyMissing = true;
     throw error;
   }
   const availableCandles = mergeCandleHistory([], downloaded, historyLimit);
@@ -787,23 +789,22 @@ export async function runLocalHarsiScan({ mexc, store, maxPrice, nowMs, eligible
           onFatalError?.(error);
           throw error;
         }
-        if (error?.newlyListedSymbol === true || error?.emptyCandleResponse === true) {
-          // A contract with no candle history is a new coin, not a scan error.
-          // Keep it in the existing insufficient_history channel so the UI
-          // displays it under "ارزهای جدید" and excludes it from failed counts.
+        if (error?.historyMissing === true || error?.emptyCandleResponse === true) {
+          // Missing candles in one timeframe do not prove a new listing.
+          // Keep this separate from official new-listing events and real failures.
           skippedContracts += 1;
           const item = {
-            symbol: contract.symbol, timeframe, category: "insufficient_history",
-            message: "No candle history available; treated as a newly listed symbol",
+            symbol: contract.symbol, timeframe, category: "history_missing",
+            message: "No candle history is available for this timeframe; listing status is unchanged.",
             stage: "history"
           };
-          errorCounts.insufficient_history = (errorCounts.insufficient_history || 0) + 1;
+          errorCounts.history_missing = (errorCounts.history_missing || 0) + 1;
           if (errors.length < 100) {
             errors.push(item);
             progressErrorsSnapshot = Object.freeze(errors.map((entry) => Object.freeze({ ...entry })));
           }
           progressErrorCountsSnapshot = Object.freeze({ ...errorCounts });
-          log("local_contract_new_coin", { symbol: contract.symbol, timeframe });
+          log("local_contract_history_missing", { symbol: contract.symbol, timeframe });
         } else if (error?.scanPersistenceFailure) {
           persistenceError = error;
           failedContracts += 1;
