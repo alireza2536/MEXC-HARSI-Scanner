@@ -1519,6 +1519,9 @@ function render(job){
       ? job.progress.resultsDelta
       : (Array.isArray(job.progress.results)?job.progress.results:[]);
     if(progressResults.length){
+      // Min15 progress rows already carry the calculated daily VWAP. Keep the
+      // dedicated table in sync during the scan instead of waiting for summary.
+      syncVwapResults(progressResults.filter(item=>item.timeframe==="Min15"));
       let resultsChanged=false;
       const changedSymbols=new Set();
       for(const item of progressResults){
@@ -1542,7 +1545,10 @@ function render(job){
     scanErrorCounts=summary.errorCounts||{};
     const summaryResults=Array.isArray(summary.results)?summary.results:[];
     const summaryVwapResults=Array.isArray(summary.vwapResults)?summary.vwapResults:[];
-    syncVwapResults(summaryVwapResults,{replace:true});
+    // Prefer the dedicated dataset, but recover values from Min15 result rows
+    // too. This keeps the table populated if a status snapshot omits vwapResults.
+    const summaryMin15VwapResults=summaryResults.filter(item=>item.timeframe==="Min15");
+    syncVwapResults([...summaryVwapResults,...summaryMin15VwapResults],{replace:true});
     const summaryByKey=new Map(summaryResults.map(item=>[String(item.timeframe)+"|"+String(item.symbol).toUpperCase(),item]));
     let summaryResultsChanged=latestResultsByKey.size!==summaryByKey.size;
     if(!summaryResultsChanged){
