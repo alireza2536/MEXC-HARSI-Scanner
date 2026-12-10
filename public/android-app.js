@@ -504,7 +504,10 @@ async function startAndroidLocalAppOnce({ onStatus } = {}) {
       publish();
       const preparationStartedAt = Date.now();
       console.info("[Harsi startup] requesting fresh active MEXC contract universe");
-      const activeContractSymbols = await sharedMexc.getActiveUsdtContractSymbols();
+      const contractDetails = await sharedMexc.getUsdtContractDetails();
+      const activeContractSymbols = contractDetails
+        .filter((contract) => Number(contract.state) === 0)
+        .map((contract) => contract.symbol);
       const allEligibleContracts = await sharedMexc.getEligibleUsdtContracts(config.maxPrice);
       // Process the complete eligible USDT-M contract universe returned by MEXC.
       const eligibleContracts = allEligibleContracts;
@@ -763,7 +766,8 @@ async function startAndroidLocalAppOnce({ onStatus } = {}) {
         timeframes: summaries.map((summary) => summary.timeframe),
         refreshEntries: completedRefreshTimes,
         serverNowIso: new Date(serverNowMs).toISOString(),
-        activeSymbols: activeContractSymbols
+        activeSymbols: activeContractSymbols,
+        contractDetails
       }, controller.signal, {
         onStage: (stage) => {
           if (controller.signal.aborted) return;
@@ -896,9 +900,25 @@ async function startAndroidLocalAppOnce({ onStatus } = {}) {
         updatedContracts: summaries.reduce((sum, item) => sum + item.updatedContracts, 0),
         failedContracts: Math.max(0, ...summaries.map((item) => Number(item.failedContracts) || 0)),
         skippedContracts: Math.max(0, ...summaries.map((item) => Number(item.skippedContracts) || 0)),
-        errors: [...new Map(summaries.flatMap((item) => item.errors || []).map((item) =>
-          [String(item.timeframe) + "|" + String(item.symbol).toUpperCase() + "|" + (item.stage || "scan"), item]
-        )).values()].slice(0, 100),
+        errors: [...new Map([
+          ...summaries.flatMap((item) => item.errors || []),
+          ...(finalizationResult.newListings || []).map((symbol) => ({ category: "new_listing", symbol, message: "قرارداد جدید در فهرست رسمی MEXC شناسایی شد." })),
+          ...(finalizationResult.inactiveContracts || []).map((item) => ({ category: "contract_inactive", symbol: item.symbol, message: item.state === -1 ? "نماد از فهرست قراردادهای MEXC ناپدید شده است." : "وضعیت قرارداد در MEXC تغییر کرده است (state=" + item.state + ")." })),
+          ...(finalizationResult.reactivatedContracts || []).map((symbol) => ({ category: "contract_reactivated", symbol, message: "قرارداد دوباره در وضعیت فعال قرار گرفت." }))
+        ].map((item) => [String(item.category || "") + "|" + String(item.symbol || "").toUpperCase() + "|" + (item.stage || "scan"), item])).values()].slice(0, 150),
+        marketChanges: [
+          ...(finalizationResult.newListings || []).map((symbol) => ({
+            category: "new_listing", symbol, message: "قرارداد جدید در فهرست رسمی MEXC شناسایی شد."
+          })),
+          ...(finalizationResult.inactiveContracts || []).map((item) => ({
+            category: "contract_inactive", symbol: item.symbol,
+            message: item.state === -1 ? "نماد از فهرست قراردادهای MEXC ناپدید شده است."
+              : "وضعیت قرارداد در MEXC تغییر کرده است (state=" + item.state + ")."
+          })),
+          ...(finalizationResult.reactivatedContracts || []).map((symbol) => ({
+            category: "contract_reactivated", symbol, message: "قرارداد دوباره در وضعیت فعال قرار گرفت."
+          }))
+        ],
         errorCounts: summaries.reduce((counts, item) => {
           for (const [category, count] of Object.entries(item.errorCounts || {})) {
             counts[category] = (counts[category] || 0) + (Number(count) || 0);
