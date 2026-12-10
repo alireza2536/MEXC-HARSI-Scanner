@@ -583,6 +583,7 @@ async function startAndroidLocalAppOnce({ onStatus } = {}) {
         return {
           ...delta, routes, failureCategories, failureSamples,
           retryAfterSamples: (after.retryAfterSamples || []).filter((sample) => Number(sample.timestamp) >= startedAt).slice(-12),
+          retryAfterDelayMaxMs: after.retryAfterDelayMaxMs || 0,
           responseTimeAverageMs: responseCount > 0
             ? Number((delta.responseTimeTotalMs / responseCount).toFixed(1)) : 0,
           responseTimeMaxMs: after.responseTimeMaxMs,
