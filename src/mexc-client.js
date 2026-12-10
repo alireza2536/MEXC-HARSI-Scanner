@@ -195,7 +195,7 @@ export function createMexcRequestLimiter() {
   let nextProbeRequestAt = 0;
   let cooldownUntil = 0;
   let cooldownRevision = 0;
-  let currentGlobalSpacingMs = Math.max(50, Number(config.requestSpacingMs) || 50);
+  let currentGlobalSpacingMs = 50;
   let scanInitialGlobalSpacingMs = currentGlobalSpacingMs;
   let minObservedGlobalSpacingMs = currentGlobalSpacingMs;
   let maxObservedGlobalSpacingMs = currentGlobalSpacingMs;
@@ -277,7 +277,7 @@ export function createMexcRequestLimiter() {
   };
 
   const setGlobalSpacing = (nextSpacingMs, reason) => {
-    const next = Math.max(50, Math.min(1000, Number(nextSpacingMs) || 50));
+    const next = 50; // Keep the requested 50ms global spacing; cooldowns still protect against API pressure.
     if (next === currentGlobalSpacingMs) return;
     const previous = currentGlobalSpacingMs;
     currentGlobalSpacingMs = next;
