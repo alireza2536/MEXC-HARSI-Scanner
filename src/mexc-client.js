@@ -216,6 +216,7 @@ export function createMexcRequestLimiter() {
   const directRouteHealth = new Map();
   const failureCategories = Object.create(null);
   const failureSamples = [];
+  const retryAfterSamples = [];
   const routeStats = {
     direct: { attempts: 0, successes: 0, failures: 0, responseTimeTotalMs: 0, responseTimeMaxMs: 0 },
     proxy: { attempts: 0, successes: 0, failures: 0, responseTimeTotalMs: 0, responseTimeMaxMs: 0 }
@@ -237,6 +238,11 @@ export function createMexcRequestLimiter() {
     failedAttempts: 0,
     pressureFailures: 0,
     rateLimitResponses: 0,
+    retryAfterHeaderCount: 0,
+    retryAfterDelayTotalMs: 0,
+    retryAfterDelayMaxMs: 0,
+    retryAfterExtendedCooldownCount: 0,
+    retryAfterExtraDelayTotalMs: 0,
     responseTimeTotalMs: 0,
     responseTimeMaxMs: 0,
     limiterWaitTotalMs: 0,
@@ -478,6 +484,25 @@ export function createMexcRequestLimiter() {
     metrics.rateLimitResponses += 1;
     windowRateLimits += 1;
   };
+  waitForRequestSlot.recordRetryAfter = ({ headerValue, delayMs, configuredCooldownMs, details = {} } = {}) => {
+    if (headerValue === null || headerValue === undefined || String(headerValue).trim() === "") return;
+    const delay = Math.max(0, Number(delayMs) || 0);
+    const configured = Math.max(0, Number(configuredCooldownMs) || 0);
+    const extra = Math.max(0, delay - configured);
+    metrics.retryAfterHeaderCount += 1;
+    metrics.retryAfterDelayTotalMs += delay;
+    metrics.retryAfterDelayMaxMs = Math.max(metrics.retryAfterDelayMaxMs, delay);
+    if (extra > 0) {
+      metrics.retryAfterExtendedCooldownCount += 1;
+      metrics.retryAfterExtraDelayTotalMs += extra;
+    }
+    retryAfterSamples.push({
+      timestamp: Date.now(), headerValue: String(headerValue).slice(0, 80),
+      delayMs: delay, configuredCooldownMs: configured, extraDelayMs: extra,
+      ...details
+    });
+    if (retryAfterSamples.length > 12) retryAfterSamples.splice(0, retryAfterSamples.length - 12);
+  };
   waitForRequestSlot.recordResponseTime = (milliseconds) => {
     const elapsed = Math.max(0, Number(milliseconds) || 0);
     metrics.responseTimeTotalMs += elapsed;
@@ -487,6 +512,7 @@ export function createMexcRequestLimiter() {
     ...metrics,
     failureCategories: { ...failureCategories },
     failureSamples: failureSamples.map((sample) => ({ ...sample })),
+    retryAfterSamples: retryAfterSamples.map((sample) => ({ ...sample })),
     routes: Object.fromEntries(Object.entries(routeStats).map(([route, values]) => [route, { ...values }])),
     currentGlobalSpacingMs,
     initialGlobalSpacingMs: scanInitialGlobalSpacingMs,
@@ -508,6 +534,7 @@ export function createMexcRequestLimiter() {
     for (const key of Object.keys(metrics)) metrics[key] = 0;
     for (const key of Object.keys(failureCategories)) delete failureCategories[key];
     failureSamples.length = 0;
+    retryAfterSamples.length = 0;
     for (const route of Object.values(routeStats)) {
       for (const key of Object.keys(route)) route[key] = 0;
     }
@@ -979,8 +1006,15 @@ export class MexcClient {
             if (response.status === 429) this.waitForRequestSlot.recordRateLimit?.();
           }
           if (response.status === 429 && !routeProbe) {
+            const retryAfterHeader = response.headers?.get?.("retry-after") || null;
+            const retryAfterMs = getRetryAfterMs(response);
+            this.waitForRequestSlot.recordRetryAfter?.({
+              headerValue: retryAfterHeader, delayMs: retryAfterMs,
+              configuredCooldownMs: config.rateLimitCooldownMs,
+              details: { route: requestRoute, path, status: response.status }
+            });
             this.waitForRequestSlot.deferFor?.(
-              Math.max(config.rateLimitCooldownMs, getRetryAfterMs(response))
+              Math.max(config.rateLimitCooldownMs, retryAfterMs)
             );
           }
           if (![429, 500, 502, 503, 504].includes(response.status) || attempt === effectiveMaxAttempts - 1) {
@@ -1021,8 +1055,19 @@ export class MexcClient {
             // are surfaced instead of generating a long retry storm.
             if (!routeProbe) {
               this.waitForRequestSlot.recordRateLimit?.();
+              const retryAfterHeader = response.headers?.get?.("retry-after") || null;
+              const retryAfterMs = getRetryAfterMs(response);
+              this.waitForRequestSlot.recordRetryAfter?.({
+                headerValue: retryAfterHeader, delayMs: retryAfterMs,
+                configuredCooldownMs: config.rateLimitCooldownMs,
+                details: {
+                  route: requestRoute, path, status: response.status,
+                  symbol: path.includes("/kline/") ? decodeURIComponent(path.split("/").at(-1) || "") : null,
+                  timeframe: params.interval || null
+                }
+              });
               this.waitForRequestSlot.deferFor?.(
-                Math.max(config.rateLimitCooldownMs, getRetryAfterMs(response))
+                Math.max(config.rateLimitCooldownMs, retryAfterMs)
               );
             }
             if (!routeProbe && !failureRecorded) {
