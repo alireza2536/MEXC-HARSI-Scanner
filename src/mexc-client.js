@@ -1295,7 +1295,7 @@ export class MexcClient {
     return Number(data);
   }
 
-  async getActiveUsdtContractSymbols() {
+  async getUsdtContractDetails() {
     const validateContracts = (data) => {
       if (!Array.isArray(data) || data.length === 0
           || data.some((item) => !item || typeof item !== "object"
@@ -1304,37 +1304,47 @@ export class MexcClient {
         throw new Error("MEXC returned an invalid, incomplete or duplicate contract list.");
       }
       const activeUsdtContracts = data.filter((contract) => (
-        contract.quoteCoin === "USDT"
-        && contract.settleCoin === "USDT"
-        && Number(contract.state) === 0
-        && !isNonCryptoInstrument(contract)
+        contract.quoteCoin === "USDT" && contract.settleCoin === "USDT"
+        && Number(contract.state) === 0 && !isNonCryptoInstrument(contract)
       ));
       if (activeUsdtContracts.length === 0) {
         throw new Error("MEXC returned no active USDT crypto contracts; inactive-symbol cleanup was refused.");
       }
     };
-    // Delisting cleanup must never use the ten-minute metadata cache or ticker
-    // results: fetch and validate the complete exchange contract list every scan.
+    // Always fetch the complete contract list: it is the source of truth for
+    // new listings and state transitions, never the ticker or candle response.
     const startedAt = Date.now();
     const contractsData = await this.#get("/api/v1/contract/detail", {}, {
       validateData: validateContracts
     });
     contractDetailsCache = contractsData;
     contractDetailsExpiresAt = Date.now() + 10 * 60 * 1000;
-    const symbols = contractsData
+    const contracts = contractsData
       .filter((contract) => contract.quoteCoin === "USDT"
-        && contract.settleCoin === "USDT"
-        && Number(contract.state) === 0
-        && !isNonCryptoInstrument(contract))
-      .map((contract) => contract.symbol);
+        && contract.settleCoin === "USDT" && !isNonCryptoInstrument(contract))
+      .map((contract) => ({
+        symbol: contract.symbol,
+        state: Number(contract.state),
+        isNew: contract.isNew === true,
+        createTime: Number.isFinite(Number(contract.createTime)) ? Number(contract.createTime) : null,
+        openingTime: Number.isFinite(Number(contract.openingTime)) ? Number(contract.openingTime) : null,
+        baseCoin: typeof contract.baseCoin === "string" ? contract.baseCoin : null
+      }));
     console.info(JSON.stringify({
-      event: "mexc_active_contract_universe",
+      event: "mexc_contract_universe",
       elapsedMs: Date.now() - startedAt,
       contractCount: contractsData.length,
-      activeUsdtCryptoCount: symbols.length,
+      usdtCryptoCount: contracts.length,
+      activeUsdtCryptoCount: contracts.filter((item) => item.state === 0).length,
       cacheBypassed: true
     }));
-    return symbols;
+    return contracts;
+  }
+
+  async getActiveUsdtContractSymbols() {
+    return (await this.getUsdtContractDetails())
+      .filter((contract) => contract.state === 0)
+      .map((contract) => contract.symbol);
   }
 
   async getEligibleUsdtContracts(maxPrice) {
