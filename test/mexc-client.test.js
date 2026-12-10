@@ -483,6 +483,37 @@ test("contract discovery accepts a valid single-object ticker and fetches only m
   }
 });
 
+test("active contract universe always bypasses metadata cache and validates the full response", async () => {
+  const originalFetch = globalThis.fetch;
+  const { clearMexcContractDetailsCache } = await import("../src/mexc-client.js");
+  clearMexcContractDetailsCache();
+  let detailCalls = 0;
+  globalThis.fetch = async (url) => {
+    const parsed = new URL(url);
+    if (parsed.pathname.endsWith("/detail")) {
+      detailCalls += 1;
+      return new Response(JSON.stringify({ success: true, data: [
+        { symbol: "ACTIVE_USDT", baseCoin: "ACTIVE", quoteCoin: "USDT", settleCoin: "USDT", state: 0 },
+        { symbol: "PAUSED_USDT", baseCoin: "PAUSED", quoteCoin: "USDT", settleCoin: "USDT", state: 1 },
+        { symbol: "ACTIVE2_USDT", baseCoin: "ACTIVE2", quoteCoin: "USDT", settleCoin: "USDT", state: 0 }
+      ]}), { status: 200, headers: { "content-type": "application/json" } });
+    }
+    throw new Error("Ticker endpoint must not be requested for the active universe.");
+  };
+  try {
+    const client = createDirectReadyClient({ requestLimiter: async () => {} });
+    await client.getEligibleUsdtContracts(10).catch(() => {});
+    const symbols = await client.getActiveUsdtContractSymbols();
+    const repeated = await client.getActiveUsdtContractSymbols();
+    assert.deepEqual(symbols, ["ACTIVE_USDT", "ACTIVE2_USDT"]);
+    assert.deepEqual(repeated, symbols);
+    assert.equal(detailCalls, 3, "each active-universe check fetches fresh contract details");
+  } finally {
+    clearMexcContractDetailsCache();
+    globalThis.fetch = originalFetch;
+  }
+});
+
 test("contract metadata is cached for repeat scans while tickers are refreshed", async () => {
   const originalFetch = globalThis.fetch;
   const { clearMexcContractDetailsCache } = await import("../src/mexc-client.js");
