@@ -62,6 +62,24 @@ test("newly listed symbols use fewer candles than the configured maximum", async
   assert.equal(result.availableCandles.length, 2);
 });
 
+test("backfill reports exact remaining missing candles and ranges for a partial new-symbol history", async () => {
+  const interval = SECONDS.Min15;
+  const currentOpen = 1_800_000_000;
+  const latest = makeCandles("PARTIAL_USDT", currentOpen - interval, 1, interval);
+  const metrics = {};
+  const result = await getLocalHistoricalCandles(
+    { async getCandles() { return latest; } },
+    "PARTIAL_USDT", currentOpen, undefined, "Min15", interval, metrics
+  );
+  assert.equal(result.availableCandles.length, 1);
+  assert.equal(metrics.historyExpectedCandles, 4000);
+  assert.equal(metrics.historyMissingCandles, 3999);
+  assert.equal(metrics.historyRemainingMissingCandles, 3999);
+  assert.equal(metrics.historyRemainingMissingRanges, 1);
+  assert.equal(metrics.historySymbolsWithRemainingMissingCandles, 1);
+  assert.equal(metrics.historyIncompleteSymbols, 1);
+});
+
 test("one available candle is retained for single-candle HARSI calculation", async () => {
   const interval = SECONDS.Min5;
   const currentOpen = 1_800_000_000;
