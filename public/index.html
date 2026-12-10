@@ -28,15 +28,15 @@
     .timeframe-progress{display:flex;align-items:flex-start;justify-content:space-between;gap:8px;width:100%;margin-top:10px;direction:rtl;flex-wrap:nowrap;font-size:12px;font-weight:700;font-variant-numeric:tabular-nums}.timeframe-progress[hidden]{display:none}.timeframe-progress-item{display:flex;flex:1;min-width:0;flex-direction:column;align-items:center;gap:2px;white-space:nowrap;text-align:center;color:#9fb0c7}.timeframe-progress-item.is-active,.timeframe-progress-item.is-completed{color:#22c55e}
     #message{margin:0;color:#e5edf8;text-align:right;font-size:15px}
     #errorCount{color:#ff9999;white-space:nowrap;font-weight:700;font-size:15px}
-    .table-wrap{width:100%;max-width:100%;overflow-x:hidden}#resultsTable{width:100%;min-width:0;max-width:100%;table-layout:fixed}table{width:100%;border-collapse:collapse;table-layout:fixed;min-width:0}th,td{width:25%;min-width:0;text-align:center;padding:8px 2px;border-bottom:1px solid #26364d;font-size:12px;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}th{color:#9fb0c7}th:first-child,td:first-child{text-align:center}
+    .table-wrap{width:100%;max-width:100%;overflow-x:hidden}#resultsTable{width:100%;min-width:0;max-width:100%;table-layout:fixed}table{width:100%;border-collapse:collapse;table-layout:fixed;min-width:0}th,td{width:20%;min-width:0;text-align:center;padding:8px 2px;border-bottom:1px solid #26364d;font-size:12px;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}th{color:#9fb0c7}th:first-child,td:first-child{text-align:center}
     /* Use the same five-column grid for headers and result cards so every timeframe shares identical column boundaries. */
     #resultsTable thead{display:block;width:100%}
-    #resultsTable thead tr{display:grid;grid-template-columns:30% repeat(4,minmax(0,1fr));width:100%;box-sizing:border-box}
+    #resultsTable thead tr{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));width:100%;box-sizing:border-box}
     #resultsTable thead th{display:block;width:auto;min-width:0;padding-left:0;padding-right:0;box-sizing:border-box}
     #rows{display:block;width:100%}
     #rows tr{display:block;width:100%;box-sizing:border-box}
     #rows td.coin-card-cell{display:block;box-sizing:border-box;width:100%;padding:3px 0;border-bottom:0}
-    .coin-card{display:grid;grid-template-columns:30% repeat(4,minmax(0,1fr));width:100%;min-width:0;align-items:center;gap:0;padding:6px 0;border:1px solid #26364d;border-radius:8px;text-align:center;font-size:12px;font-variant-numeric:tabular-nums;box-sizing:border-box}
+    .coin-card{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));width:100%;min-width:0;align-items:center;gap:0;padding:6px 0;border:1px solid #26364d;border-radius:8px;text-align:center;font-size:12px;font-variant-numeric:tabular-nums;box-sizing:border-box}
     .coin-card.alt{background:#26364d}
     .coin-card > span{min-width:0;text-align:center}.coin-card > span:first-child{white-space:nowrap;overflow:visible;font-size:var(--coin-name-size,12px);font-weight:600;letter-spacing:-.25px}
     .ha-positive{color:#22c55e;font-weight:700}
@@ -254,7 +254,7 @@
       <div class="results-toolbar">
         <input id="coinSearch" class="coin-search" type="search" inputmode="text" autocomplete="off" spellcheck="false" placeholder="جستجوی نام ارز" aria-label="جستجوی نام ارز">
       </div>
-        <table id="resultsTable"><colgroup><col id="coinCol" style="width:30%"><col id="col5m" style="width:17.5%"><col id="col15m" style="width:17.5%"><col id="col1h" style="width:17.5%"><col id="col4h" style="width:17.5%"></colgroup><thead><tr><th>نام ارز</th><th id="heading5m"><div class="results-heading"><span>5m</span><small id="time5m" class="results-update-time">—</small></div></th><th id="heading15m"><div class="results-heading"><span>15m</span><small id="time15m" class="results-update-time">—</small></div></th><th id="heading1h"><div class="results-heading"><span>1h</span><small id="time1h" class="results-update-time">—</small></div></th><th id="heading4h"><div class="results-heading"><span>4h</span><small id="time4h" class="results-update-time">—</small></div></th></tr><tr class="results-sort-row"><th></th><th id="sortCell5m"><button id="sort5m" class="ha-sort-toggle" type="button" aria-label="مرتب‌سازی نزولی 5m" title="مرتب‌سازی نزولی 5m">↓</button></th><th id="sortCell15m"><button id="sort15m" class="ha-sort-toggle" type="button" aria-label="مرتب‌سازی نزولی 15m" title="مرتب‌سازی نزولی 15m">↓</button></th><th id="sortCell1h"><button id="sort1h" class="ha-sort-toggle" type="button" aria-label="مرتب‌سازی نزولی 1h" title="مرتب‌سازی نزولی 1h">↓</button></th><th id="sortCell4h"><button id="sort4h" class="ha-sort-toggle" type="button" aria-label="مرتب‌سازی نزولی 4h" title="مرتب‌سازی نزولی 4h">↓</button></th></tr></thead>
+        <table id="resultsTable"><colgroup><col id="coinCol" style="width:20%"><col id="col5m" style="width:20%"><col id="col15m" style="width:20%"><col id="col1h" style="width:20%"><col id="col4h" style="width:20%"></colgroup><thead><tr><th>نام ارز</th><th id="heading5m"><div class="results-heading"><span>5m</span><small id="time5m" class="results-update-time">—</small></div></th><th id="heading15m"><div class="results-heading"><span>15m</span><small id="time15m" class="results-update-time">—</small></div></th><th id="heading1h"><div class="results-heading"><span>1h</span><small id="time1h" class="results-update-time">—</small></div></th><th id="heading4h"><div class="results-heading"><span>4h</span><small id="time4h" class="results-update-time">—</small></div></th></tr><tr class="results-sort-row"><th></th><th id="sortCell5m"><button id="sort5m" class="ha-sort-toggle" type="button" aria-label="مرتب‌سازی نزولی 5m" title="مرتب‌سازی نزولی 5m">↓</button></th><th id="sortCell15m"><button id="sort15m" class="ha-sort-toggle" type="button" aria-label="مرتب‌سازی نزولی 15m" title="مرتب‌سازی نزولی 15m">↓</button></th><th id="sortCell1h"><button id="sort1h" class="ha-sort-toggle" type="button" aria-label="مرتب‌سازی نزولی 1h" title="مرتب‌سازی نزولی 1h">↓</button></th><th id="sortCell4h"><button id="sort4h" class="ha-sort-toggle" type="button" aria-label="مرتب‌سازی نزولی 4h" title="مرتب‌سازی نزولی 4h">↓</button></th></tr></thead>
         <tbody id="rows"></tbody></table>
     </details>
     <details class="vwap-filter" id="vwapTableSection" aria-label="جدول VWAP روزانه">
@@ -1066,13 +1066,12 @@ function updateResultsColumns(){
   sortCell1h.hidden=false;
   heading4h.hidden=false; col4h.hidden=false;
   sortCell4h.hidden=false;
-  // Keep the header columns exactly aligned with each result card:
-  // 30% for the symbol and 17.5% for each of the four timeframes.
-  coinCol.style.width="30%";
-  col5m.style.width="17.5%";
-  col15m.style.width="17.5%";
-  col1h.style.width="17.5%";
-  col4h.style.width="17.5%";
+  // All five result columns use the same width.
+  coinCol.style.width="20%";
+  col5m.style.width="20%";
+  col15m.style.width="20%";
+  col1h.style.width="20%";
+  col4h.style.width="20%";
 }
 function updateResultsUpdateTimes(){
   const now=new Date();
@@ -1094,7 +1093,7 @@ function createResultRow(item,index){
   td.className="coin-card-cell";
   const card=document.createElement("div");
   card.className="coin-card";
-  card.style.gridTemplateColumns="30% repeat(4,minmax(0,1fr))";
+  card.style.gridTemplateColumns="repeat(5,minmax(0,1fr))";
   const coinCell=document.createElement("span");
   card.append(coinCell);
   for(let column=0;column<4;column++) card.append(document.createElement("span"));
