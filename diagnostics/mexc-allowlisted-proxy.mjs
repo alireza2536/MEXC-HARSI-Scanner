@@ -49,6 +49,7 @@ function applyCors(request, response) {
   response.setHeader("vary", "Origin");
   response.setHeader("access-control-allow-methods", "GET, OPTIONS");
   response.setHeader("access-control-allow-headers", "Accept");
+  response.setHeader("access-control-expose-headers", "Retry-After");
   response.setHeader("access-control-max-age", "600");
   return true;
 }
@@ -174,6 +175,10 @@ async function proxyRequest(path, url, response) {
       "cache-control": "no-store",
       "x-content-type-options": "nosniff"
     };
+    // Forward MEXC's retry instruction to browser clients, including API-level
+    // rate limits returned with HTTP 200. CORS exposes the header above.
+    const retryAfter = upstream.headers.get("retry-after");
+    if (retryAfter) headers["retry-after"] = retryAfter;
     if (ttl && upstream.ok) {
       cache.set(key, { status: upstream.status, headers, body, expiresAt: Date.now() + ttl });
       if (cache.size > 500) {
