@@ -499,7 +499,8 @@ async function startAndroidLocalAppOnce({ onStatus } = {}) {
       currentProgress = { stage: "preparing", processed: 0, total: 0, remaining: 0, updated: 0, failed: 0, errors: [], errorCounts: {}, results: [], diagnostics: [] };
       publish();
       const preparationStartedAt = Date.now();
-      console.info("[Harsi startup] requesting eligible contracts");
+      console.info("[Harsi startup] requesting fresh active MEXC contract universe");
+      const activeContractSymbols = await sharedMexc.getActiveUsdtContractSymbols();
       const allEligibleContracts = await sharedMexc.getEligibleUsdtContracts(config.maxPrice);
       // Process the complete eligible USDT-M contract universe returned by MEXC.
       const eligibleContracts = allEligibleContracts;
@@ -751,7 +752,8 @@ async function startAndroidLocalAppOnce({ onStatus } = {}) {
       const finalizationResult = await store.commitScan({
         timeframes: summaries.map((summary) => summary.timeframe),
         refreshEntries: completedRefreshTimes,
-        serverNowIso: new Date(serverNowMs).toISOString()
+        serverNowIso: new Date(serverNowMs).toISOString(),
+        activeSymbols: activeContractSymbols
       }, controller.signal, {
         onStage: (stage) => {
           if (controller.signal.aborted) return;
@@ -857,11 +859,16 @@ async function startAndroidLocalAppOnce({ onStatus } = {}) {
 
       // Keep the latest saved value for every symbol/timeframe pair. A scan
       // of 15m must not discard previously saved 1h or 5m values from the UI.
+      const removedSymbolSet = new Set((finalizationResult.removedSymbols || []).map((symbol) => String(symbol).toUpperCase()));
       const mergedResults = new Map(
-        (lastSummary?.results || []).map((item) => [`${item.timeframe}|${String(item.symbol).toUpperCase()}`, item])
+        (lastSummary?.results || [])
+          .filter((item) => !removedSymbolSet.has(String(item.symbol).toUpperCase()))
+          .map((item) => [`${item.timeframe}|${String(item.symbol).toUpperCase()}`, item])
       );
       for (const item of summaries.flatMap((summary) => summary.results)) {
-        mergedResults.set(`${item.timeframe}|${String(item.symbol).toUpperCase()}`, item);
+        if (!removedSymbolSet.has(String(item.symbol).toUpperCase())) {
+          mergedResults.set(`${item.timeframe}|${String(item.symbol).toUpperCase()}`, item);
+        }
       }
       lastSummary = {
         // A currency selected in two timeframes is still one eligible currency.
