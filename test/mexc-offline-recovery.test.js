@@ -330,7 +330,8 @@ test("offline loss during a multi-contract scan stops workers, rolls back comple
       timeframe: "Min15",
       candleCloseTime: new Date(currentOpenSeconds * 1000).toISOString()
     }],
-    serverNowIso: new Date(serverNowMs).toISOString()
+    serverNowIso: new Date(serverNowMs).toISOString(),
+    activeSymbols: ["RECOVER_USDT"]
   }, onlineController.signal);
 
   assert.equal(transactionOpen, false);
