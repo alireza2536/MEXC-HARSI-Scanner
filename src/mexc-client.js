@@ -1472,12 +1472,13 @@ export class MexcClient {
   }
 
   async getCandles(symbol, interval, startSeconds, endSeconds, options = {}) {
-    if (!["Min5", "Min15", "Min60", "Min240"].includes(interval)) throw new Error(`Unsupported MEXC interval: ${interval}`);
+    if (!["Min1", "Min5", "Min15", "Min60", "Min240"].includes(interval)) throw new Error(`Unsupported MEXC interval: ${interval}`);
     if (!Number.isSafeInteger(startSeconds) || !Number.isSafeInteger(endSeconds) || endSeconds < startSeconds) {
       throw new RangeError("MEXC candle request timestamps must be valid ordered integers.");
     }
     const apiInterval = interval === "Min240" ? "Hour4" : interval;
-    const intervalSeconds = interval === "Min5" ? 300
+    const intervalSeconds = interval === "Min1" ? 60
+      : interval === "Min5" ? 300
       : interval === "Min15" ? 900
       : interval === "Min60" ? 3600
       : 14400;
