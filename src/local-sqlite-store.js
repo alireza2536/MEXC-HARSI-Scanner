@@ -38,7 +38,7 @@ const SCHEMA = [
     ON mexc_daily_vwap_accumulator(utc_date DESC, symbol)`,
   `CREATE TABLE IF NOT EXISTS mexc_harsi_ram (
     symbol TEXT NOT NULL,
-    timeframe TEXT NOT NULL CHECK(timeframe IN ('Min5','Min15','Min60','Min240')),
+    timeframe TEXT NOT NULL CHECK(timeframe IN ('Min1','Min5','Min15','Min60','Min240')),
     open_time TEXT NOT NULL,
     close_time TEXT NOT NULL,
     rsi_open REAL, rsi_high REAL, rsi_low REAL, rsi_close REAL,
@@ -230,6 +230,64 @@ export function createLocalSqliteStore(sqliteConnection) {
           await sqliteConnection.run(
             "INSERT INTO mexc_schema_migrations (migration_id) VALUES (?)",
             [INCREMENTAL_STATE_MIGRATION_ID]
+          );
+        }
+        // SQLite CHECK constraints require a one-time rebuild to add Min1;
+        // copy all existing timeframe rows so prior results remain available.
+        const MIN1_TIMEFRAME_MIGRATION_ID = "2026-12-11-add-min1-timeframe";
+        const min1Migration = await sqliteConnection.query(
+          "SELECT migration_id FROM mexc_schema_migrations WHERE migration_id = ?",
+          [MIN1_TIMEFRAME_MIGRATION_ID]
+        );
+        if (!(min1Migration.values || []).some((row) => row.migration_id === MIN1_TIMEFRAME_MIGRATION_ID)) {
+          const tables = [
+            { name: "mexc_harsi_ram", index: "idx_mexc_harsi_ram_latest",
+              create: `CREATE TABLE mexc_harsi_ram (
+                symbol TEXT NOT NULL, timeframe TEXT NOT NULL CHECK(timeframe IN ('Min1','Min5','Min15','Min60','Min240')),
+                open_time TEXT NOT NULL, close_time TEXT NOT NULL,
+                rsi_open REAL, rsi_high REAL, rsi_low REAL, rsi_close REAL,
+                ha_open REAL, ha_high REAL, ha_low REAL, ha_close REAL,
+                updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                PRIMARY KEY (symbol,timeframe,open_time))`,
+              columns: "symbol,timeframe,open_time,close_time,rsi_open,rsi_high,rsi_low,rsi_close,ha_open,ha_high,ha_low,ha_close,updated_at" },
+            { name: "mexc_harsi_calculation_state", index: null,
+              create: `CREATE TABLE mexc_harsi_calculation_state (
+                symbol TEXT NOT NULL, timeframe TEXT NOT NULL CHECK(timeframe IN ('Min1','Min5','Min15','Min60','Min240')),
+                last_open_time TEXT NOT NULL, calculation_version TEXT NOT NULL,
+                state_json TEXT NOT NULL, updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                PRIMARY KEY (symbol,timeframe))`,
+              columns: "symbol,timeframe,last_open_time,calculation_version,state_json,updated_at" },
+            { name: "mexc_price_filter_candles", index: "idx_price_filter_candles_latest",
+              create: `CREATE TABLE mexc_price_filter_candles (
+                symbol TEXT NOT NULL, timeframe TEXT NOT NULL CHECK(timeframe IN ('Min1','Min5','Min15','Min60','Min240')),
+                open_time TEXT NOT NULL, close_time TEXT NOT NULL,
+                open_price REAL NOT NULL, high_price REAL NOT NULL,
+                low_price REAL NOT NULL, close_price REAL NOT NULL,
+                updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                PRIMARY KEY (symbol,timeframe,open_time))`,
+              columns: "symbol,timeframe,open_time,close_time,open_price,high_price,low_price,close_price,updated_at" }
+          ];
+          for (const table of tables) {
+            const found = await sqliteConnection.query(
+              "SELECT sql FROM sqlite_master WHERE type='table' AND name=?", [table.name]
+            );
+            const definition = found.values?.[0]?.sql || "";
+            if (!definition || /Min1/.test(definition)) continue;
+            if (table.index) await sqliteConnection.execute(`DROP INDEX IF EXISTS ${table.index}`);
+            const legacy = table.name + "_legacy_min1";
+            await sqliteConnection.execute(`ALTER TABLE ${table.name} RENAME TO ${legacy}`);
+            await sqliteConnection.execute(table.create);
+            await sqliteConnection.execute(`INSERT INTO ${table.name} (${table.columns})
+              SELECT ${table.columns} FROM ${legacy}`);
+            await sqliteConnection.execute(`DROP TABLE ${legacy}`);
+            if (table.index === "idx_mexc_harsi_ram_latest") {
+              await sqliteConnection.execute("CREATE INDEX idx_mexc_harsi_ram_latest ON mexc_harsi_ram(timeframe, symbol, open_time DESC)");
+            } else if (table.index === "idx_price_filter_candles_latest") {
+              await sqliteConnection.execute("CREATE INDEX idx_price_filter_candles_latest ON mexc_price_filter_candles(timeframe, symbol, open_time DESC)");
+            }
+          }
+          await sqliteConnection.run(
+            "INSERT INTO mexc_schema_migrations (migration_id) VALUES (?)", [MIN1_TIMEFRAME_MIGRATION_ID]
           );
         }
         initialized = true;
@@ -561,7 +619,7 @@ export function createLocalSqliteStore(sqliteConnection) {
       const seen = new Set();
       for (const row of harsiRows) {
         if (!row || typeof row.symbol !== "string" || !row.symbol.trim()
-            || !["Min5", "Min15", "Min60", "Min240"].includes(row.timeframe)
+            || !["Min1", "Min5", "Min15", "Min60", "Min240"].includes(row.timeframe)
             || typeof row.candleOpenTime !== "string" || !row.candleOpenTime) continue;
         const key = `${row.timeframe}|${row.symbol}|${row.candleOpenTime}`;
         if (seen.has(key)) continue;
@@ -756,7 +814,7 @@ export function createLocalSqliteStore(sqliteConnection) {
         const operations = [];
         for (const item of items) {
           if (!item || typeof item.symbol !== "string" || !item.symbol.trim()
-              || !["Min5","Min15","Min60","Min240"].includes(item.timeframe)
+              || !["Min1","Min5","Min15","Min60","Min240"].includes(item.timeframe)
               || !Array.isArray(item.candles) || item.candles.length < 1 || item.candles.length > 2) {
             throw new TypeError("Each price-filter result must contain one or two candles.");
           }
@@ -802,7 +860,7 @@ export function createLocalSqliteStore(sqliteConnection) {
       await initialize();
       const uniqueSymbols=[...new Set((symbols||[]).filter((value)=>typeof value==="string"&&value.trim()))];
       if(!uniqueSymbols.length)return Object.create(null);
-      if(!["Min5","Min15","Min60","Min240"].includes(timeframe))throw new TypeError("A supported price-filter timeframe (5m, 15m, 1h or 4h) is required.");
+      if(!["Min5","Min15","Min60","Min240"].includes(timeframe))throw new TypeError("A supported price-filter timeframe (1m, 5m, 15m, 1h or 4h) is required.");
       const placeholders=uniqueSymbols.map(()=>"?").join(", ");
       const result=await sqliteConnection.query(
         `SELECT symbol,open_time,close_price
