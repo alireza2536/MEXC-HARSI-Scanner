@@ -1,4 +1,5 @@
 const INTERVAL_SECONDS = Object.freeze({
+  Min1: 60,
   Min5: 5 * 60,
   Min15: 15 * 60,
   Min60: 60 * 60,
