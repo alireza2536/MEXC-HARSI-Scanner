@@ -127,6 +127,35 @@ test("compatible price-filter table is preserved on subsequent app initializatio
   assert.ok(!db.executed.some((statement) => statement.includes("RENAME TO mexc_price_filter_candles_legacy")));
 });
 
+test("Min1 migration repairs legacy CHECK constraints even when the earlier migration was already recorded", async () => {
+  const db = fakeConnection();
+  db.migrationIds.push("2026-12-11-add-min1-timeframe");
+  const legacyDefinitions = new Map([
+    ["mexc_harsi_ram", "CREATE TABLE mexc_harsi_ram (timeframe TEXT CHECK(timeframe IN ('Min5','Min15','Min60','Min240')))"],
+    ["mexc_harsi_calculation_state", "CREATE TABLE mexc_harsi_calculation_state (timeframe TEXT CHECK(timeframe IN ('Min5','Min15','Min60','Min240')))"],
+    ["mexc_price_filter_candles", "CREATE TABLE mexc_price_filter_candles (timeframe TEXT CHECK(timeframe IN ('Min5','Min15','Min60','Min240')))"]
+  ]);
+  db.query = async function(statement, values) {
+    this.queries.push({ statement, values });
+    if (statement.includes("FROM mexc_schema_migrations")) {
+      return { values: this.migrationIds.filter((id) => id === values?.[0]).map((migration_id) => ({ migration_id })) };
+    }
+    if (statement.includes("sqlite_master") && values?.[0]) {
+      const sql = legacyDefinitions.get(values[0]);
+      return { values: sql ? [{ sql }] : [] };
+    }
+    return { values: [] };
+  };
+  const store = createLocalSqliteStore(db);
+  await store.initialize();
+  for (const table of legacyDefinitions.keys()) {
+    assert.ok(db.executed.includes(`ALTER TABLE ${table} RENAME TO ${table}_legacy_min1`), table);
+    assert.ok(db.executed.some((sql) => sql.includes(`INSERT INTO ${table}`) && sql.includes(`FROM ${table}_legacy_min1`)), table);
+    assert.ok(db.executed.includes(`DROP TABLE ${table}_legacy_min1`), table);
+  }
+  assert.ok(db.migrationIds.includes("2026-12-12-repair-min1-timeframe-check-constraints-v2"));
+});
+
 test("Min5 calculation state is persisted transactionally and can be restored", async () => {
   const db=fakeConnection();
   const state={
