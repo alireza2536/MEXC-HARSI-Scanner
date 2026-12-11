@@ -38,7 +38,7 @@
     #rows td.coin-card-cell{display:block;box-sizing:border-box;width:100%;padding:3px 0;border-bottom:0}
     .coin-card{display:grid;grid-template-columns:28% repeat(4,18%);width:100%;min-width:0;align-items:center;gap:0;padding:6px 0;border:1px solid #26364d;border-radius:8px;text-align:center;font-size:12px;font-variant-numeric:tabular-nums;box-sizing:border-box}
     .coin-card.alt{background:#26364d}
-    .coin-card > span{min-width:0;text-align:center}.coin-card > span:first-child{white-space:normal;overflow:visible;overflow-wrap:anywhere;font-size:12px;font-weight:600;letter-spacing:-.25px;line-height:1.2}
+    .coin-card > span{min-width:0;text-align:center}.coin-card > span:first-child{display:block;white-space:normal;overflow:visible;overflow-wrap:anywhere;font-size:12px;font-weight:600;letter-spacing:-.25px;line-height:1.2}.coin-card .coin-name-line{display:block;width:100%;min-width:0;text-align:center;white-space:nowrap;line-height:1.2}
     .ha-positive{color:#22c55e;font-weight:700}
     .ha-negative{color:#f87171;font-weight:700}
     .ha-zero{color:#94a3b8;font-weight:700}
@@ -1211,25 +1211,24 @@ function createResultRow(item,index){
 const RESULT_TIMEFRAMES=["Min1","Min5","Min15","Min60","Min240"];
 const VALID_RESULT_TIMEFRAMES=new Set(["Min1","Min5","Min15","Min60","Min240"]);
 const RESULT_TIMEFRAMES_WITH_TIMESTAMP=new Set(["Min1","Min5","Min15","Min60","Min240"]);
+function renderCoinName(cell,symbol){
+  const displaySymbol=String(symbol||"").replace(/[_-]?USDT$/i,"");
+  const nameParts=displaySymbol.length>7
+    ?[displaySymbol.slice(0,7),displaySymbol.slice(7,14),displaySymbol.slice(14)].filter(Boolean)
+    :[displaySymbol];
+  cell.replaceChildren();
+  for(const part of nameParts){
+    const line=document.createElement("span");
+    line.className="coin-name-line";
+    line.textContent=part;
+    cell.append(line);
+  }
+}
 function updateResultRow(tr,item,index){
   const card=tr.firstElementChild.firstElementChild;
   card.className="coin-card"+(index%2===0?" alt":"");
   const cells=card.children;
-  const displaySymbol=String(item.symbol||"").replace(/[_-]?USDT$/i,"");
-  if(displaySymbol.length>7){
-    const nameParts=[
-      displaySymbol.slice(0,7),
-      displaySymbol.slice(7,14),
-      displaySymbol.slice(14)
-    ].filter(Boolean);
-    cells[0].replaceChildren();
-    nameParts.forEach((part,partIndex)=>{
-      if(partIndex>0) cells[0].append(document.createElement("br"));
-      cells[0].append(document.createTextNode(part));
-    });
-  }else{
-    cells[0].textContent=displaySymbol;
-  }
+  renderCoinName(cells[0],item.symbol);
   for(const [cellIndex,timeframe] of RESULT_TIMEFRAMES.entries()){
     const value=item[timeframe];
     const cell=cells[cellIndex+1];
