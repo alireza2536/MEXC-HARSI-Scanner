@@ -239,7 +239,10 @@ export function createLocalSqliteStore(sqliteConnection) {
           "SELECT migration_id FROM mexc_schema_migrations WHERE migration_id = ?",
           [MIN1_TIMEFRAME_MIGRATION_ID]
         );
-        if (!(min1Migration.values || []).some((row) => row.migration_id === MIN1_TIMEFRAME_MIGRATION_ID)) {
+        // Always inspect the real SQLite table definitions. Some earlier app
+        // builds could record a migration marker while leaving a legacy table
+        // untouched, so the marker must never suppress schema repair.
+        {
           const tables = [
             { name: "mexc_harsi_ram", index: "idx_mexc_harsi_ram_latest",
               create: `CREATE TABLE mexc_harsi_ram (
@@ -287,7 +290,7 @@ export function createLocalSqliteStore(sqliteConnection) {
             }
           }
           await sqliteConnection.run(
-            "INSERT INTO mexc_schema_migrations (migration_id) VALUES (?)", [MIN1_TIMEFRAME_MIGRATION_ID]
+            "INSERT OR IGNORE INTO mexc_schema_migrations (migration_id) VALUES (?)", [MIN1_TIMEFRAME_MIGRATION_ID]
           );
         }
         initialized = true;
