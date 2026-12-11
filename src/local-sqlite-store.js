@@ -531,20 +531,28 @@ export function createLocalSqliteStore(sqliteConnection) {
     async getAllLatestHarsiResults() {
       await initialize();
       const result = await sqliteConnection.query(
-        `SELECT h.symbol, h.timeframe, h.open_time AS candle_open_time, h.ha_close
+        `SELECT h.symbol, h.timeframe, h.open_time AS candle_open_time, h.ha_close,
+           s.state_json AS calculation_state_json
          FROM mexc_harsi_ram h
+         LEFT JOIN mexc_harsi_calculation_state s
+           ON s.symbol=h.symbol AND s.timeframe=h.timeframe
          WHERE h.open_time=(
            SELECT MAX(latest.open_time) FROM mexc_harsi_ram latest
            WHERE latest.symbol=h.symbol AND latest.timeframe=h.timeframe
          )
          ORDER BY h.symbol, h.timeframe`
       );
-      return (result.values || []).map((row) => ({
-        symbol: row.symbol,
-        timeframe: row.timeframe,
-        candleOpenTime: row.candle_open_time || null,
-        haClose: row.ha_close == null ? null : Number(row.ha_close)
-      }));
+      return (result.values || []).map((row) => {
+        let processedCandles = 0;
+        try { processedCandles = Number(JSON.parse(row.calculation_state_json || "{}").processedCandles) || 0; } catch {}
+        return {
+          symbol: row.symbol,
+          timeframe: row.timeframe,
+          candleOpenTime: row.candle_open_time || null,
+          haClose: row.ha_close == null ? null : Number(row.ha_close),
+          harsiProvisional: processedCandles > 0 && processedCandles <= HARSI_MIN5_RSI_LENGTH
+        };
+      });
     },
     async getPriceFilterResultsForHarsiBatch(harsiRows) {
       await initialize();
@@ -679,8 +687,11 @@ export function createLocalSqliteStore(sqliteConnection) {
           if (!item || typeof item.symbol !== "string" || !item.symbol.trim()
               || !["Min5", "Min15", "Min60", "Min240"].includes(item.timeframe)
               || typeof item.lastOpenTime !== "string" || !Number.isFinite(Date.parse(item.lastOpenTime))
-              || item.state?.calculationVersion !== "jayrogers-harsi-wilder-rsi-210-v2"
-              || !isValidHarsiCalculationState(item.state, HARSI_MIN5_RSI_LENGTH)
+              || !Number.isInteger(Number(/^jayrogers-harsi-wilder-rsi-(\d+)-v[12]$/.exec(item.state?.calculationVersion || "")?.[1]))
+              || Number(/^jayrogers-harsi-wilder-rsi-(\d+)-v[12]$/.exec(item.state?.calculationVersion || "")?.[1]) < 1
+              || Number(/^jayrogers-harsi-wilder-rsi-(\d+)-v[12]$/.exec(item.state?.calculationVersion || "")?.[1]) > HARSI_MIN5_RSI_LENGTH
+              || !isValidHarsiCalculationState(item.state,
+                Number(/^jayrogers-harsi-wilder-rsi-(\d+)-v[12]$/.exec(item.state?.calculationVersion || "")?.[1]))
               || item.state.processedCandles < 1) {
             throw new TypeError("Invalid HARSI calculation state.");
           }
