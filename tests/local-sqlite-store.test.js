@@ -130,6 +130,7 @@ test("compatible price-filter table is preserved on subsequent app initializatio
 test("Min1 migration repairs legacy CHECK constraints even when the earlier migration was already recorded", async () => {
   const db = fakeConnection();
   db.migrationIds.push("2026-12-11-add-min1-timeframe");
+  db.migrationIds.push("2026-12-12-repair-min1-timeframe-check-constraints-v2");
   const legacyDefinitions = new Map([
     ["mexc_harsi_ram", "CREATE TABLE mexc_harsi_ram (timeframe TEXT CHECK(timeframe IN ('Min5','Min15','Min60','Min240')))"],
     ["mexc_harsi_calculation_state", "CREATE TABLE mexc_harsi_calculation_state (timeframe TEXT CHECK(timeframe IN ('Min5','Min15','Min60','Min240')))"],
