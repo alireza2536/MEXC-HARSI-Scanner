@@ -234,7 +234,7 @@ export function createLocalSqliteStore(sqliteConnection) {
         }
         // SQLite CHECK constraints require a one-time rebuild to add Min1;
         // copy all existing timeframe rows so prior results remain available.
-        const MIN1_TIMEFRAME_MIGRATION_ID = "2026-12-11-add-min1-timeframe";
+        const MIN1_TIMEFRAME_MIGRATION_ID = "2026-12-12-repair-min1-timeframe-check-constraints-v2";
         const min1Migration = await sqliteConnection.query(
           "SELECT migration_id FROM mexc_schema_migrations WHERE migration_id = ?",
           [MIN1_TIMEFRAME_MIGRATION_ID]
