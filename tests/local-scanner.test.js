@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { runLocalHarsiScan, getSharedDailyVwap } from "../src/local-scanner.js";
+import { runLocalHarsiScan, getSharedDailyVwap, getLocalHistoricalCandles } from "../src/local-scanner.js";
 import { calculateHarsiWithState, HARSI_MIN5_RSI_LENGTH } from "../src/harsi.js";
 
 function candles(symbol, timeframe, endOpenSeconds, count) {
@@ -273,6 +273,23 @@ test("daily VWAP is computed only from valid fully closed 15m candles", async ()
   assert.ok(Number.isFinite(result.vwap_daily));
 });
 
+
+test("recently listed contracts stop history backfill after a short non-empty latest range", async () => {
+  const nowMs = Date.parse("2026-12-01T12:05:00.000Z");
+  const currentOpen = Math.floor(nowMs / 1000 / 300) * 300;
+  const symbol = "FRESH_USDT";
+  const recent = candles(symbol, "Min5", currentOpen - 300, 32);
+  const calls = [];
+  const history = await getLocalHistoricalCandles({
+    async getCandles(requestSymbol, timeframe, start, end) {
+      calls.push({ requestSymbol, timeframe, start, end });
+      return recent;
+    }
+  }, symbol, currentOpen, null, "Min5", 300);
+  assert.equal(calls.length, 1);
+  assert.equal(history.availableCandles.length, 32);
+  assert.equal(history.candles.length, 32);
+});
 
 test("empty Min5 history is reported as missing timeframe history, not a new listing or failed contract", async () => {
   const nowMs = Date.parse("2026-12-01T12:05:00.000Z");
