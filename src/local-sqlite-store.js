@@ -50,7 +50,7 @@ const SCHEMA = [
     ON mexc_harsi_ram(timeframe, symbol, open_time DESC)`,
   `CREATE TABLE IF NOT EXISTS mexc_harsi_calculation_state (
     symbol TEXT NOT NULL,
-    timeframe TEXT NOT NULL CHECK(timeframe IN ('Min5','Min15','Min60','Min240')),
+    timeframe TEXT NOT NULL CHECK(timeframe IN ('Min1','Min5','Min15','Min60','Min240')),
     last_open_time TEXT NOT NULL,
     calculation_version TEXT NOT NULL,
     state_json TEXT NOT NULL,
@@ -59,7 +59,7 @@ const SCHEMA = [
   )`,
   `CREATE TABLE IF NOT EXISTS mexc_price_filter_candles (
     symbol TEXT NOT NULL,
-    timeframe TEXT NOT NULL CHECK(timeframe IN ('Min5','Min15','Min60','Min240')),
+    timeframe TEXT NOT NULL CHECK(timeframe IN ('Min1','Min5','Min15','Min60','Min240')),
     open_time TEXT NOT NULL,
     close_time TEXT NOT NULL,
     open_price REAL NOT NULL,
@@ -168,7 +168,7 @@ export function createLocalSqliteStore(sqliteConnection) {
             );
             await sqliteConnection.execute(`CREATE TABLE mexc_price_filter_candles (
               symbol TEXT NOT NULL,
-              timeframe TEXT NOT NULL CHECK(timeframe IN ('Min5','Min15','Min60','Min240')),
+              timeframe TEXT NOT NULL CHECK(timeframe IN ('Min1','Min5','Min15','Min60','Min240')),
               open_time TEXT NOT NULL,
               close_time TEXT NOT NULL,
               open_price REAL NOT NULL,
@@ -215,7 +215,7 @@ export function createLocalSqliteStore(sqliteConnection) {
           );
           await sqliteConnection.execute(`CREATE TABLE mexc_harsi_calculation_state (
             symbol TEXT NOT NULL,
-            timeframe TEXT NOT NULL CHECK(timeframe IN ('Min5','Min15','Min60','Min240')),
+            timeframe TEXT NOT NULL CHECK(timeframe IN ('Min1','Min5','Min15','Min60','Min240')),
             last_open_time TEXT NOT NULL,
             calculation_version TEXT NOT NULL,
             state_json TEXT NOT NULL,
@@ -685,7 +685,7 @@ export function createLocalSqliteStore(sqliteConnection) {
     },
     async getHarsiCalculationState(symbol, timeframe) {
       await initialize();
-      if (!["Min5", "Min15", "Min60", "Min240"].includes(timeframe)
+      if (!["Min1", "Min5", "Min15", "Min60", "Min240"].includes(timeframe)
           || typeof symbol !== "string" || !symbol.trim()) return null;
       const result = await sqliteConnection.query(
         `SELECT last_open_time, calculation_version, state_json
@@ -702,7 +702,7 @@ export function createLocalSqliteStore(sqliteConnection) {
     async getHarsiRamRows(symbol, timeframe) {
       await initialize();
       if (typeof symbol !== "string" || !symbol.trim()
-          || !["Min5", "Min15", "Min60", "Min240"].includes(timeframe)) return [];
+          || !["Min1", "Min5", "Min15", "Min60", "Min240"].includes(timeframe)) return [];
       const result = await sqliteConnection.query(
         `SELECT symbol,open_time,close_time,rsi_open,rsi_high,rsi_low,rsi_close,
           ha_open,ha_high,ha_low,ha_close
@@ -719,7 +719,7 @@ export function createLocalSqliteStore(sqliteConnection) {
     async getPriceFilterCandles(symbol, timeframe) {
       await initialize();
       if (typeof symbol !== "string" || !symbol.trim()
-          || !["Min5", "Min15", "Min60", "Min240"].includes(timeframe)) return [];
+          || !["Min1", "Min5", "Min15", "Min60", "Min240"].includes(timeframe)) return [];
       const result = await sqliteConnection.query(
         `SELECT symbol,open_time,close_time,open_price,high_price,low_price,close_price
          FROM mexc_price_filter_candles WHERE symbol=? AND timeframe=?
@@ -743,7 +743,7 @@ export function createLocalSqliteStore(sqliteConnection) {
         if (!scanTransactionActive) throw new Error("HARSI calculation state writes require an active scan transaction.");
         const operations = items.map((item) => {
           if (!item || typeof item.symbol !== "string" || !item.symbol.trim()
-              || !["Min5", "Min15", "Min60", "Min240"].includes(item.timeframe)
+              || !["Min1", "Min5", "Min15", "Min60", "Min240"].includes(item.timeframe)
               || typeof item.lastOpenTime !== "string" || !Number.isFinite(Date.parse(item.lastOpenTime))
               || !Number.isInteger(Number(/^jayrogers-harsi-wilder-rsi-(\d+)-v[12]$/.exec(item.state?.calculationVersion || "")?.[1]))
               || Number(/^jayrogers-harsi-wilder-rsi-(\d+)-v[12]$/.exec(item.state?.calculationVersion || "")?.[1]) < 1
@@ -775,7 +775,7 @@ export function createLocalSqliteStore(sqliteConnection) {
         const operations = [];
         for (const item of items) {
           if (!item || typeof item.symbol !== "string" || !item.symbol.trim()
-              || !["Min5", "Min15", "Min60", "Min240"].includes(item.timeframe)
+              || !["Min1", "Min5", "Min15", "Min60", "Min240"].includes(item.timeframe)
               || !Array.isArray(item.rows) || item.rows.length < 1 || item.rows.length > 18) {
             throw new TypeError("Invalid HARSI RAM result; one to eighteen calculated rows are required.");
           }
@@ -860,7 +860,7 @@ export function createLocalSqliteStore(sqliteConnection) {
       await initialize();
       const uniqueSymbols=[...new Set((symbols||[]).filter((value)=>typeof value==="string"&&value.trim()))];
       if(!uniqueSymbols.length)return Object.create(null);
-      if(!["Min5","Min15","Min60","Min240"].includes(timeframe))throw new TypeError("A supported price-filter timeframe (1m, 5m, 15m, 1h or 4h) is required.");
+      if(!["Min1","Min5","Min15","Min60","Min240"].includes(timeframe))throw new TypeError("A supported price-filter timeframe (1m, 5m, 15m, 1h or 4h) is required.");
       const placeholders=uniqueSymbols.map(()=>"?").join(", ");
       const result=await sqliteConnection.query(
         `SELECT symbol,open_time,close_price
@@ -891,7 +891,7 @@ export function createLocalSqliteStore(sqliteConnection) {
       await initialize();
       const uniqueSymbols = [...new Set((symbols || []).filter((value) => typeof value === "string" && value.trim()))];
       if (!uniqueSymbols.length) return Object.create(null);
-      if (!["Min5", "Min15", "Min60", "Min240"].includes(timeframe)) {
+      if (!["Min1", "Min5", "Min15", "Min60", "Min240"].includes(timeframe)) {
         throw new TypeError("A supported HARSI timeframe is required.");
       }
       const placeholders = uniqueSymbols.map(() => "?").join(", ");
