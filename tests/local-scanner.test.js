@@ -57,8 +57,8 @@ test("scanner calculates complete available history in RAM and persists up to th
   const historyStart = currentOpen - 300 - (4000 - 1) * 300;
   assert.equal(requestedRanges.length, 2);
   assert.deepEqual(requestedRanges.map((range) => [range.start, range.end]), [
-    [historyStart, historyStart + (2000 - 1) * 300],
-    [historyStart + 2000 * 300, currentOpen - 300]
+    [historyStart + 2000 * 300, currentOpen - 300],
+    [historyStart, historyStart + (2000 - 1) * 300]
   ]);
   assert.equal(writes.length,1);
   assert.equal(writes[0].rows.length,18);
@@ -291,6 +291,40 @@ test("recently listed contracts stop history backfill after a short non-empty la
   assert.equal(history.candles.length, 32);
 });
 
+test("newly listed contracts calculate provisional HARSI before RSI-210 is fully seeded", async () => {
+  const symbol = "PROVISIONAL_USDT";
+  const timeframe = "Min5";
+  const nowMs = Date.parse("2026-12-01T12:05:00.000Z");
+  const currentOpen = Math.floor(nowMs / 1000 / 300) * 300;
+  const history = candles(symbol, timeframe, currentOpen - 300, 32);
+  const stateWrites = [], harsiWrites = [];
+  const store = {
+    async initialize() {},
+    async getHarsiCalculationState() { return null; },
+    async getPriceFilterCandles() { return []; },
+    async getHarsiRamRows() { return []; },
+    async persistHarsiRamBatch(items) { harsiWrites.push(...items); },
+    async persistHarsiCalculationStates(items) { stateWrites.push(...items); },
+    async persistPriceFilterCandles() {}
+  };
+  const mexc = {
+    async getServerTimeMs() { return nowMs; },
+    async getEligibleUsdtContracts() { return [{ symbol, lastPrice: 3 }]; },
+    async getCandles() { return history; }
+  };
+  const summary = await runLocalHarsiScan({
+    mexc, store, maxPrice: 30, nowMs, timeframe,
+    eligibleContracts: [{ symbol, lastPrice: 3 }],
+    workerCount: 1, minWorkerCount: 1, maxWorkerCount: 1
+  });
+  assert.equal(summary.updatedContracts, 1);
+  assert.equal(summary.results[0].harsiProvisional, true);
+  assert.ok(Number.isFinite(summary.results[0].haClose));
+  assert.equal(harsiWrites[0].rows.length, 1);
+  assert.equal(stateWrites[0].state.calculationVersion, "jayrogers-harsi-wilder-rsi-31-v1");
+  assert.equal(stateWrites[0].state.processedCandles, 32);
+});
+
 test("empty Min5 history is reported as missing timeframe history, not a new listing or failed contract", async () => {
   const nowMs = Date.parse("2026-12-01T12:05:00.000Z");
   const calls = [];
@@ -499,7 +533,7 @@ test("corrupt saved HARSI state or rows trigger a full-history rebuild", async (
       eligibleContracts: [{ symbol, lastPrice: 3 }],
       workerCount: 1, minWorkerCount: 1, maxWorkerCount: 1
     });
-    assert.equal(historyRequests, 2, corruption);
+    assert.equal(historyRequests, 1, corruption);
     assert.equal(summary.updatedContracts, 1, corruption);
     assert.equal(summary.failedContracts, 0, corruption);
     assert.equal(writes.length, 1, corruption);
