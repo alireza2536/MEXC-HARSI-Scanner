@@ -1041,7 +1041,7 @@ async function startAndroidLocalAppOnce({ onStatus } = {}) {
     scanStartedAt = Date.now();
     cancelRequested = false;
     commitStarted = false;
-    const selected = [...new Set(timeframes)].filter((value) => ["Min5", "Min15", "Min60", "Min240"].includes(value));
+    const selected = [...new Set(timeframes)].filter((value) => ["Min1", "Min5", "Min15", "Min60", "Min240"].includes(value));
     let serviceStarted = false;
     // Start a clean technical report for this refresh. Keep the saved result
     // rows so other timeframes remain visible, but discard all prior-run metrics.
