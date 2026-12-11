@@ -319,6 +319,8 @@ test("newly listed contracts calculate provisional HARSI before RSI-210 is fully
   });
   assert.equal(summary.updatedContracts, 1);
   assert.equal(summary.results[0].harsiProvisional, true);
+  assert.equal(summary.errorCounts.history_missing, 1);
+  assert.equal(summary.errors[0].category, "history_missing");
   assert.ok(Number.isFinite(summary.results[0].haClose));
   assert.equal(harsiWrites[0].rows.length, 1);
   assert.equal(stateWrites[0].state.calculationVersion, "jayrogers-harsi-wilder-rsi-31-v1");
