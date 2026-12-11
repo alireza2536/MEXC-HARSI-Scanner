@@ -39,7 +39,7 @@ function outputRow(index) {
 
 test("timeframe history caps are maximums and do not imply database candle retention", () => {
   assert.deepEqual(LOCAL_STORE_LIMITS.historyCandlesByTimeframe, {
-    Min5: 4000, Min15: 4000, Min60: 4000, Min240: 4000
+    Min1: 4000, Min5: 4000, Min15: 4000, Min60: 4000, Min240: 4000
   });
   assert.equal(LOCAL_STORE_LIMITS.historyCandles, 4000);
 });
@@ -54,7 +54,7 @@ test("schema creates the three data tables and performs legacy cleanup only once
   assert.match(sql, /CREATE TABLE IF NOT EXISTS mexc_daily_vwap_accumulator/);
   assert.match(sql, /CREATE TABLE IF NOT EXISTS mexc_price_filter_candles/);
   assert.match(sql, /CREATE TABLE IF NOT EXISTS mexc_timeframe_refresh_state/);
-  assert.match(sql, /timeframe IN \('Min5','Min15','Min60','Min240'\)/);
+  assert.match(sql, /timeframe IN \('Min1','Min5','Min15','Min60','Min240'\)/);
   assert.ok(db.executed.includes("DROP TABLE IF EXISTS mexc_daily_vwap_state"));
   for (const oldTable of [
     "mexc_harsi_results_15m", "mexc_harsi_results_5m",
@@ -65,7 +65,7 @@ test("schema creates the three data tables and performs legacy cleanup only once
   ]) {
     assert.ok(db.executed.includes("DROP TABLE IF EXISTS " + oldTable), oldTable);
   }
-  assert.equal(db.migrationIds.length, 3);
+  assert.equal(db.migrationIds.length, 4);
   assert.ok(db.executed.includes("ALTER TABLE mexc_harsi_calculation_state RENAME TO mexc_harsi_calculation_state_legacy"));
   assert.ok(db.executed.some((statement) => statement.includes("INSERT INTO mexc_harsi_calculation_state")
     && statement.includes("FROM mexc_harsi_calculation_state_legacy")));
@@ -117,7 +117,7 @@ test("compatible price-filter table is preserved on subsequent app initializatio
       return { values: currentColumns.map((name) => ({ name })) };
     }
     if (statement.includes("sqlite_master")) {
-      return { values: [{ sql: "CREATE TABLE mexc_price_filter_candles (timeframe TEXT CHECK(timeframe IN ('Min5','Min15','Min60','Min240')))" }] };
+      return { values: [{ sql: "CREATE TABLE mexc_price_filter_candles (timeframe TEXT CHECK(timeframe IN ('Min1','Min5','Min15','Min60','Min240')))" }] };
     }
     return { values: this.queryRows };
   };
