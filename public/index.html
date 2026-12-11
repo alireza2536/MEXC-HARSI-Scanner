@@ -38,7 +38,7 @@
     #rows td.coin-card-cell{display:block;box-sizing:border-box;width:100%;padding:3px 0;border-bottom:0}
     .coin-card{display:grid;grid-template-columns:28% repeat(4,18%);width:100%;min-width:0;align-items:center;gap:0;padding:6px 0;border:1px solid #26364d;border-radius:8px;text-align:center;font-size:12px;font-variant-numeric:tabular-nums;box-sizing:border-box}
     .coin-card.alt{background:#26364d}
-    .coin-card > span{min-width:0;text-align:center}.coin-card > span:first-child{white-space:nowrap;overflow:visible;font-size:var(--coin-name-size,12px);font-weight:600;letter-spacing:-.25px}
+    .coin-card > span{min-width:0;text-align:center}.coin-card > span:first-child{white-space:normal;overflow:visible;overflow-wrap:anywhere;font-size:12px;font-weight:600;letter-spacing:-.25px;line-height:1.2}
     .ha-positive{color:#22c55e;font-weight:700}
     .ha-negative{color:#f87171;font-weight:700}
     .ha-zero{color:#94a3b8;font-weight:700}
@@ -1209,9 +1209,15 @@ function updateResultRow(tr,item,index){
   card.className="coin-card"+(index%2===0?" alt":"");
   const cells=card.children;
   const displaySymbol=String(item.symbol||"").replace(/[_-]?USDT$/i,"");
-  cells[0].textContent=displaySymbol;
-  const symbolLength=displaySymbol.length;
-  cells[0].style.setProperty("--coin-name-size",(symbolLength>8?9:12)+"px");
+  if(displaySymbol.length>7){
+    cells[0].replaceChildren(
+      document.createTextNode(displaySymbol.slice(0,7)),
+      document.createElement("br"),
+      document.createTextNode(displaySymbol.slice(7))
+    );
+  }else{
+    cells[0].textContent=displaySymbol;
+  }
   for(const [cellIndex,timeframe] of RESULT_TIMEFRAMES.entries()){
     const value=item[timeframe];
     const cell=cells[cellIndex+1];
