@@ -468,6 +468,7 @@ test("Daily VWAP and timeframe refresh metadata remain persisted independently",
 
 test("HARSI calculation state is persisted and restored for every supported timeframe", async () => {
   const versions = {
+    Min1: "jayrogers-harsi-wilder-rsi-210-v2",
     Min5: "jayrogers-harsi-wilder-rsi-210-v2",
     Min15: "jayrogers-harsi-wilder-rsi-210-v2",
     Min60: "jayrogers-harsi-wilder-rsi-210-v2",
