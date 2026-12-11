@@ -1217,11 +1217,16 @@ function updateResultRow(tr,item,index){
   const cells=card.children;
   const displaySymbol=String(item.symbol||"").replace(/[_-]?USDT$/i,"");
   if(displaySymbol.length>7){
-    cells[0].replaceChildren(
-      document.createTextNode(displaySymbol.slice(0,7)),
-      document.createElement("br"),
-      document.createTextNode(displaySymbol.slice(7))
-    );
+    const nameParts=[
+      displaySymbol.slice(0,7),
+      displaySymbol.slice(7,14),
+      displaySymbol.slice(14)
+    ].filter(Boolean);
+    cells[0].replaceChildren();
+    nameParts.forEach((part,partIndex)=>{
+      if(partIndex>0) cells[0].append(document.createElement("br"));
+      cells[0].append(document.createTextNode(part));
+    });
   }else{
     cells[0].textContent=displaySymbol;
   }
