@@ -328,7 +328,7 @@ export async function getLocalHistoricalCandles(mexc, symbol, currentOpen, signa
   const expectedLastOpen = (currentOpen - candleSeconds) * 1000;
   const requiredStartOpen = expectedLastOpen - (historyLimit - 1) * intervalMs;
   const downloaded = [];
-  const chunks = splitCandleRangeIntoChunks(requiredStartOpen, expectedLastOpen, intervalMs);
+  const chunks = splitCandleRangeIntoChunks(requiredStartOpen, expectedLastOpen, intervalMs).reverse();
   for (const chunk of chunks) {
     if (signal?.aborted) throw new DOMException("Scan was stopped.", "AbortError");
     const startSeconds = Math.floor(chunk.startOpenTime / 1000);
@@ -347,11 +347,19 @@ export async function getLocalHistoricalCandles(mexc, symbol, currentOpen, signa
       addScanTiming(timingMetrics, "mexcCandleRequestMs", scanTimer() - startedAt);
     }
     if (signal?.aborted) throw new DOMException("Scan was stopped.", "AbortError");
+    const validResponse = [];
     for (const candle of response || []) {
       const openTime = Date.parse(candle?.open_time);
       if (Number.isFinite(openTime) && openTime >= requiredStartOpen
-          && openTime <= expectedLastOpen && hasValidCandleOhlc(candle)) downloaded.push(candle);
+          && openTime <= expectedLastOpen && hasValidCandleOhlc(candle)) {
+        downloaded.push(candle);
+        validResponse.push(candle);
+      }
     }
+    const requestedCandles = Math.floor((chunk.endOpenTime - chunk.startOpenTime) / intervalMs) + 1;
+    // A non-empty short response means the symbol began trading inside this
+    // latest range. Older chunks cannot contain earlier listing history.
+    if (validResponse.length > 0 && validResponse.length < requestedCandles) break;
   }
   if (downloaded.length === 0) {
     // Empty history is timeframe-specific evidence only. Listing status is
@@ -632,6 +640,7 @@ export async function runLocalHarsiScan({ mexc, store, maxPrice, nowMs, eligible
             candleClose: item.current.close_price,
             previousCandleClose: item.previous?.close_price ?? null,
             haClose: item.currentHarsi?.ha_close ?? null,
+            harsiProvisional: item.harsiProvisional === true,
             vwapDaily: timeframe === "Min15" ? null : item.dailyVwapForResult ?? null,
             candleOpenTime: item.current.open_time
           });
@@ -700,6 +709,12 @@ export async function runLocalHarsiScan({ mexc, store, maxPrice, nowMs, eligible
         }
 
         const rsiLength = HARSI_MIN5_RSI_LENGTH;
+        const totalProcessedCandles = (incrementalHistory.state?.processedCandles || 0)
+          + calculationCandles.length;
+        const harsiProvisional = totalProcessedCandles <= rsiLength;
+        const effectiveRsiLength = harsiProvisional
+          ? Math.max(1, totalProcessedCandles - 1)
+          : rsiLength;
         const harsiStartedAt = scanTimer();
         let harsiRows = [], currentHarsi = null, harsiRamRows = [], harsiCalculationState = null;
         try {
@@ -708,8 +723,13 @@ export async function runLocalHarsiScan({ mexc, store, maxPrice, nowMs, eligible
             harsiRamRows = incrementalHistory.existingRows;
             harsiCalculationState = incrementalHistory.state;
           } else {
+            // Before 210 price changes exist, seed a provisional RSI from all
+            // available changes. Once 211 candles exist, restart with the
+            // configured RSI-210 period and continue incrementally thereafter.
             const calculated = calculateHarsiWithState(
-              calculationCandles, incrementalHistory.state, rsiLength
+              calculationCandles,
+              harsiProvisional ? null : incrementalHistory.state,
+              effectiveRsiLength
             );
             harsiRows = calculated.rows;
             currentHarsi = harsiRows.at(-1) || incrementalHistory.existingRows.at(-1) || null;
@@ -761,6 +781,7 @@ export async function runLocalHarsiScan({ mexc, store, maxPrice, nowMs, eligible
           results.push({ timeframe, symbol: contract.symbol, lastPrice: contract.lastPrice,
             candleClose: current.close_price, previousCandleClose: previous?.close_price ?? null,
             haClose: currentHarsi?.ha_close ?? null,
+            harsiProvisional,
             vwapDaily: timeframe === "Min15" ? null : dailyVwapForResult ?? null,
             candleOpenTime: current.open_time });
           pendingProgressResults.push(results.at(-1));
@@ -774,7 +795,7 @@ export async function runLocalHarsiScan({ mexc, store, maxPrice, nowMs, eligible
 
         pending.push({
           contract, current, previous, currentHarsi, harsiRamRows,
-          harsiCalculationState, dailyVwapForResult
+          harsiCalculationState, harsiProvisional, dailyVwapForResult
         });
         if (pending.length >= PERSISTENCE_BATCH_SIZE) {
           const batch = pending.splice(0, PERSISTENCE_BATCH_SIZE);
