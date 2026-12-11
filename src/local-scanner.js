@@ -740,6 +740,24 @@ export async function runLocalHarsiScan({ mexc, store, maxPrice, nowMs, eligible
           addScanTiming(timingMetrics, "harsiCalculationMs", scanTimer() - harsiStartedAt);
         }
 
+        if (harsiProvisional) {
+          const historyItem = {
+            symbol: contract.symbol, timeframe, category: "history_missing",
+            message: "Available candle history is insufficient for RSI-210; provisional HARSI is displayed.",
+            stage: "history"
+          };
+          errorCounts.history_missing = (errorCounts.history_missing || 0) + 1;
+          if (errors.length < 100) {
+            errors.push(historyItem);
+            progressErrorsSnapshot = Object.freeze(errors.map((entry) => Object.freeze({ ...entry })));
+          }
+          progressErrorCountsSnapshot = Object.freeze({ ...errorCounts });
+          log("local_contract_history_incomplete", {
+            symbol: contract.symbol, timeframe, availableCandles: totalProcessedCandles,
+            requiredCandles: rsiLength + 1
+          });
+        }
+
         if (timeframe === "Min15") {
           const utcDate = new Date(serverNowMs).toISOString().slice(0, 10);
           let vwap = incrementalHistory.unchanged && typeof store.getDailyVwap === "function"
