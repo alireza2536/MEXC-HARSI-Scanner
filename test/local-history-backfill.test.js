@@ -3,8 +3,8 @@ import assert from "node:assert/strict";
 import { getConsecutiveCandleTail, getLocalHistoricalCandles } from "../src/local-scanner.js";
 import { splitCandleRangeIntoChunks } from "../src/candle-history-cache.js";
 
-const LIMITS = { Min5: 4000, Min15: 4000, Min60: 4000, Min240: 4000 };
-const SECONDS = { Min5: 300, Min15: 900, Min60: 3600, Min240: 14400 };
+const LIMITS = { Min1: 4000, Min5: 4000, Min15: 4000, Min60: 4000, Min240: 4000 };
+const SECONDS = { Min1: 60, Min5: 300, Min15: 900, Min60: 3600, Min240: 14400 };
 
 function makeCandles(symbol, startSeconds, count, intervalSeconds) {
   return Array.from({ length: count }, (_, index) => {
