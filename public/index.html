@@ -14,7 +14,7 @@
     button{width:100%;border:0;border-radius:12px;padding:15px 18px;font-size:16px;font-weight:700;color:#061321;background:#60d5b2;cursor:pointer}
     button:disabled{opacity:.55;cursor:not-allowed}
     #refresh{display:block;width:58%;max-width:240px;margin:0 auto;padding:9px 12px;font-size:14px;color:#fff;background:#1E3A8A}
-    .timeframe-picker{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px;margin:12px 0}
+    .timeframe-picker{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:10px;margin:12px 0}
     .timeframe-picker button{background:#26364d;color:#e5edf8;border:1px solid #40536d;padding:8px 6px;font-size:13px;line-height:1.2;border-radius:9px;min-height:36px}
     .timeframe-picker button.active{background:#1E3A8A;border-color:#1E3A8A;color:#fff}
     .timeframe-picker button:focus-visible{outline:2px solid #93c5fd;outline-offset:2px}
@@ -29,9 +29,9 @@
     #message{margin:0;color:#e5edf8;text-align:right;font-size:15px}
     #errorCount{color:#ff9999;white-space:nowrap;font-weight:700;font-size:15px}
     .table-wrap{width:100%;max-width:100%;overflow-x:hidden}#resultsTable{display:block;width:100%;min-width:0;max-width:100%;table-layout:fixed}table{width:100%;border-collapse:collapse;table-layout:fixed;min-width:0}th,td{width:20%;min-width:0;text-align:center;padding:8px 2px;border-bottom:1px solid #26364d;font-size:12px;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}th{color:#9fb0c7}th:first-child,td:first-child{text-align:center}
-    /* Use the same five-column grid for headers and result cards so every timeframe shares identical column boundaries. */
+    /* Use the same six-column grid for headers and result cards so every timeframe shares identical column boundaries. */
     #resultsTable thead{display:block;width:100%}
-    #resultsTable thead tr{display:grid;grid-template-columns:28% repeat(4,18%);width:100%;box-sizing:border-box}
+    #resultsTable thead tr{display:grid;grid-template-columns:20% repeat(5,16%);width:100%;box-sizing:border-box}
     #resultsTable thead th{display:block;width:auto;min-width:0;padding-left:0;padding-right:0;box-sizing:border-box}
     #rows{display:block;width:100%}
     #rows tr{display:block;width:100%;box-sizing:border-box}
@@ -171,6 +171,7 @@
       </div>
     </div>
     <div class="timeframe-picker" aria-label="انتخاب تایم‌فریم">
+      <button id="timeframe1m" type="button" aria-pressed="false">۱ دقیقه</button>
       <button id="timeframe5m" type="button" aria-pressed="false">۵ دقیقه</button>
       <button id="timeframe15m" type="button" aria-pressed="false">۱۵ دقیقه</button>
       <button id="timeframe1h" type="button" aria-pressed="false">۱ ساعت</button>
@@ -199,6 +200,7 @@
   <section class="panel">
       <details class="vwap-filter" aria-label="فیلتر عبور قیمت">
         <summary class="vwap-filter-title">فیلتر عبور قیمت</summary>
+        <div class="vwap-filter-row" data-vwap-timeframe="Min1"><span class="vwap-filter-timeframe">1m</span><div class="vwap-filter-options"><button type="button" data-vwap-condition="crossUp" aria-pressed="false">Cross Up</button><button type="button" data-vwap-condition="crossDown" aria-pressed="false">Cross Down</button></div></div>
         <div class="vwap-filter-row" data-vwap-timeframe="Min5"><span class="vwap-filter-timeframe">5m</span><div class="vwap-filter-options"><button type="button" data-vwap-condition="crossUp" aria-pressed="false">Cross Up</button><button type="button" data-vwap-condition="crossDown" aria-pressed="false">Cross Down</button></div></div>
         <div class="vwap-filter-row" data-vwap-timeframe="Min15"><span class="vwap-filter-timeframe">15m</span><div class="vwap-filter-options"><button type="button" data-vwap-condition="crossUp" aria-pressed="false">Cross Up</button><button type="button" data-vwap-condition="crossDown" aria-pressed="false">Cross Down</button></div></div>
         <div class="vwap-filter-row" data-vwap-timeframe="Min60"><span class="vwap-filter-timeframe">1h</span><div class="vwap-filter-options"><button type="button" data-vwap-condition="crossUp" aria-pressed="false">Cross Up</button><button type="button" data-vwap-condition="crossDown" aria-pressed="false">Cross Down</button></div></div>
@@ -207,6 +209,11 @@
     <details class="ha-filter" aria-label="فیلتر HARSI">
       <summary class="ha-filter-title">فیلتر HARSI</summary>
       <div class="ha-filter-fields" id="haFilterFields">
+        <div class="ha-filter-row" data-timeframe="Min1">
+          <button type="button" class="ha-filter-timeframe" data-timeframe-label="Min1" aria-pressed="false">1m</button>
+          <div><input id="filterFrom1m" class="ha-filter-number" type="text" inputmode="text" autocomplete="off" spellcheck="false" dir="ltr" value="5"></div>
+          <div><input id="filterTo1m" class="ha-filter-number" type="text" inputmode="text" autocomplete="off" spellcheck="false" dir="ltr" value="50"></div>
+        </div>
         <div class="ha-filter-row" data-timeframe="Min5">
           <button type="button" class="ha-filter-timeframe" data-timeframe-label="Min5" aria-pressed="false">5m</button>
           <div><input id="filterFrom5m" class="ha-filter-number" type="text" inputmode="text" autocomplete="off" spellcheck="false" dir="ltr" value="5"></div>
@@ -263,7 +270,7 @@
       <div class="results-toolbar">
         <div class="coin-search-wrap"><input id="coinSearch" class="coin-search" type="search" inputmode="text" autocomplete="off" spellcheck="false" placeholder="جستجو" aria-label="جستجو"><button id="coinSearchClear" class="coin-search-clear" type="button" aria-label="پاک کردن جستجو" title="پاک کردن جستجو">×</button></div>
       </div>
-        <table id="resultsTable"><colgroup><col id="coinCol" style="width:28%"><col id="col5m" style="width:18%"><col id="col15m" style="width:18%"><col id="col1h" style="width:18%"><col id="col4h" style="width:18%"></colgroup><thead><tr><th></th><th id="heading5m"><div class="results-heading"><span>5m</span><small id="time5m" class="results-update-time">—</small></div></th><th id="heading15m"><div class="results-heading"><span>15m</span><small id="time15m" class="results-update-time">—</small></div></th><th id="heading1h"><div class="results-heading"><span>1h</span><small id="time1h" class="results-update-time">—</small></div></th><th id="heading4h"><div class="results-heading"><span>4h</span><small id="time4h" class="results-update-time">—</small></div></th></tr><tr class="results-sort-row"><th class="coin-heading">ارز</th><th id="sortCell5m"><button id="sort5m" class="ha-sort-toggle" type="button" aria-label="مرتب‌سازی نزولی 5m" title="مرتب‌سازی نزولی 5m">↓</button></th><th id="sortCell15m"><button id="sort15m" class="ha-sort-toggle" type="button" aria-label="مرتب‌سازی نزولی 15m" title="مرتب‌سازی نزولی 15m">↓</button></th><th id="sortCell1h"><button id="sort1h" class="ha-sort-toggle" type="button" aria-label="مرتب‌سازی نزولی 1h" title="مرتب‌سازی نزولی 1h">↓</button></th><th id="sortCell4h"><button id="sort4h" class="ha-sort-toggle" type="button" aria-label="مرتب‌سازی نزولی 4h" title="مرتب‌سازی نزولی 4h">↓</button></th></tr></thead>
+        <table id="resultsTable"><colgroup><col id="coinCol" style="width:20%"><col id="col1m" style="width:16%"><col id="col5m" style="width:16%"><col id="col15m" style="width:16%"><col id="col1h" style="width:16%"><col id="col4h" style="width:16%"></colgroup><thead><tr><th></th><th id="heading1m"><div class="results-heading"><span>1m</span><small id="time1m" class="results-update-time">—</small></div></th><th id="heading5m"><div class="results-heading"><span>5m</span><small id="time5m" class="results-update-time">—</small></div></th><th id="heading15m"><div class="results-heading"><span>15m</span><small id="time15m" class="results-update-time">—</small></div></th><th id="heading1h"><div class="results-heading"><span>1h</span><small id="time1h" class="results-update-time">—</small></div></th><th id="heading4h"><div class="results-heading"><span>4h</span><small id="time4h" class="results-update-time">—</small></div></th></tr><tr class="results-sort-row"><th class="coin-heading">ارز</th><th id="sortCell1m"><button id="sort1m" class="ha-sort-toggle" type="button" aria-label="مرتب‌سازی نزولی 1m" title="مرتب‌سازی نزولی 1m">↓</button></th><th id="sortCell5m"><button id="sort5m" class="ha-sort-toggle" type="button" aria-label="مرتب‌سازی نزولی 5m" title="مرتب‌سازی نزولی 5m">↓</button></th><th id="sortCell15m"><button id="sort15m" class="ha-sort-toggle" type="button" aria-label="مرتب‌سازی نزولی 15m" title="مرتب‌سازی نزولی 15m">↓</button></th><th id="sortCell1h"><button id="sort1h" class="ha-sort-toggle" type="button" aria-label="مرتب‌سازی نزولی 1h" title="مرتب‌سازی نزولی 1h">↓</button></th><th id="sortCell4h"><button id="sort4h" class="ha-sort-toggle" type="button" aria-label="مرتب‌سازی نزولی 4h" title="مرتب‌سازی نزولی 4h">↓</button></th></tr></thead>
         <tbody id="rows"></tbody></table>
     </details>
     <details class="vwap-filter" id="vwapTableSection" aria-label="جدول VWAP روزانه">
@@ -344,7 +351,7 @@
     const seconds = value => Number.isFinite(Number(value))
       ? (Number(value) / 1000).toFixed(1) + " ثانیه"
       : "—";
-    const timeframeNames = { Min5: "۵ دقیقه", Min15: "۱۵ دقیقه", Min60: "۱ ساعت", Min240: "۴ ساعت" };
+    const timeframeNames = { Min1: "۱ دقیقه", Min5: "۵ دقیقه", Min15: "۱۵ دقیقه", Min60: "۱ ساعت", Min240: "۴ ساعت" };
     const performance = diagnosticLogs
       .filter(item => item && item.level === "info" && /\[Harsi performance\]/i.test(item.line))
       .map(item => ({ item, data: parseDiagnostic(item) }));
@@ -691,6 +698,7 @@
   });
 })();
 const button=document.getElementById("refresh");
+const timeframe1m=document.getElementById("timeframe1m");
 const timeframe5m=document.getElementById("timeframe5m");
 const timeframe15m=document.getElementById("timeframe15m");
 const timeframe1h=document.getElementById("timeframe1h");
@@ -707,9 +715,9 @@ let scanStartRefreshTimes=null;
 let serverTimeAnchorMs=null;
 let serverTimeAnchorObservedAtMs=null;
 const filterTimeframes=new Set();
-const vwapConditions={Min5:null,Min15:null,Min60:null,Min240:null};
+const vwapConditions={Min1:null,Min5:null,Min15:null,Min60:null,Min240:null};
 function vwapConditionMatches(item){
-  return ["Min5","Min15","Min60","Min240"].every(timeframe=>{
+  return ["Min1","Min5","Min15","Min60","Min240"].every(timeframe=>{
     const condition=vwapConditions[timeframe];
     if(!condition) return true;
     const price=item["price"+timeframe],previousPrice=item["previousPrice"+timeframe],vwap=item["vwap"+timeframe];
@@ -764,7 +772,7 @@ function refreshActiveRanges(){
       : "همه ورودی‌های HARSI خالی‌اند؛ فیلتر HARSI غیرفعال است.";
   return true;
 }
-const timeframeIntervalsMs={Min5:5*60*1000,Min15:15*60*1000,Min60:60*60*1000,Min240:4*60*60*1000};
+const timeframeIntervalsMs={Min1:60*1000,Min5:5*60*1000,Min15:15*60*1000,Min60:60*60*1000,Min240:4*60*60*1000};
 const upToDateBackdrop=document.getElementById("upToDateBackdrop");
 const upToDateMessage=document.getElementById("upToDateMessage");
 function getSuccessfulRefreshTimeMs(timeframe){
@@ -840,7 +848,7 @@ async function toggleTimeframe(value){
   }
 }
 function updateTimeframeButtons(){
-  for(const [element,value,label] of [[timeframe5m,"Min5","۵ دقیقه"],[timeframe15m,"Min15","۱۵ دقیقه"],[timeframe1h,"Min60","۱ ساعت"],[timeframe4h,"Min240","۴ ساعت"]]){
+  for(const [element,value,label] of [[timeframe1m,"Min1","۱ دقیقه"],[timeframe5m,"Min5","۵ دقیقه"],[timeframe15m,"Min15","۱۵ دقیقه"],[timeframe1h,"Min60","۱ ساعت"],[timeframe4h,"Min240","۴ ساعت"]]){
     const active=selectedTimeframes.has(value);
     element.classList.toggle("active",active);
     element.setAttribute("aria-pressed",String(active));
@@ -869,6 +877,7 @@ for(const element of document.querySelectorAll(".ha-filter-timeframe[data-timefr
   });
 }
 updateFilterTimeframeButtons();
+timeframe1m.addEventListener("click",()=>toggleTimeframe("Min1"));
 timeframe5m.addEventListener("click",()=>toggleTimeframe("Min5"));
 timeframe15m.addEventListener("click",()=>toggleTimeframe("Min15"));
 timeframe1h.addEventListener("click",()=>toggleTimeframe("Min60"));
@@ -981,6 +990,8 @@ function renderScanErrors(errors,errorCounts){
 }
 const rows=document.getElementById("rows");
 const resultsTable=document.getElementById("resultsTable");
+const heading1m=document.getElementById("heading1m");
+const col1m=document.getElementById("col1m");
 const heading5m=document.getElementById("heading5m");
 const heading15m=document.getElementById("heading15m");
 const coinCol=document.getElementById("coinCol");
@@ -990,9 +1001,10 @@ const heading1h=document.getElementById("heading1h");
 const col1h=document.getElementById("col1h");
 const heading4h=document.getElementById("heading4h");
 const col4h=document.getElementById("col4h");
-const updateTimeLabels={Min5:document.getElementById("time5m"),Min15:document.getElementById("time15m"),Min60:document.getElementById("time1h"),Min240:document.getElementById("time4h")};
+const updateTimeLabels={Min1:document.getElementById("time1m"),Min5:document.getElementById("time5m"),Min15:document.getElementById("time15m"),Min60:document.getElementById("time1h"),Min240:document.getElementById("time4h")};
 
 const filterInputs={
+  Min1:{from:document.getElementById("filterFrom1m"),to:document.getElementById("filterTo1m")},
   Min5:{from:document.getElementById("filterFrom5m"),to:document.getElementById("filterTo5m")},
   Min15:{from:document.getElementById("filterFrom15m"),to:document.getElementById("filterTo15m")},
   Min60:{from:document.getElementById("filterFrom1h"),to:document.getElementById("filterTo1h")},
@@ -1001,10 +1013,12 @@ const filterInputs={
 const filterRows=[...document.querySelectorAll(".ha-filter-row")];
 const filterFields=document.getElementById("haFilterFields");
 const filterMessage=document.getElementById("filterMessage");
+const sort1m=document.getElementById("sort1m");
 const sort5m=document.getElementById("sort5m");
 const sort15m=document.getElementById("sort15m");
 const sort1h=document.getElementById("sort1h");
 const sort4h=document.getElementById("sort4h");
+const sortCell1m=document.getElementById("sortCell1m");
 const sortCell5m=document.getElementById("sortCell5m");
 const sortCell15m=document.getElementById("sortCell15m");
 const sortCell1h=document.getElementById("sortCell1h");
@@ -1045,7 +1059,7 @@ function updateFilterRows(){
   for(const row of filterRows) if(row.dataset.timeframe) row.hidden=false;
 }
 updateFilterRows();
-let sortDirections={Min5:"desc",Min15:"desc",Min60:"desc",Min240:"desc"};
+let sortDirections={Min1:"desc",Min5:"desc",Min15:"desc",Min60:"desc",Min240:"desc"};
 let sortBy="Min5";
 const latestResultsByKey=new Map();
 const latestVwapBySymbol=new Map();
@@ -1100,12 +1114,12 @@ function groupedResults(){
     const symbol=String(item.symbol||"").trim().toUpperCase().replace(/[_-]?USDT$/i,"").replace(/[_-]/g,"");
     if(!symbol||!VALID_RESULT_TIMEFRAMES.has(item.timeframe)) continue;
     if(!bySymbol.has(symbol)) bySymbol.set(symbol,{
-      symbol,Min5:null,Min15:null,Min60:null,Min240:null,
-      provisionalMin5:false,provisionalMin15:false,provisionalMin60:false,provisionalMin240:false,
-      timeMin5:null,timeMin15:null,timeMin60:null,timeMin240:null,vwapDaily:null,
-      priceMin5:null,priceMin15:null,priceMin60:null,priceMin240:null,
-      previousPriceMin5:null,previousPriceMin15:null,previousPriceMin60:null,previousPriceMin240:null,
-      vwapMin5:null,vwapMin15:null,vwapMin60:null,vwapMin240:null
+      symbol,Min1:null,Min5:null,Min15:null,Min60:null,Min240:null,
+      provisionalMin1:false,provisionalMin5:false,provisionalMin15:false,provisionalMin60:false,provisionalMin240:false,
+      timeMin1:null,timeMin5:null,timeMin15:null,timeMin60:null,timeMin240:null,vwapDaily:null,
+      priceMin1:null,priceMin5:null,priceMin15:null,priceMin60:null,priceMin240:null,
+      previousPriceMin1:null,previousPriceMin5:null,previousPriceMin15:null,previousPriceMin60:null,previousPriceMin240:null,
+      vwapMin1:null,vwapMin5:null,vwapMin15:null,vwapMin60:null,vwapMin240:null
     });
     const row=bySymbol.get(symbol);
     const timeframe=item.timeframe;
@@ -1137,21 +1151,24 @@ function groupedResults(){
   return [...bySymbol.values()];
 }
 function updateResultsColumns(){
-  // Results always show all four timeframes, independent of refresh selection.
+  // Results always show all five timeframes, independent of refresh selection.
+  heading1m.hidden=false; col1m.hidden=false;
   heading5m.hidden=false; col5m.hidden=false;
   heading15m.hidden=false; col15m.hidden=false;
   heading1h.hidden=false; col1h.hidden=false;
+  sortCell1m.hidden=false;
   sortCell5m.hidden=false;
   sortCell15m.hidden=false;
   sortCell1h.hidden=false;
   heading4h.hidden=false; col4h.hidden=false;
   sortCell4h.hidden=false;
-  // Match the approved HARSI layout: coin column 28%, four timeframes 18% each.
-  coinCol.style.width="28%";
-  col5m.style.width="18%";
-  col15m.style.width="18%";
-  col1h.style.width="18%";
-  col4h.style.width="18%";
+  // Coin name plus five timeframe columns share the available width.
+  coinCol.style.width="20%";
+  col1m.style.width="16%";
+  col5m.style.width="16%";
+  col15m.style.width="16%";
+  col1h.style.width="16%";
+  col4h.style.width="16%";
 }
 function updateResultsUpdateTimes(){
   const now=new Date();
@@ -1171,22 +1188,22 @@ const resultRowsBySymbol=new Map();
 function createResultRow(item,index){
   const tr=document.createElement("tr");
   const td=document.createElement("td");
-  td.colSpan=5;
+  td.colSpan=6;
   td.className="coin-card-cell";
   const card=document.createElement("div");
   card.className="coin-card";
-  card.style.gridTemplateColumns="28% repeat(4,18%)";
+  card.style.gridTemplateColumns="20% repeat(5,16%)";
   const coinCell=document.createElement("span");
   card.append(coinCell);
-  for(let column=0;column<4;column++) card.append(document.createElement("span"));
+  for(let column=0;column<5;column++) card.append(document.createElement("span"));
   td.append(card);
   tr.append(td);
   updateResultRow(tr,item,index);
   return tr;
 }
-const RESULT_TIMEFRAMES=["Min5","Min15","Min60","Min240"];
-const VALID_RESULT_TIMEFRAMES=new Set(["Min5","Min15","Min60","Min240"]);
-const RESULT_TIMEFRAMES_WITH_TIMESTAMP=new Set(["Min5","Min15","Min60","Min240"]);
+const RESULT_TIMEFRAMES=["Min1","Min5","Min15","Min60","Min240"];
+const VALID_RESULT_TIMEFRAMES=new Set(["Min1","Min5","Min15","Min60","Min240"]);
+const RESULT_TIMEFRAMES_WITH_TIMESTAMP=new Set(["Min1","Min5","Min15","Min60","Min240"]);
 function updateResultRow(tr,item,index){
   const card=tr.firstElementChild.firstElementChild;
   card.className="coin-card"+(index%2===0?" alt":"");
@@ -1302,7 +1319,7 @@ function renderVwapRows(){
 function getExportRows(filteredOnly){
   const visibleTimeframes=activeRanges
     ? Object.keys(activeRanges)
-    : ["Min5","Min15","Min60","Min240"].filter(timeframe=>selectedTimeframes.has(timeframe)||filterTimeframes.has(timeframe));
+    : ["Min1","Min5","Min15","Min60","Min240"].filter(timeframe=>selectedTimeframes.has(timeframe)||filterTimeframes.has(timeframe));
   const all=groupedResults();
   let results=filteredOnly&&activeRanges
     ? all.filter(item=>visibleTimeframes.every(timeframe=>{
@@ -1325,13 +1342,13 @@ function getExportRows(filteredOnly){
 async function exportResults(filteredOnly, chosenName){
   const visibleTimeframes=activeRanges
     ? Object.keys(activeRanges)
-    : ["Min5","Min15","Min60","Min240"].filter(timeframe=>selectedTimeframes.has(timeframe)||filterTimeframes.has(timeframe));
+    : ["Min1","Min5","Min15","Min60","Min240"].filter(timeframe=>selectedTimeframes.has(timeframe)||filterTimeframes.has(timeframe));
   const results=getExportRows(filteredOnly);
   if(!results.length){
     filterMessage.textContent="نتیجه‌ای برای خروجی گرفتن وجود ندارد.";
     return;
   }
-  const headings=["ارز",...visibleTimeframes.map(tf=>tf==="Min5"?"5m":tf==="Min15"?"15m":tf==="Min60"?"1h":"4h"),"VWAP"];
+  const headings=["ارز",...visibleTimeframes.map(tf=>tf==="Min1"?"1m":tf==="Min5"?"5m":tf==="Min15"?"15m":tf==="Min60"?"1h":"4h"),"VWAP"];
   const lines=[headings.join("\t"),...results.map(item=>[
     item.symbol,...visibleTimeframes.map(tf=>item[tf]===null?"—":Number(item[tf]).toFixed(1)),item.vwapDaily===null?"—":fmt(item.vwapDaily)
   ].join("\t"))];
@@ -1405,19 +1422,21 @@ saveFileName.addEventListener("keydown",event=>{
 function updateSortButton(button,timeframe){
   const direction=sortDirections[timeframe];
   button.textContent=direction==="asc"?"↑":"↓";
-  const label="مرتب‌سازی "+(direction==="asc"?"صعودی":"نزولی")+" "+(timeframe==="Min5"?"5m":timeframe==="Min15"?"15m":timeframe==="Min60"?"1h":"4h");
+  const label="مرتب‌سازی "+(direction==="asc"?"صعودی":"نزولی")+" "+(timeframe==="Min1"?"1m":timeframe==="Min5"?"5m":timeframe==="Min15"?"15m":timeframe==="Min60"?"1h":"4h");
   button.setAttribute("aria-label",label);
   button.title=label;
 }
 function sortColumn(timeframe){
   if(sortBy===timeframe) sortDirections[timeframe]=sortDirections[timeframe]==="asc"?"desc":"asc";
   sortBy=timeframe;
+  updateSortButton(sort1m,"Min1");
   updateSortButton(sort5m,"Min5");
   updateSortButton(sort15m,"Min15");
   updateSortButton(sort1h,"Min60");
   updateSortButton(sort4h,"Min240");
   renderRows();
 }
+sort1m.addEventListener("click",()=>sortColumn("Min1"));
 sort5m.addEventListener("click",()=>sortColumn("Min5"));
 sort15m.addEventListener("click",()=>sortColumn("Min15"));
 sort1h.addEventListener("click",()=>sortColumn("Min60"));
@@ -1426,6 +1445,7 @@ updateSortButton(sort5m,"Min5");
 updateSortButton(sort15m,"Min15");
 updateSortButton(sort1h,"Min60");
 updateSortButton(sort4h,"Min240");
+updateSortButton(sort1m,"Min1");
 updateResultsColumns();
 function normalizeNumericInput(value){
   return String(value).trim()
@@ -1620,7 +1640,7 @@ function render(job){
     const timeframeProgress=Array.isArray(job.progress?.timeframeProgress)?job.progress.timeframeProgress:[];
     timeframeProgressEl.hidden=!scanActive||timeframeProgress.length===0;
     if(!timeframeProgressEl.hidden){
-      const timeframeLabels={Min5:"۵ دقیقه",Min15:"۱۵ دقیقه",Min60:"۶۰ دقیقه",Min240:"۴ ساعت"};
+      const timeframeLabels={Min1:"۱ دقیقه",Min5:"۵ دقیقه",Min15:"۱۵ دقیقه",Min60:"۶۰ دقیقه",Min240:"۴ ساعت"};
       timeframeProgressEl.innerHTML=timeframeProgress.map(item=>{
         const state=item.status==="active"?"is-active":item.status==="completed"?"is-completed":"";
         const percent=Math.max(0,Math.min(100,Number(item.percent)||0));
