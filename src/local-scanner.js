@@ -185,7 +185,7 @@ export async function getSharedDailyVwap({
 
 function candleVolume(candle) { return Number(candle?.volume); }
 
-const TIMEFRAME_SECONDS = Object.freeze({ Min5: 300, Min15: 900, Min60: 3600, Min240: 14400 });
+const TIMEFRAME_SECONDS = Object.freeze({ Min1: 60, Min5: 300, Min15: 900, Min60: 3600, Min240: 14400 });
 const PERSISTENCE_BATCH_SIZE = 50;
 
 export function getConsecutiveCandleTail(candles, expectedLastOpenTime, intervalMs) {
