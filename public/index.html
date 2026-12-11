@@ -42,6 +42,7 @@
     .ha-positive{color:#22c55e;font-weight:700}
     .ha-negative{color:#f87171;font-weight:700}
     .ha-zero{color:#94a3b8;font-weight:700}
+    .ha-provisional{color:#f59e0b;font-weight:700}
     .results-heading{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;min-height:42px}.results-update-time{color:#94a3b8;font-size:10px;line-height:1.4;direction:ltr;white-space:pre-line;font-weight:400}.results-sort-row th{padding-top:8px;padding-bottom:8px;vertical-align:middle}.results-toolbar{display:flex;align-items:center;gap:8px;margin:10px 0 4px}.coin-search-wrap{position:relative;flex:1 1 auto;width:100%;min-width:0}.coin-search{display:block;flex:1 1 auto;width:100%;min-width:0;height:42px;box-sizing:border-box;margin:0;padding:7px 10px 7px 42px;border:1px solid #40536d;border-radius:10px;background:#172438;color:#e5edf8;text-align:center;font:inherit;font-size:12px;direction:ltr;outline:none}.coin-search::placeholder{color:#9fb0c7;opacity:1}.coin-search::-webkit-search-cancel-button,.coin-search::-webkit-search-decoration,.coin-search::-webkit-search-results-button,.coin-search::-webkit-search-results-decoration{-webkit-appearance:none;appearance:none;display:none}.coin-search:focus{border-color:#60a5fa}.coin-search-clear{position:absolute;left:5px;top:50%;transform:translateY(-50%);display:flex;align-items:center;justify-content:center;width:32px;height:32px;padding:0;border:0;border-radius:7px;background:transparent;color:#ef4444;font-size:25px;line-height:1;cursor:pointer}.coin-search-clear:focus-visible{outline:2px solid #93c5fd;outline-offset:2px}.ha-sort-toggle{width:28px;height:24px;padding:0;margin:0;border-radius:7px;background:#26364d;color:#e5edf8;font-size:19px;line-height:1}
     .ha-sort-toggle:hover{background:#354862}
     .error{color:#ff9999;white-space:pre-wrap;overflow-wrap:anywhere;text-align:center;font-size:15px}
@@ -1099,7 +1100,9 @@ function groupedResults(){
     const symbol=String(item.symbol||"").trim().toUpperCase().replace(/[_-]?USDT$/i,"").replace(/[_-]/g,"");
     if(!symbol||!VALID_RESULT_TIMEFRAMES.has(item.timeframe)) continue;
     if(!bySymbol.has(symbol)) bySymbol.set(symbol,{
-      symbol,Min5:null,Min15:null,Min60:null,Min240:null,timeMin5:null,timeMin15:null,timeMin60:null,timeMin240:null,vwapDaily:null,
+      symbol,Min5:null,Min15:null,Min60:null,Min240:null,
+      provisionalMin5:false,provisionalMin15:false,provisionalMin60:false,provisionalMin240:false,
+      timeMin5:null,timeMin15:null,timeMin60:null,timeMin240:null,vwapDaily:null,
       priceMin5:null,priceMin15:null,priceMin60:null,priceMin240:null,
       previousPriceMin5:null,previousPriceMin15:null,previousPriceMin60:null,previousPriceMin240:null,
       vwapMin5:null,vwapMin15:null,vwapMin60:null,vwapMin240:null
@@ -1114,6 +1117,7 @@ function groupedResults(){
     const value=Number(item.haClose);
     if(item.haClose!==null&&item.haClose!==undefined&&Number.isFinite(value)){
       row[timeframe]=value;
+      row["provisional"+timeframe]=item.harsiProvisional===true;
     }
     // Compare each timeframe's own current candle close with its own daily VWAP.
     const priceSource=item.candleClose;
@@ -1194,7 +1198,7 @@ function updateResultRow(tr,item,index){
   for(const [cellIndex,timeframe] of RESULT_TIMEFRAMES.entries()){
     const value=item[timeframe];
     const cell=cells[cellIndex+1];
-    cell.className=value===null||value===undefined?"ha-zero":value>0?"ha-positive":value<0?"ha-negative":"ha-zero";
+    cell.className=item["provisional"+timeframe]?"ha-provisional":value===null||value===undefined?"ha-zero":value>0?"ha-positive":value<0?"ha-negative":"ha-zero";
     cell.dir="ltr";
     cell.style.unicodeBidi="isolate";
     cell.textContent=fmtHa(value);
