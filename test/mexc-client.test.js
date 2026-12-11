@@ -1128,6 +1128,21 @@ test("Direct candle timeout is configurable and leaves three Proxy attempts avai
   }
 });
 
+test("MEXC Min1 requests the official one-minute interval and uses a one-minute close time", async () => {
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async (url) => {
+    const parsed = new URL(url);
+    assert.equal(parsed.searchParams.get("interval"), "Min1");
+    return new Response(JSON.stringify({ success: true, data: { time: [1_800_000_000], open: [100], high: [102], low: [98], close: [101], vol: [20], amount: [2020] }}), { status: 200, headers: { "content-type": "application/json" } });
+  };
+  try {
+    const client = createDirectReadyClient();
+    const candles = await client.getCandles("TEST_USDT", "Min1", 1_800_000_000, 1_800_000_060);
+    assert.equal(candles.length, 1);
+    assert.equal(Date.parse(candles[0].close_time) - Date.parse(candles[0].open_time), 60_000);
+  } finally { globalThis.fetch = originalFetch; }
+});
+
 test("MEXC Min240 maps to the official Hour4 interval and uses a four-hour close time", async () => {
   const originalFetch = globalThis.fetch;
   globalThis.fetch = async (url) => {
