@@ -39,7 +39,7 @@ test("HARSI history is fetched directly into RAM with the configured per-timefra
     const result = await getLocalHistoricalCandles(
       mexc, "RAM_USDT", currentOpen, undefined, timeframe, interval
     );
-    const expectedChunks = splitCandleRangeIntoChunks(expectedStart * 1000, expectedLast * 1000, interval * 1000);
+    const expectedChunks = splitCandleRangeIntoChunks(expectedStart * 1000, expectedLast * 1000, interval * 1000).reverse();
     assert.equal(calls.length, expectedChunks.length, timeframe);
     assert.deepEqual(calls.map((call) => [call.start, call.end]), expectedChunks.map((chunk) => [chunk.startOpenTime / 1000, chunk.endOpenTime / 1000]));
     assert.ok(calls.every((call) => call.symbol === "RAM_USDT" && call.requestedTimeframe === timeframe));
