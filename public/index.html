@@ -619,8 +619,15 @@
       if (!cleanSymbol) return;
       const cleanTimeframe = timeframeNames[timeframe] || timeframe || "تایم‌فریم نامشخص";
       const reason = String(message || category || "علت ثبت نشده").replace(/\s+/g, " ").trim().slice(0, 220);
-      const key = [cleanSymbol, cleanTimeframe, reason].join("|").toUpperCase();
-      if (!uniqueCoinErrors.has(key)) uniqueCoinErrors.set(key, cleanSymbol + " | " + cleanTimeframe + " | " + reason);
+      const key = [cleanSymbol, cleanTimeframe].join("|").toUpperCase();
+      const existing = uniqueCoinErrors.get(key);
+      // Prefer a concrete diagnostic-log reason over a generic coinErrors entry.
+      if (!existing || (existing.reason === "علت ثبت نشده" && reason !== "علت ثبت نشده")) {
+        uniqueCoinErrors.set(key, {
+          reason,
+          line: cleanSymbol + " | " + cleanTimeframe + " | " + reason
+        });
+      }
     };
     for (const item of coinErrors) {
       if (item.category !== "insufficient_history") addCoinError(item.symbol, item.timeframe, item.category, item.message || item.stage);
@@ -631,7 +638,7 @@
       addCoinError(data.symbol, data.timeframe, data.category || data.type, data.message || data.error || data.reason);
     }
     if (uniqueCoinErrors.size) {
-      lines.push("", "خطاهای ارزها (" + uniqueCoinErrors.size + "):", ...uniqueCoinErrors.values());
+      lines.push("", "خطاهای ارزها (" + uniqueCoinErrors.size + "):", ...[...uniqueCoinErrors.values()].map(item => item.line));
     }
 
     const generalLines = [];
