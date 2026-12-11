@@ -79,6 +79,7 @@ export function splitCandleRangeIntoChunks(startOpenTime, endOpenTime, intervalM
 
 // Maximum locally retained OHLCV history per scanner timeframe.
 export const HISTORY_CANDLES_BY_TIMEFRAME = Object.freeze({
+  Min1: 4000,
   Min5: 4000,
   Min15: 4000,
   Min60: 4000,
