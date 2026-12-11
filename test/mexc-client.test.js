@@ -1087,7 +1087,7 @@ test("Direct candle timeout is configurable and leaves three Proxy attempts avai
   let proxyAttempts = 0;
   config.mexcDirectBaseUrl = "https://direct-timeout-test.mexc.invalid";
   config.mexcProxyBaseUrl = "https://proxy-timeout-test.mexc.invalid";
-  config.directCandleTimeoutMs = 14000;
+  config.directCandleTimeoutMs = 10000;
   AbortSignal.timeout = (ms) => {
     timeoutValues.push(ms);
     return originalTimeout.call(AbortSignal, ms);
@@ -1112,7 +1112,7 @@ test("Direct candle timeout is configurable and leaves three Proxy attempts avai
     assert.equal(candles.length, 1);
     assert.equal(directAttempts, 1);
     assert.equal(proxyAttempts, 1);
-    assert.equal(timeoutValues[0], 14000);
+    assert.equal(timeoutValues[0], 10000);
     assert.equal(timeoutValues[1], config.requestTimeoutMs);
     const routes = limiter.getMetrics().routes;
     assert.equal(routes.direct.attempts, 1);
