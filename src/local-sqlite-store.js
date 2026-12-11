@@ -161,7 +161,7 @@ export function createLocalSqliteStore(sqliteConnection) {
             "SELECT sql FROM sqlite_master WHERE type='table' AND name='mexc_price_filter_candles'"
           );
           const definitionSql = tableDefinition.values?.[0]?.sql || "";
-          if (!/Min5/.test(definitionSql)) {
+          if (!/Min1/.test(definitionSql)) {
             // Rebuild the table while preserving its existing last-two-candle rows.
             await sqliteConnection.execute(
               "ALTER TABLE mexc_price_filter_candles RENAME TO mexc_price_filter_candles_legacy"
@@ -275,7 +275,9 @@ export function createLocalSqliteStore(sqliteConnection) {
               "SELECT sql FROM sqlite_master WHERE type='table' AND name=?", [table.name]
             );
             const definition = found.values?.[0]?.sql || "";
-            if (!definition || /Min1/.test(definition)) continue;
+            const supportsAllTimeframes =
+              /CHECK\s*\(\s*timeframe\s+IN\s*\(\s*'Min1'\s*,\s*'Min5'\s*,\s*'Min15'\s*,\s*'Min60'\s*,\s*'Min240'\s*\)\s*\)/i.test(definition);
+            if (!definition || supportsAllTimeframes) continue;
             if (table.index) await sqliteConnection.execute(`DROP INDEX IF EXISTS ${table.index}`);
             const legacy = table.name + "_legacy_min1";
             await sqliteConnection.execute(`ALTER TABLE ${table.name} RENAME TO ${legacy}`);
