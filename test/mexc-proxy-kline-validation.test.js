@@ -4,6 +4,7 @@ import { validateKlineRange } from "../diagnostics/mexc-kline-validation.mjs";
 import { splitCandleRangeIntoChunks } from "../src/candle-history-cache.js";
 
 const INTERVALS = {
+  Min1: 60,
   Min5: 5 * 60,
   Min15: 15 * 60,
   Min60: 60 * 60,
@@ -53,7 +54,7 @@ for (const [interval, intervalSeconds] of Object.entries(INTERVALS)) {
 }
 
 test("MEXC proxy rejects unsupported intervals and invalid time ranges", () => {
-  assert.equal(validateKlineRange("Min1", 1_800_000_000, 1_800_000_300), "Invalid kline interval");
+  assert.equal(validateKlineRange("Min3", 1_800_000_000, 1_800_000_300), "Invalid kline interval");
   assert.equal(validateKlineRange("Min5", 1.5, 300), "Invalid kline time range");
   assert.equal(validateKlineRange("Min5", 0, 300), "Kline range exceeds the 2000-candle request limit");
 });
