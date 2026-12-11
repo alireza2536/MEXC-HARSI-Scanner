@@ -4,7 +4,7 @@ import { runLocalHarsiScan, getSharedDailyVwap, getLocalHistoricalCandles } from
 import { calculateHarsiWithState, HARSI_MIN5_RSI_LENGTH } from "../src/harsi.js";
 
 function candles(symbol, timeframe, endOpenSeconds, count) {
-  const interval = ({Min1:60,Min5:300,Min15:900,Min60:3600,Min240:14400})[timeframe];
+  const interval = ({Min1:60,Min1:60,Min5:300,Min15:900,Min60:3600,Min240:14400})[timeframe];
   return Array.from({length:count},(_,index)=>{
     const open = endOpenSeconds - (count - index - 1) * interval;
     const close = 100 + index * 0.1;
@@ -444,7 +444,7 @@ test("Min15, Min60 and Min240 scans incrementally process only newly closed cand
 
 
 test("unchanged Min15, Min60 and Min240 scans avoid candle requests and HARSI writes", async () => {
-  const intervals = { Min15: 900, Min60: 3600, Min240: 14400 };
+  const intervals = { Min1: 60, Min15: 900, Min60: 3600, Min240: 14400 };
   for (const [timeframe, interval] of Object.entries(intervals)) {
     const symbol = `UNCHANGED_${timeframe}_USDT`;
     const nowMs = Date.parse("2026-12-01T12:05:00.000Z");
