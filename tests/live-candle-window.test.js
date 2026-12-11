@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { getLiveCandleWindow } from "../src/live-candle-window.js";
 
 const TIMEFRAMES = [
+  ["Min1", 60],
   ["Min5", 300],
   ["Min15", 900],
   ["Min60", 3600],
@@ -44,6 +45,6 @@ test("a timestamp exactly on a candle boundary starts a new candle", () => {
 });
 
 test("rejects unsupported timeframes and invalid timestamps", () => {
-  assert.throws(() => getLiveCandleWindow(Date.now(), "Min1"), /Unsupported timeframe/);
+  assert.throws(() => getLiveCandleWindow(Date.now(), "Min2"), /Unsupported timeframe/);
   assert.throws(() => getLiveCandleWindow(Number.NaN, "Min15"), /valid server timestamp/);
 });
