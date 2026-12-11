@@ -38,7 +38,7 @@
     #rows td.coin-card-cell{display:block;box-sizing:border-box;width:100%;padding:3px 0;border-bottom:0}
     .coin-card{display:grid;grid-template-columns:28% repeat(4,18%);width:100%;min-width:0;align-items:center;gap:0;padding:6px 0;border:1px solid #26364d;border-radius:8px;text-align:center;font-size:12px;font-variant-numeric:tabular-nums;box-sizing:border-box}
     .coin-card.alt{background:#26364d}
-    .coin-card > span{min-width:0;text-align:center}.coin-card > span:first-child{display:block;white-space:normal;overflow:visible;overflow-wrap:anywhere;font-size:12px;font-weight:600;letter-spacing:-.25px;line-height:1.2}.coin-card .coin-name-line{display:block;width:100%;min-width:0;text-align:center;white-space:nowrap;line-height:1.2}
+    .coin-card > span{min-width:0;text-align:center}.coin-card > span:first-child{display:block;white-space:normal;overflow:visible;overflow-wrap:anywhere;font-size:10px;font-weight:600;letter-spacing:-.25px;line-height:1.2}.coin-card .coin-name-line{display:block;width:100%;min-width:0;text-align:center;white-space:nowrap;font-size:10px;line-height:1.2}
     .ha-positive{color:#22c55e;font-weight:700}
     .ha-negative{color:#f87171;font-weight:700}
     .ha-zero{color:#94a3b8;font-weight:700}
@@ -1214,7 +1214,7 @@ const RESULT_TIMEFRAMES_WITH_TIMESTAMP=new Set(["Min1","Min5","Min15","Min60","M
 function renderCoinName(cell,symbol){
   const displaySymbol=String(symbol||"").replace(/[_-]?USDT$/i,"");
   const nameParts=displaySymbol.length>7
-    ?[displaySymbol.slice(0,7),displaySymbol.slice(7,14),displaySymbol.slice(14)].filter(Boolean)
+    ?[displaySymbol.slice(0,8),displaySymbol.slice(8,15),displaySymbol.slice(15)].filter(Boolean)
     :[displaySymbol];
   cell.replaceChildren();
   for(const part of nameParts){
