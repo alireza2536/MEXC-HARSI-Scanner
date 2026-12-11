@@ -1,4 +1,5 @@
 const TIMEFRAME_SECONDS = Object.freeze({
+  Min1: 60,
   Min5: 300,
   Min15: 900,
   Min60: 3600,
