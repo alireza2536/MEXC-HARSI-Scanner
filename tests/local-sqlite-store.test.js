@@ -14,7 +14,7 @@ function fakeConnection() {
       return { values: this.queryRows };
     },
     async run(statement, values) {
-      if (statement.includes("INSERT INTO mexc_schema_migrations")) this.migrationIds.push(values[0]);
+      if (statement.includes("INSERT INTO mexc_schema_migrations") || statement.includes("INSERT OR IGNORE INTO mexc_schema_migrations")) this.migrationIds.push(values[0]);
       return { changes: { changes: 1 } };
     },
     async executeSet(set, transaction) {
