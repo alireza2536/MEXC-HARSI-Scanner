@@ -608,3 +608,45 @@ test("contract registry reports first-seen listings, inactive states and disappe
   ]);
   assert.deepEqual(next.removedSymbols.sort(), ["PAUSED_USDT", "REMOVED_USDT"]);
 });
+
+
+test("HARSI incremental history is loaded in bounded batch queries", async () => {
+  const db = fakeConnection();
+  db.query = async function(statement, values) {
+    this.queries.push({ statement, values });
+    if (statement.includes("FROM mexc_schema_migrations")) {
+      return { values: this.migrationIds.filter((id) => id === values?.[0]).map((migration_id) => ({ migration_id })) };
+    }
+    if (statement.includes("FROM mexc_harsi_calculation_state")) {
+      return { values: [{
+        symbol: "BTC_USDT", last_open_time: "2026-12-01T00:00:00.000Z",
+        calculation_version: "jayrogers-harsi-wilder-rsi-210-v2",
+        state_json: JSON.stringify({ processedCandles: 220, calculationVersion: "jayrogers-harsi-wilder-rsi-210-v2" })
+      }] };
+    }
+    if (statement.includes("FROM mexc_price_filter_candles")) {
+      return { values: [
+        { symbol: "BTC_USDT", open_time: "2026-11-30T23:55:00.000Z", close_time: "2026-12-01T00:00:00.000Z",
+          open_price: "10", high_price: "12", low_price: "9", close_price: "11" },
+        { symbol: "BTC_USDT", open_time: "2026-12-01T00:00:00.000Z", close_time: "2026-12-01T00:05:00.000Z",
+          open_price: "11", high_price: "13", low_price: "10", close_price: "12" }
+      ] };
+    }
+    if (statement.includes("FROM mexc_harsi_ram")) {
+      return { values: [{ symbol: "BTC_USDT", ...outputRow(0) }] };
+    }
+    return { values: [] };
+  };
+  const store = createLocalSqliteStore(db);
+  const loaded = await store.getHarsiIncrementalDataBatch(["BTC_USDT", "ETH_USDT", "BTC_USDT"], "Min5");
+  assert.deepEqual(Object.keys(loaded), ["BTC_USDT", "ETH_USDT"]);
+  assert.equal(loaded.BTC_USDT.saved.lastOpenTime, "2026-12-01T00:00:00.000Z");
+  assert.equal(loaded.BTC_USDT.saved.state.processedCandles, 220);
+  assert.deepEqual(loaded.BTC_USDT.candles.map((row) => row.close_price), [11, 12]);
+  assert.equal(loaded.BTC_USDT.rows.length, 1);
+  assert.equal(loaded.BTC_USDT.rows[0].ha_close, 52);
+  assert.deepEqual(loaded.ETH_USDT, { saved: null, candles: [], rows: [] });
+  const dataQueries = db.queries.filter((query) => /FROM mexc_(harsi_calculation_state|price_filter_candles|harsi_ram)/.test(query.statement));
+  assert.equal(dataQueries.length, 3);
+  for (const query of dataQueries) assert.deepEqual(query.values, ["Min5", "BTC_USDT", "ETH_USDT"]);
+});
