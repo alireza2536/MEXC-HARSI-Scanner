@@ -525,6 +525,27 @@ export async function runLocalHarsiScan({ mexc, store, maxPrice, nowMs, eligible
   addScanTiming(timingMetrics, "mexcContractListMs", scanTimer() - contractsStartedAt);
   throwIfAborted();
 
+  // Load today's persisted Daily VWAP values in one SQLite batch before
+  // workers start. This avoids one SQLite round-trip per symbol and keeps
+  // the existing per-symbol fallback for alternate store implementations.
+  let dailyVwapResultsBySymbol = null;
+  if (timeframe !== "Min15" && typeof store.getDailyVwapResultsBatch === "function") {
+    const utcDate = new Date(serverNowMs).toISOString().slice(0, 10);
+    const vwapReadStartedAt = scanTimer();
+    try {
+      dailyVwapResultsBySymbol = await store.getDailyVwapResultsBatch(
+        contracts.map((contract) => contract.symbol), utcDate
+      );
+    } catch (error) {
+      log("local_daily_vwap_batch_read_failed", {
+        timeframe, message: String(error?.message || error)
+      });
+    } finally {
+      addScanTiming(timingMetrics, "sqliteDailyVwapBatchReadMs", scanTimer() - vwapReadStartedAt);
+    }
+    throwIfAborted();
+  }
+
   log("local_scan_started", {
     timeframe,
     eligibleContracts: contracts.length,
@@ -702,10 +723,14 @@ export async function runLocalHarsiScan({ mexc, store, maxPrice, nowMs, eligible
         // calculated from 15m candles and persisted by the Min15 scan.
         // No other timeframe calculates a separate VWAP.
         let dailyVwapForResult = null;
-        if (timeframe !== "Min15" && typeof store.getDailyVwap === "function") {
-          const utcDate = new Date(serverNowMs).toISOString().slice(0, 10);
-          const savedVwap = await store.getDailyVwap(contract.symbol, utcDate);
-          dailyVwapForResult = savedVwap?.vwap_daily ?? null;
+        if (timeframe !== "Min15") {
+          if (dailyVwapResultsBySymbol) {
+            dailyVwapForResult = dailyVwapResultsBySymbol[contract.symbol]?.vwapDaily ?? null;
+          } else if (typeof store.getDailyVwap === "function") {
+            const utcDate = new Date(serverNowMs).toISOString().slice(0, 10);
+            const savedVwap = await store.getDailyVwap(contract.symbol, utcDate);
+            dailyVwapForResult = savedVwap?.vwap_daily ?? null;
+          }
         }
 
         const rsiLength = HARSI_MIN5_RSI_LENGTH;
