@@ -1467,10 +1467,11 @@ function normalizeNumericInput(value){
     .replace(/[−–]/g, "-")
     .replace(/٫/g, ".");
 }
-const connectionDiagnostics=document.getElementById("connectionDiagnostics");
-const connectionDiagnosticsList=document.getElementById("connectionDiagnosticsList");
-function renderConnectionDiagnostics(items=[]){
-  connectionDiagnosticsList.repl snapshots
+function render(job){
+  const incomingStatus=job.status;
+  const terminalStatuses=["completed","paused","failed"];
+  const activeStatuses=["starting","running","cancelling"];
+  // Android status snapshots carry a monotonic revision. Ignore only snapshots
   // that are provably older; a delayed terminal poll must never hide a newer
   // running state, and a delayed running event must never revive a finished job.
   const hasRevision=Number.isFinite(Number(job.revision));
