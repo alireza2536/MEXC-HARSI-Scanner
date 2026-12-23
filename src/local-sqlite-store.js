@@ -659,6 +659,73 @@ export function createLocalSqliteStore(sqliteConnection) {
       }
       return rows;
     },
+    async getHarsiIncrementalDataBatch(symbols, timeframe) {
+      await initialize();
+      const uniqueSymbols = [...new Set((symbols || [])
+        .filter((value) => typeof value === "string" && value.trim()))];
+      if (!["Min1", "Min5", "Min15", "Min60", "Min240"].includes(timeframe)) {
+        throw new TypeError("A supported HARSI timeframe is required.");
+      }
+      const rowsBySymbol = Object.create(null);
+      for (const symbol of uniqueSymbols) {
+        rowsBySymbol[symbol] = { saved: null, candles: [], rows: [] };
+      }
+      // Three bind parameters per symbol is not needed here: each query uses
+      // one timeframe plus the symbol list. Stay below SQLite's conservative
+      // 999-variable limit and avoid oversized SQL statements.
+      for (let offset = 0; offset < uniqueSymbols.length; offset += 900) {
+        const batch = uniqueSymbols.slice(offset, offset + 900);
+        const placeholders = batch.map(() => "?").join(", ");
+        const values = [timeframe, ...batch];
+        const stateResult = await sqliteConnection.query(
+          `SELECT symbol, last_open_time, calculation_version, state_json
+           FROM mexc_harsi_calculation_state
+           WHERE timeframe=? AND symbol IN (${placeholders})`,
+          values
+        );
+        for (const row of stateResult.values || []) {
+          let state = null;
+          try { state = JSON.parse(row.state_json || "null"); } catch {}
+          rowsBySymbol[row.symbol].saved = {
+            lastOpenTime: row.last_open_time,
+            calculationVersion: row.calculation_version,
+            state
+          };
+        }
+        const candleResult = await sqliteConnection.query(
+          `SELECT symbol, open_time, close_time, open_price, high_price, low_price, close_price
+           FROM mexc_price_filter_candles
+           WHERE timeframe=? AND symbol IN (${placeholders})
+           ORDER BY symbol ASC, open_time ASC`,
+          values
+        );
+        for (const row of candleResult.values || []) {
+          const candles = rowsBySymbol[row.symbol]?.candles;
+          if (!candles || candles.length >= 2) continue;
+          candles.push(Object.fromEntries(Object.entries(row).map(([key, value]) => [
+            key, ["open_price", "high_price", "low_price", "close_price"].includes(key)
+              ? (value == null ? Number.NaN : Number(value)) : value
+          ])));
+        }
+        const harsiResult = await sqliteConnection.query(
+          `SELECT symbol,open_time,close_time,rsi_open,rsi_high,rsi_low,rsi_close,
+             ha_open,ha_high,ha_low,ha_close
+           FROM mexc_harsi_ram
+           WHERE timeframe=? AND symbol IN (${placeholders})
+           ORDER BY symbol ASC, open_time ASC`,
+          values
+        );
+        for (const row of harsiResult.values || []) {
+          const target = rowsBySymbol[row.symbol]?.rows;
+          if (!target) continue;
+          target.push(Object.fromEntries(Object.entries(row).map(([key, value]) => [
+            key, ["rsi_open","rsi_high","rsi_low","rsi_close","ha_open","ha_high","ha_low","ha_close"].includes(key)
+              ? (value == null ? Number.NaN : Number(value)) : value
+          ])));
+        }
+      }
+      return rowsBySymbol;
+    },
     async getDailyVwap(symbol, utcDate) {
       const accumulator = await this.getDailyVwapAccumulator(symbol, utcDate);
       if (!accumulator || !accumulator.is_valid || accumulator.sum_volume <= 0) return null;
