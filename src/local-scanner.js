@@ -390,7 +390,7 @@ export async function getLocalHistoricalCandles(mexc, symbol, currentOpen, signa
     missingStats };
 }
 
-async function getIncrementalHistory(mexc, store, symbol, currentOpen, signal, timeframe, candleSeconds, timingMetrics) {
+async function getIncrementalHistory(mexc, store, symbol, currentOpen, signal, timeframe, candleSeconds, timingMetrics, storedData = null) {
   const expectedLastOpenMs = (currentOpen - candleSeconds) * 1000;
   const intervalMs = candleSeconds * 1000;
   const rsiLength = HARSI_MIN5_RSI_LENGTH;
@@ -398,11 +398,13 @@ async function getIncrementalHistory(mexc, store, symbol, currentOpen, signal, t
   if (typeof store.getHarsiCalculationState === "function"
       && typeof store.getPriceFilterCandles === "function"
       && typeof store.getHarsiRamRows === "function") {
-    const [saved, savedCandles, savedRows] = await Promise.all([
-      store.getHarsiCalculationState(symbol, timeframe),
-      store.getPriceFilterCandles(symbol, timeframe),
-      store.getHarsiRamRows(symbol, timeframe)
-    ]);
+    const [saved, savedCandles, savedRows] = storedData
+      ? [storedData.saved, storedData.candles || [], storedData.rows || []]
+      : await Promise.all([
+        store.getHarsiCalculationState(symbol, timeframe),
+        store.getPriceFilterCandles(symbol, timeframe),
+        store.getHarsiRamRows(symbol, timeframe)
+      ]);
     const state = saved?.state;
     const lastCandle = savedCandles.at(-1) || null;
     const lastOpenMs = Date.parse(saved?.lastOpenTime || "");
@@ -524,6 +526,26 @@ export async function runLocalHarsiScan({ mexc, store, maxPrice, nowMs, eligible
     : await mexc.getEligibleUsdtContracts(maxPrice);
   addScanTiming(timingMetrics, "mexcContractListMs", scanTimer() - contractsStartedAt);
   throwIfAborted();
+
+  // Load persisted HARSI state, the two filter candles, and retained HARSI rows
+  // for the whole symbol universe before workers start. This replaces three
+  // per-symbol SQLite reads with three bounded batch queries.
+  let harsiHistoryBySymbol = null;
+  if (typeof store.getHarsiIncrementalDataBatch === "function") {
+    const harsiReadStartedAt = scanTimer();
+    try {
+      harsiHistoryBySymbol = await store.getHarsiIncrementalDataBatch(
+        contracts.map((contract) => contract.symbol), timeframe
+      );
+    } catch (error) {
+      log("local_harsi_history_batch_read_failed", {
+        timeframe, message: String(error?.message || error)
+      });
+    } finally {
+      addScanTiming(timingMetrics, "sqliteHarsiHistoryBatchReadMs", scanTimer() - harsiReadStartedAt);
+    }
+    throwIfAborted();
+  }
 
   // Load today's persisted Daily VWAP values in one SQLite batch before
   // workers start. This avoids one SQLite round-trip per symbol and keeps
@@ -703,7 +725,8 @@ export async function runLocalHarsiScan({ mexc, store, maxPrice, nowMs, eligible
       const contract = contracts[index];
       try {
         const incrementalHistory = await getIncrementalHistory(
-          mexc, store, contract.symbol, currentOpen, signal, timeframe, candleSeconds, timingMetrics
+          mexc, store, contract.symbol, currentOpen, signal, timeframe, candleSeconds, timingMetrics,
+          harsiHistoryBySymbol?.[contract.symbol] ?? null
         );
         throwIfAborted();
         if (incrementalHistory.backfill) {
