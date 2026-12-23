@@ -67,8 +67,8 @@ jobs:
           let gradle = fs.readFileSync(file, 'utf8');
           const workflowRunNumber = Number(process.env.BUILD_NUMBER);
           if (!Number.isSafeInteger(workflowRunNumber) || workflowRunNumber < 1) throw new Error('Invalid GitHub Actions run number');
-          // Keep this PR/debug APK installable over the existing production build 6157.
-          const buildNumber = Math.max(workflowRunNumber, 6158);
+          // Keep new APKs installable as upgrades over the already-installed build 6158.
+          const buildNumber = Math.max(workflowRunNumber, 6159);
           if (!/versionCode\s+\d+/.test(gradle)) throw new Error('Could not locate generated Android versionCode');
           gradle = gradle.replace(/versionCode\s+\d+/, `versionCode ${buildNumber}`);
           const signing = `
